@@ -1,0 +1,235 @@
+import { execFile, spawn } from "node:child_process"
+import { isAbsolute } from "node:path"
+import { Plugin } from "@opencode/plugin"
+import { branchCommits, fileDiff, listChanges, rangeFiles, revert, stage, unstage } from "./changes"
+import { type DiffMode, type GitBranch, type GitResult, type GitState, Loom } from "./rpc"
+
+const STATUS_TIMEOUT_MS = 10_000
+const NETWORK_TIMEOUT_MS = 5 * 60_000
+const MAX_DIRECTORIES = 100
+const MAX_REMOTE_BRANCHES = 2_000
+
+// Never let git wait for a password prompt nobody can answer.
+const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+
+const capture = (directory: string, args: string[], signal?: AbortSignal) =>
+  new Promise<string | undefined>((resolve) => {
+    execFile(
+      "git",
+      ["-C", directory, ...args],
+      { timeout: STATUS_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, signal, env: GIT_ENV },
+      (error, stdout) => resolve(error ? undefined : stdout),
+    )
+  })
+
+const WATCHED_TTL_MS = 5 * 60_000
+const watchedCache = new Map<string, { value: boolean; checked: number }>()
+
+// Re-checked periodically so turning the watcher on or off takes effect without a reload.
+const isWatched = async (directory: string, signal: AbortSignal) => {
+  const cached = watchedCache.get(directory)
+  if (cached && Date.now() - cached.checked < WATCHED_TTL_MS) return cached.value
+  const output = await capture(directory, ["config", "--bool", "core.fsmonitor"], signal)
+  const value = output?.trim() === "true"
+  watchedCache.set(directory, { value, checked: Date.now() })
+  return value
+}
+
+// Ahead/behind compare against the last fetched upstream; this never fetches.
+const parseStatus = (directory: string, output: string, watched: boolean): GitState => {
+  let branch: string | undefined
+  let ahead: number | undefined
+  let behind: number | undefined
+  let changes = 0
+  for (const line of output.split("\n")) {
+    if (!line) continue
+    if (line.startsWith("# branch.head ")) {
+      const head = line.slice("# branch.head ".length)
+      if (head !== "(detached)") branch = head
+    } else if (line.startsWith("# branch.ab ")) {
+      const match = /\+(\d+) -(\d+)/.exec(line)
+      if (match) {
+        ahead = Number(match[1])
+        behind = Number(match[2])
+      }
+    } else if (!line.startsWith("#")) {
+      changes++
+    }
+  }
+  return {
+    directory,
+    changes,
+    watched,
+    ...(branch === undefined ? {} : { branch }),
+    ...(ahead === undefined ? {} : { ahead }),
+    ...(behind === undefined ? {} : { behind }),
+  }
+}
+
+export default Plugin.define({
+  // Kept from the plugin's first name: the app keys saved settings and panel tabs by this id.
+  id: "opencode-worktree-sidebar",
+  async setup(ctx) {
+    const busy = new Set<string>()
+    // Staging changes for one folder run in click order, so quick toggles never race for git's index lock.
+    const queues = new Map<string, Promise<unknown>>()
+    const queued = <T>(directory: string, task: () => Promise<T>): Promise<T> => {
+      const next = (queues.get(directory) ?? Promise.resolve()).then(task, task)
+      queues.set(directory, next.catch(() => undefined))
+      return next
+    }
+    const mutate = (directory: string, task: () => Promise<GitResult>) =>
+      isAbsolute(directory)
+        ? queued(directory, task).then((result) => {
+            void registration.events.emit("changed", { directory })
+            return result
+          })
+        : Promise.resolve({ ok: false, output: "Not an absolute path." })
+
+    const registration = await ctx.rpc.register(Loom, {
+      gitState: async (input, context) => {
+        const { directories } = input as { directories: string[] }
+        const unique = [...new Set(directories)].filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES)
+        const results = await Promise.all(
+          unique.map(async (directory) => {
+            const [output, watched] = await Promise.all([
+              capture(
+                directory,
+                ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+                context.signal,
+              ),
+              isWatched(directory, context.signal),
+            ])
+            return output === undefined ? undefined : parseStatus(directory, output, watched)
+          }),
+        )
+        return { states: results.filter((state): state is GitState => state !== undefined) }
+      },
+
+      gitBranches: async (input, context) => {
+        const { directory } = input as { directory: string }
+        const [current, locals, remotes] = await Promise.all([
+          capture(directory, ["branch", "--show-current"], context.signal),
+          capture(
+            directory,
+            ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%00%(worktreepath)", "refs/heads"],
+            context.signal,
+          ),
+          capture(directory, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"], context.signal),
+        ])
+        const branches: GitBranch[] = []
+        for (const line of (locals ?? "").split("\n")) {
+          if (!line) continue
+          const [name, worktree] = line.split("\0")
+          branches.push({ name, remote: false, ...(worktree ? { worktree } : {}) })
+        }
+        const remoteNames = (remotes ?? "")
+          .split("\n")
+          .filter((name) => name.includes("/") && !name.endsWith("/HEAD"))
+          .slice(0, MAX_REMOTE_BRANCHES)
+        for (const name of remoteNames) branches.push({ name, remote: true })
+        const head = current?.trim()
+        return { branches, ...(head ? { current: head } : {}) }
+      },
+
+      gitChanges: (input, context) => {
+        const { directory } = input as { directory: string }
+        if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
+        return listChanges(directory, context.signal)
+      },
+
+      gitCommits: (input, context) => {
+        const { directory } = input as { directory: string }
+        if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
+        return branchCommits(directory, context.signal)
+      },
+
+      gitRangeFiles: async (input, context) => {
+        const { directory, from, to } = input as { directory: string; from: string; to: string }
+        if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
+        return { files: await rangeFiles(directory, from, to, context.signal) }
+      },
+
+      gitFileDiff: (input, context) => {
+        const value = input as {
+          directory: string
+          path: string
+          oldPath?: string
+          mode: DiffMode
+          untracked: boolean
+          from?: string
+          to?: string
+        }
+        if (!isAbsolute(value.directory)) throw new Error("Not an absolute path.")
+        return fileDiff(value, context.signal)
+      },
+
+      gitStage: (input) => {
+        const { directory, paths } = input as { directory: string; paths: string[] }
+        return mutate(directory, () => stage(directory, paths))
+      },
+
+      gitUnstage: (input) => {
+        const { directory, paths } = input as { directory: string; paths: string[] }
+        return mutate(directory, () => unstage(directory, paths))
+      },
+
+      gitRevert: (input) => {
+        const { directory, tracked, untracked } = input as { directory: string; tracked: string[]; untracked: string[] }
+        return mutate(directory, () => revert(directory, tracked, untracked))
+      },
+
+      gitPull: (input) => {
+        const { directory, runID } = input as { directory: string; runID: string }
+        return run(directory, runID, ["pull", "--progress"])
+      },
+
+      gitPush: (input) => {
+        const { directory, runID } = input as { directory: string; runID: string }
+        return run(directory, runID, ["push", "--progress"])
+      },
+
+      gitSwitch: async (input) => {
+        const { directory, runID, branch, remote } = input as {
+          directory: string
+          runID: string
+          branch: string
+          remote: boolean
+        }
+        if (!remote) return run(directory, runID, ["switch", branch])
+        // A remote branch switches to its local counterpart, creating a tracking branch the first time.
+        const local = branch.slice(branch.indexOf("/") + 1)
+        const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
+        return exists === undefined
+          ? run(directory, runID, ["switch", "--track", branch])
+          : run(directory, runID, ["switch", local])
+      },
+    })
+
+    const emit = (runID: string, text: string) => void registration.events.emit("output", { runID, text })
+
+    const run = (directory: string, runID: string, args: string[]) =>
+      new Promise<GitResult>((resolve) => {
+        if (!isAbsolute(directory)) return resolve({ ok: false, output: "Not an absolute path." })
+        if (busy.has(directory)) return resolve({ ok: false, output: "Another git action is still running here." })
+        busy.add(directory)
+        let output = ""
+        const child = spawn("git", ["-C", directory, ...args], { env: GIT_ENV })
+        const timer = setTimeout(() => child.kill(), NETWORK_TIMEOUT_MS)
+        const onData = (chunk: Buffer) => {
+          const text = chunk.toString()
+          output += text
+          emit(runID, text)
+        }
+        child.stdout.on("data", onData)
+        child.stderr.on("data", onData)
+        const finish = (ok: boolean, extra?: string) => {
+          clearTimeout(timer)
+          busy.delete(directory)
+          resolve({ ok, output: extra ? `${output}${extra}` : output })
+        }
+        child.on("error", (error) => finish(false, `\n${error.message}`))
+        child.on("close", (code, signal) => finish(code === 0, signal ? `\nStopped (${signal}).` : undefined))
+      })
+  },
+})

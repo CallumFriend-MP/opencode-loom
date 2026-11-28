@@ -1,0 +1,642 @@
+/* Git changes panel. Colors come from the app's theme variables, with fallbacks for themes that lack them. */
+
+/* Expand: hides the conversation so the side panel takes the full width. Matching stops when the panel collapses,
+   closes or the app's markup changes, and the conversation comes back. */
+[data-pane-row]:has(.wcp[data-expanded]) > [data-slot="session-chat-panel"] {
+  display: none !important;
+}
+
+/* The side region keeps its previous width on the panel and its content; let both fill the freed space. */
+[data-pane-row]:has(.wcp[data-expanded]) #review-panel {
+  flex: 1 1 auto !important;
+  width: auto !important;
+}
+
+[data-pane-row]:has(.wcp[data-expanded]) [data-slot="session-review-content"] {
+  width: 100% !important;
+}
+
+.wcp {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+  container-type: inline-size;
+}
+
+.wcp-busy {
+  cursor: progress;
+}
+
+.wcp-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+/* Change-view picker: counts stay muted until the button is hovered or open, then take their colors. */
+.wcp-mode {
+  position: relative;
+  min-width: 0;
+}
+
+.wcp-mode-button,
+.wcp-mode-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wcp-mode-button .wcp-added,
+.wcp-mode-button .wcp-deleted,
+.wcp-mode-button .wcp-mode-icon,
+.wcp-mode-button .wcp-chevron {
+  color: inherit;
+  opacity: 0.5;
+}
+
+.wcp-mode-button:hover,
+.wcp-mode-button[aria-expanded="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 6%, transparent));
+}
+
+.wcp-mode-button:hover .wcp-added,
+.wcp-mode-button[aria-expanded="true"] .wcp-added {
+  color: var(--syntax-diff-add, #3fb950);
+  opacity: 1;
+}
+
+.wcp-mode-button:hover .wcp-deleted,
+.wcp-mode-button[aria-expanded="true"] .wcp-deleted {
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+.wcp-mode-button:hover .wcp-mode-icon {
+  opacity: 0.85;
+}
+
+.wcp-mode-name {
+  font-size: 13px;
+}
+
+.wcp-mode-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-01, #1f1f1f);
+  box-shadow: var(--v2-elevation-floating, 0 4px 16px rgb(0 0 0 / 0.35));
+}
+
+.wcp-mode-option {
+  width: 100%;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.wcp-mode-button .wcp-mode-name {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+
+/* The Commits row opens its list to the right of the menu. */
+.wcp-commits-item {
+  position: relative;
+}
+
+.wcp-submenu {
+  top: -2px;
+  left: calc(100% + 4px);
+  min-width: 280px;
+  max-width: 420px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.wcp-subject {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+
+.wcp-menu-note {
+  padding: 6px 8px;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+.wcp-mode-option.wcp-open,
+.wcp-mode-option:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.wcp-branch {
+  max-width: 40%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wcp-spacer {
+  flex: 1;
+}
+
+.wcp-empty {
+  padding: 16px;
+  opacity: 0.6;
+}
+
+.wcp-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.wcp-diff {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 24px;
+}
+
+.wcp-tree[hidden] {
+  display: none;
+}
+
+.wcp-tree {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 42%;
+  max-width: 560px;
+  min-width: 240px;
+  border-left: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.wcp-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 3;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.wcp-resize:hover,
+.wcp-resize:active {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 55%, transparent);
+}
+
+.wcp-files-toggle {
+  display: contents;
+}
+
+/* A disabled button gets no pointer events, so let them reach the tooltip trigger to explain why. */
+.wcp-files-toggle button:disabled {
+  pointer-events: none;
+}
+
+.wcp-search {
+  padding: 8px 8px 4px;
+}
+
+.wcp-search [data-component="text-input-v2"] {
+  width: 100%;
+}
+
+.wcp-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+
+.wcp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-right: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wcp-row:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 6%, transparent));
+}
+
+.wcp-all {
+  padding-left: 10px;
+  cursor: default;
+}
+
+.wcp-all:hover {
+  background: transparent;
+}
+
+.wcp-dir .wcp-name {
+  opacity: 0.85;
+}
+
+.wcp-chevron {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+.wcp-selected,
+.wcp-selected:hover {
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+
+.wcp-dim .wcp-name,
+.wcp-dim .wcp-badge {
+  opacity: 0.45;
+}
+
+.wcp-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wcp-badge {
+  flex-shrink: 0;
+  width: 18px;
+  font-family: var(--wcp-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.wcp-added {
+  flex-shrink: 0;
+  color: var(--syntax-diff-add, #3fb950);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wcp-deleted {
+  flex-shrink: 0;
+  color: var(--syntax-diff-delete, #f85149);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Change type as a small outlined square, like Cursor: a dot for modified, a plus for added, a minus for deleted. */
+/* File rows swap their counts for a Discard button when hovered, focused or selected, like Cursor. */
+.wcp-meta {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.wcp-row-revert {
+  display: none;
+  flex-shrink: 0;
+}
+
+.wcp-file:is(:hover, :focus-within, .wcp-selected):has(.wcp-row-revert) .wcp-meta {
+  display: none;
+}
+
+.wcp-file:is(:hover, :focus-within, .wcp-selected) .wcp-row-revert {
+  display: flex;
+}
+
+.wcp-status {
+  position: relative;
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  color: var(--syntax-warning, #d29922);
+}
+
+.wcp-status::after {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  line-height: 1;
+  content: "•";
+}
+
+.wcp-status[data-status="A"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wcp-status[data-status="A"]::after {
+  content: "+";
+}
+
+.wcp-status[data-status="D"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wcp-status[data-status="D"]::after {
+  content: "−";
+}
+
+.wcp-status[data-status="R"],
+.wcp-status[data-status="C"] {
+  color: var(--syntax-info, #58a6ff);
+}
+
+.wcp-status[data-status="R"]::after,
+.wcp-status[data-status="C"]::after {
+  content: "→";
+}
+
+.wcp-status[data-status="U"] {
+  color: var(--syntax-critical, #f85149);
+}
+
+.wcp-status[data-status="U"]::after {
+  content: "!";
+}
+
+/* Checkboxes drawn like Cursor's: a soft rounded square, solid blue with a white mark when checked or partial. */
+.wcp-check {
+  --wcp-check-blue: #3b6fd1;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 3.5px;
+  background: color-mix(in srgb, currentColor 9%, transparent) center / 12px 12px no-repeat;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color 80ms ease-out, border-color 80ms ease-out;
+}
+
+.wcp-check:hover {
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+
+.wcp-check:focus-visible {
+  outline: 2px solid var(--wcp-check-blue);
+  outline-offset: 1px;
+}
+
+.wcp-check:checked,
+.wcp-check:indeterminate {
+  border-color: transparent;
+  background-color: var(--wcp-check-blue);
+}
+
+.wcp-check:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.3 5 8.6 9.5 3.7' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.wcp-check:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+/* Diff: one section per file; its header sticks to the top while the file scrolls past. */
+
+.wcp-file + .wcp-file {
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.wcp-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px 0 6px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  background: var(--v2-background-bg-base, Canvas);
+  cursor: pointer;
+  user-select: none;
+}
+
+.wcp-file-head:hover {
+  background: color-mix(in srgb, currentColor 4%, var(--v2-background-bg-base, Canvas));
+}
+
+.wcp-selected-head {
+  box-shadow: inset 2px 0 0 var(--v2-text-action-primary-base, #4c6ef5);
+}
+
+.wcp-path {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wcp-file-body {
+  overflow-x: auto;
+}
+
+.wcp-placeholder {
+  min-height: 120px;
+}
+
+.wcp-lines {
+  padding: 6px 0 10px;
+  font-family: var(--wcp-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.wcp-line {
+  display: flex;
+  min-width: max-content;
+}
+
+.wcp-num {
+  position: sticky;
+  left: 0;
+  flex-shrink: 0;
+  width: 52px;
+  padding-right: 12px;
+  background: var(--v2-background-bg-base, inherit);
+  text-align: right;
+  opacity: 0.45;
+  user-select: none;
+}
+
+.wcp-code {
+  padding-right: 24px;
+  white-space: pre;
+}
+
+.wcp-line[data-kind="add"] {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
+}
+
+.wcp-line[data-kind="add"] .wcp-num {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 22%, var(--v2-background-bg-base, transparent));
+  color: var(--syntax-diff-add, #3fb950);
+  opacity: 1;
+}
+
+.wcp-line[data-kind="del"] {
+  background: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 14%, transparent);
+}
+
+.wcp-line[data-kind="del"] .wcp-num {
+  background: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 22%, var(--v2-background-bg-base, transparent));
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+.wcp-gap {
+  display: flex;
+  align-items: stretch;
+  min-height: 28px;
+  margin: 4px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-family: var(--font-family-sans, inherit);
+  font-size: 12px;
+}
+
+.wcp-gap button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wcp-gap-arrows {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 32px;
+  border-right: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.wcp-gap-arrows button {
+  display: grid;
+  height: 14px;
+  place-items: center;
+  opacity: 0.6;
+}
+
+.wcp-gap-arrows button:hover,
+.wcp-gap-label:hover {
+  opacity: 1;
+}
+
+.wcp-flip {
+  transform: rotate(180deg);
+}
+
+.wcp-gap-label {
+  flex: 1;
+  padding: 0 12px;
+  text-align: left;
+  opacity: 0.6;
+}
+
+/* Syntax colors from the app's theme. */
+.wcp-code .hljs-keyword,
+.wcp-code .hljs-selector-tag,
+.wcp-code .hljs-meta .hljs-keyword {
+  color: var(--syntax-keyword, #c678dd);
+}
+
+.wcp-code .hljs-string,
+.wcp-code .hljs-template-string,
+.wcp-code .hljs-meta .hljs-string {
+  color: var(--syntax-string, #98c379);
+}
+
+.wcp-code .hljs-number,
+.wcp-code .hljs-literal,
+.wcp-code .hljs-symbol {
+  color: var(--syntax-constant, #d19a66);
+}
+
+.wcp-code .hljs-comment,
+.wcp-code .hljs-quote {
+  color: var(--syntax-comment, #7f848e);
+  font-style: italic;
+}
+
+.wcp-code .hljs-title,
+.wcp-code .hljs-title.function_,
+.wcp-code .hljs-section {
+  color: var(--syntax-object, #61afef);
+}
+
+.wcp-code .hljs-type,
+.wcp-code .hljs-title.class_,
+.wcp-code .hljs-built_in {
+  color: var(--syntax-type, #e5c07b);
+}
+
+.wcp-code .hljs-attr,
+.wcp-code .hljs-attribute,
+.wcp-code .hljs-property {
+  color: var(--syntax-property, #e06c75);
+}
+
+.wcp-code .hljs-variable,
+.wcp-code .hljs-params,
+.wcp-code .hljs-template-variable {
+  color: var(--syntax-variable, inherit);
+}
+
+.wcp-code .hljs-operator {
+  color: var(--syntax-operator, inherit);
+}
+
+.wcp-code .hljs-punctuation {
+  color: var(--syntax-punctuation, inherit);
+}
+
+.wcp-code .hljs-regexp {
+  color: var(--syntax-regexp, #56b6c2);
+}
+
+.wcp-code .hljs-tag,
+.wcp-code .hljs-name {
+  color: var(--syntax-keyword, #e06c75);
+}
+
+.wcp-code .hljs-deletion {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wcp-code .hljs-addition {
+  color: var(--syntax-diff-add, #3fb950);
+}
