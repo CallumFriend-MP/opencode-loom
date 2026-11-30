@@ -5,7 +5,7 @@ An OpenCode Desktop plugin for working across several folders at once: sessions 
 The tree appears in two places:
 
 - **Left sidebar**, replacing the built-in session list. OpenCode has no supported way for plugins to add to the left sidebar, so this attaches to the app's internal markup. The built-in list is hidden only while the tree beside it has rendered: if the tree fails or an OpenCode update changes that markup, the built-in sidebar comes back and a notice says so once.
-- **Pop-up**, opened with ⌘⇧E anywhere, or the **Sessions** button in the title bar on drafts and the Home screen.
+- **Pop-up**, opened with ⌘⇧E anywhere, or Shift+Tab when you're not in a text field, dialog or menu (it works in the message box; can be turned off in Settings), or the **Sessions** button in the title bar on drafts and the Home screen.
 
 ## Setup
 
@@ -35,19 +35,19 @@ If your network's npm registry rejects very recent package versions, `bunfig.tom
 
 ### Layout
 
-- **Left sidebar** lists one row per folder (worktree), sorted alphabetically, with the folder name, its branch, and a git line: commits to pull (↓), commits to push (↑) and changed files (✱). Parts that are zero are left out.
-- **Pop-up** shows the same folder list as the left sidebar, git counts included.
+- **Left sidebar** lists one row per folder (worktree), sorted alphabetically (or by most recent activity, under **Settings › Loom › Folder order**), with the folder name, its branch, and a git line: commits to pull (↓), commits to push (↑) and changed files (✱). Parts that are zero are left out. Each count is also a button, outlined and tinted on hover: ↓ runs **Pull…**, ↑ runs **Push…** and ✱ opens **Changes…**, the same as the folder menu.
+- **Pop-up** has four tabs in place of a title. **All** shows the same folder list as the left sidebar, git counts included. **New** lists every folder (hidden ones excluded) with its branch and no sessions, the folder with the most recent session activity first and folders without sessions last; clicking one, or Enter on a highlighted one, closes the pop-up, starts a session there the same as its **+** in the sidebar (reusing an empty session if the folder has one), and then does what **After creating a session** in Settings says: nothing, OpenCode's model picker, or a choice of model aliases first. The picker is the app's own, opened through an internal command; if an update renames that command, the session still opens, just without the picker. **Active** lists only sessions that are waiting for you, running or unread, in that order and newest first within each, each with its folder name, as in the Pinned section (hover it for the branch); the tab shows how many there are. **PRs** lists your open and draft pull requests in the GitHub repos behind your folders (their `origin` remotes), newest activity first: the title, the repo and number with a **Draft** badge and the review state (approved, changes requested, review required), then the total number of conversation and review comments, the number of unresolved review threads, and a dot for the latest checks (green passed, red failed, amber running). It uses the GitHub CLI's login: without `gh`, or with `gh` signed out, the tab says so. It loads when you open the tab, at most once a minute, then every 3 minutes while the window is focused, and the refresh button reloads it. Clicking a row, or Enter on a highlighted one, closes the pop-up and opens the pull request in a **#number** side-panel tab (see below). The search box filters all four; it is separate from the left sidebar's search, so each keeps its own text. While the pop-up is open, Tab and Shift+Tab cycle through the tabs instead of moving focus. Up and Down highlight rows in turn, wrapping at the ends; Enter, or Space once a row is highlighted, opens a session, collapses or expands a folder, or presses **Show more**/**Show less**, as a click does. Typing in the search box drops the highlight. ⌘F puts the cursor in the search box and selects its text.
 - **Folders** include every project and worktree OpenCode knows about, even without sessions. Folders without sessions are dimmed.
 - **Sessions** come from the 400 most recent top-level sessions. Subagent and archived sessions aren't listed.
 - **Search** filters sessions by title or folder path and shows every match.
 
 ### Sessions
 
-- Each folder shows its **5 most recent** sessions. **Show more** adds 5 at a time and **Show less** goes back to 5. The current session always stays visible.
+- Each folder shows its **5 most recent** sessions (3, 10 or 20 under **Settings › Loom › Sessions per folder**). **Show more** adds that many again and **Show less** goes back. The current session always stays visible. "Recent" and the time on each row (`5m`, `2h`, `3d`) count from the session's last activity, meaning when its latest run started or ended; renaming, reading or moving a session doesn't change it. Hovering a session shows an archive button just before the time, which does the same as **Archive** in its menu.
 - An **amber exclamation mark** marks a session waiting for you: a permission request or a question from it or one of its subagents. It takes priority over the other markers.
-- A **spinner** marks a running session, with how long it has been running, such as `1m 05s`. An **unread** session has a bold title and a dot. A session is unread when a run finished and nobody viewed it yet, or when you marked it unread here. Opening it clears the mark.
+- A **spinner** marks a running session, with how long it has been running, such as `1m 05s`. A session counts as running while any of its subagents runs or it has queued prompts, and the timer runs from the start of the whole run, through handoffs to and from subagents. An **unread** session has a bold title and a dot. A session is unread when a run finished and nobody viewed it yet, or when you marked it unread here. Opening it clears the mark.
 - A **collapsed folder** shows the amber exclamation mark when any session inside waits for you, otherwise a spinner when any is running, otherwise a dot when any is unread. Expanded folders don't, since their sessions show it.
-- **Long titles** scroll on hover after 0.4 seconds, unless macOS Reduce motion is on.
+- **Long titles** scroll on hover after 0.4 seconds. With **Scroll long names on hover** off in Settings, or macOS Reduce motion on, they stay still and show the full name as a tooltip.
 - **Clicking a session** opens it. **+** on a folder starts a new session in that folder, or reopens an unused one already there (no title and never run), so repeated clicks don't pile up empty sessions.
 
 ### Session menu (right-click)
@@ -58,7 +58,7 @@ If your network's npm registry rejects very recent package versions, `bunfig.tom
 - **Changes…** opens the session with the **Git changes** panel for its folder.
 - **Pin** keeps the session at the top of its folder, outside the 5-session limit.
 - **Pin globally** moves the session to a **Pinned** section above all folders. A session has one pin at most.
-- **Archive** archives the session in OpenCode, which removes it from the tree. The notice that follows has **Undo**. If it was the open session, the next session in the same folder opens (the one above it when it was last); if the folder has no other sessions, a new one opens there.
+- **Archive** archives the session in OpenCode, which removes it from the tree. The notice that follows has **Undo**. If it was the open session, the session you had open before it comes back; without one, the session below it in the same folder opens (the one above when it was last), and if the folder has no other sessions, a new one opens there. **Settings › Loom › After archiving the open session** can switch this to always the session below, or to staying put. The same applies when the open session is archived elsewhere, such as with OpenCode's own ⌘⇧S, though without the **Undo** notice.
 
 ### Folder menu (right-click)
 
@@ -69,7 +69,7 @@ If your network's npm registry rejects very recent package versions, `bunfig.tom
 - On success the pop-up closes and a notice shows a one-line summary, such as "Already up to date" or "Pushed to feature". On failure it stays open with git's error and the full output. If it was sent to the background, an error notice offers **Show details**.
 - git never waits for a password, an action stops after 5 minutes, and a folder runs one action at a time.
 - **Pull…** and **Switch branch…** ask first when a session in that folder is running.
-- **Hide folder** removes the folder from the tree and from git checks. **Manage hidden folders…** brings it back.
+- **Hide folder** removes the folder from the tree and from git checks. To bring it back, press **Show** next to it under **Settings › Loom › Hidden folders**.
 
 ### Git changes panel
 
@@ -77,24 +77,62 @@ A side-panel tab for reviewing and staging a folder's uncommitted changes, laid 
 
 - **Header:** pick **Unstaged** (working copy against the index), **Staged** (index against the last commit) or **Uncommitted** (both), each with its +/− totals, muted until you hover them. **Commits ›** lists the branch's own commits (those its base branch, usually `origin/master` or `origin/main`, doesn't have; merge commits left out) with their +/− counts: pick **All commits** for everything since the branch left its base, or a single commit. Commit views are read-only: no checkboxes or discard buttons. The branch button opens **Switch branch…**. The file-tree button at the far right hides or shows the file list. Drag the list's left edge to resize it, double-click the edge to reset; both are remembered. **Expand** (←|→) hides the conversation so the panel takes the full width; press it again to bring the conversation back.
 - **File list:** search, a checkbox that stages or unstages everything listed, and a tree with single-child folders merged into one row. Each file shows its line counts and change type; hovering or selecting the file swaps them for a **Discard changes** button when the file has unstaged changes. A checkbox is checked when the file is fully staged and shows a dash when only part of it is. Checking a folder stages everything under it.
-- **Diffs:** every file in the chosen view, one after another in file-list order, with line numbers, added and removed lines, and syntax highlighting in the theme's colors. Clicking a file's header collapses it to just the header, and clicking again expands it. The header button left of **Expand** collapses every file, or expands them all once all are collapsed. Headers stay at the top while their file scrolls past. Picking a file in the list scrolls to its diff. Diffs load as they come into view. Unchanged stretches collapse into "N unmodified lines" bars: the arrows show 20 more lines, the label shows all of them. **Discard changes** (the undo arrow) asks first, then puts the file back to its staged or committed version; a new file is deleted.
+- **Diffs:** every file in the chosen view, one after another in file-list order, with line numbers, added and removed lines, and syntax highlighting in the theme's colors. Clicking a file's header collapses it to just the header, and clicking again expands it. The header button left of **Expand** collapses every file, or expands them all once all are collapsed. Headers stay at the top while their file scrolls past. Picking a file in the list scrolls to its diff. Diffs load as they come into view. Unchanged stretches collapse into "N unmodified lines" bars: the arrows show 20 more lines, the label shows all of them. **Discard changes** (the undo arrow) asks first, then puts the file back to its staged or committed version; a new file is deleted. The same arrow appears when hovering a folder in the file list, for everything under it, and as **Discard all changes** in the header and when hovering the "N files changed" row, for every file listed (search narrows it). All three keep staged changes and only discard what's unstaged, using `git restore --worktree` for changed files and `git clean -f` for new ones, limited to the listed paths; ignored files are never touched. They're hidden in the **Staged** and commit views.
 - The panel refreshes every 5 seconds while visible and right after each change. Panels narrower than 640px hide the file list and disable its button; widen the panel or use **Expand** to get it back.
 
 Expand hides the conversation through the app's internal markup. If an OpenCode update changes it, Expand widens the panel as far as the app allows instead.
+
+### Pull request panel
+
+A side-panel tab for one pull request, opened from the pop-up's **PRs** tab. It goes on the open session; without one, on the latest session in a folder checked out on the PR's branch, else in any folder of that repo, else a new session there. It shows:
+
+- **Header:** repo and number, title, badges for open or draft, review state, checks and merge conflicts, then author, branch → base, files changed with +/− lines, and when it was last updated.
+- **Unresolved comments:** every unresolved review thread with its file and line (marked **Outdated** when the code has moved on) and each comment's author, age and body as Markdown. Resolved threads and diffs aren't shown.
+
+It reloads every 3 minutes while the window is focused, and the refresh button reloads it at once. Like the PRs tab, it uses the GitHub CLI's login.
 
 ### Commands
 
 | Command | Does |
 |---|---|
 | Show sessions (⌘⇧E) | Opens or closes the sessions pop-up |
-| Sessions in left sidebar… | Replaces the built-in list, shows the tree above it, or turns the left sidebar tree off |
+| Show/Hide Loom in left sidebar | Turns Loom's list in the left sidebar on or off, like the setting |
 | Show/Hide Home, Search and New session in left sidebar | Toggles the built-in buttons above the tree (hidden by default) |
-| Manage hidden folders… | Shows a hidden folder again |
+| Manage hidden folders… | Opens **Settings › Loom**, which lists hidden folders |
 | Refresh sessions sidebar | Reloads the session list |
 
 ### What's saved
 
 Pins, unread marks, hidden folders, collapsed folders and the left sidebar settings survive restarts. They exist only in this plugin; the built-in session list doesn't know about them. **Show more** expansion resets on restart.
+
+## Settings
+
+**Settings › Loom** holds the plugin's options; they survive restarts.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Show in left sidebar | On | Loom's list replaces the app's session list in the left sidebar. Off brings the app's list back; the ⌘⇧E pop-up still works. The **Show/Hide Loom in left sidebar** command flips the same setting. |
+| Opens on | The last tab used | Which tab the Sessions pop-up opens on: the last one used (reset to **All** when the window reloads), always **All**, or **Active** whenever a session is running, waiting for you or unread, else **All**. |
+| Shift+Tab opens the pop-up | On | Shift+Tab opens the Sessions pop-up from the message box or the page; off gives Shift+Tab back to normal focus movement. The same section shows the pop-up's main shortcut (⌘⇧E unless changed in **Settings › Shortcuts**). |
+| Fetch in the background | Every 3 minutes | How often each repo is fetched in the background: off, every minute, every 3 minutes or every 10 minutes. See [Git status refresh](#git-status-refresh). |
+| After archiving the open session | Open the previous session | Where to go when you archive the session you're in: the session you had open before it (in any folder), the one below it in its folder, or stay. Without a previous session, or with no session below, a neighbour in the folder opens; with none left in the folder, a new session opens. The previous-session history is kept per window and starts empty after a reload. |
+| Scroll long names on hover | On | Cut-off names scroll on hover. Off keeps them still and shows the full name as a tooltip instead. |
+| Session list | Grouped by folder | **All sessions, most recent first** replaces the folder tree in the left sidebar and the pop-up's **All** tab with one list of every session, newest activity first, each with its folder name at the end of the row (like the Pinned section) and its time or status. Globally pinned sessions stay in the Pinned section above; hidden folders stay hidden. Folder rows, with their **+** and git counts, aren't shown in this layout, so start sessions from the pop-up's **New** tab. |
+| Show branch under folders | On | Shows each folder's current branch under its name, in the left sidebar and the pop-up (including **New**). Off hides it; the git counts have their own switch. |
+| Show git counts under folders | On | Shows the ↓ ↑ ✱ counts next to each folder's branch, in the left sidebar and the pop-up. Off hides them; the branch name, background fetch and the Git changes panel are unaffected. |
+| Folder order | Alphabetical | Sorts folders in the left sidebar and the pop-up's **All** tab alphabetically, or by most recent session activity, newest first; folders without sessions go last. |
+| Sessions per folder | 5 | How many sessions each folder lists before **Show more** (3, 5, 10 or 20), in the left sidebar and the pop-up's **All** tab. Changing it collapses any folders you expanded with **Show more**. |
+| After creating a session | Nothing | What follows **+** on a folder in the sidebar, or picking a folder in the pop-up's **New** tab: nothing, OpenCode's model picker on the new session, or a choice of model aliases (see below). |
+
+### Model aliases
+
+**Model aliases** are named models, such as *Review* or *Coding*, each with a model and a reasoning level. **Add alias…** opens a form with a name and a searchable list of every model from your connected providers, grouped by provider with collapsible groups. A **Recent** group at the top lists the models of your five most recently active sessions, with their provider. The picked model shows a reasoning-level dropdown beside its name, starting at Medium when the model offers it, else at its first level. Models you hid in OpenCode's own picker still appear, because plugins can't read that choice. Each alias row has move up/down, edit and delete buttons; the order is the order offered when creating a session. An alias whose model or reasoning level is no longer available is greyed out, here and when creating a session.
+
+With **After creating a session** set to **Pick a model alias**, picking a folder shows a second step in the pop-up instead of creating the session at once: the aliases, then **Default model** and **Other model…** (OpenCode's picker). Arrows, Enter, search and Escape (back to the folders) work there too. **+** in the sidebar opens the pop-up straight at this step. Picking an alias creates the session and selects its model and reasoning, the way the model picker would; if that fails, the session keeps its default model and a notice says so. With no aliases yet, OpenCode's picker opens instead.
+
+### Hidden folders
+
+At the bottom of the page, **Hidden folders** lists every folder hidden with **Hide folder**, by name with its full path, and a **Show** button that brings it back.
 
 ## Git status refresh
 
@@ -104,7 +142,12 @@ The plugin's server part runs `git status` for each folder. Folders refresh:
 - every **10 seconds** for repos with git's file watcher turned on
 - every **60 seconds** for all other repos
 
-Refreshes pause while the OpenCode window is hidden. The ↓ count compares against the last fetch; the plugin never fetches on its own.
+Refreshes pause while the OpenCode window is hidden. The ↓ count compares against the last fetch, so the plugin also fetches in the background, the way VS Code's `git.autofetch` does:
+
+- Each repository is fetched at most once per period, every 3 minutes unless changed under **Settings › Loom › Fetch in the background** (which can also turn it off), and only while an OpenCode window is focused. Worktrees of one repo share a single fetch.
+- It runs a plain `git fetch` from the default remote. It never pulls, pushes or prunes.
+- Hidden folders, and folders with a pull, push or branch switch running, are skipped.
+- Failures are ignored. If a fetch fails because of credentials (for example a declined SSH key approval), that repo isn't fetched again until a manual **Pull…** or **Push…** there succeeds.
 
 ### Turn on git's file watcher for faster refreshes
 

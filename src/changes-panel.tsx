@@ -339,6 +339,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     }
 
+    // Discarding only touches unstaged changes, so it's offered in the views that show them.
+    const canRevert = (group: readonly ChangedFile[]) =>
+      !commitView() && workMode() !== "staged" && group.some((file) => file.unstaged)
+
     const revert = async (group: readonly ChangedFile[]) => {
       const rpc = deps.rpc()
       const targets = group.filter((file) => file.unstaged)
@@ -453,6 +457,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                       <Checkbox state={stageStateOf(group())} label={dir.path} onToggle={() => toggle(group())} />
                     </Show>
                     <span class="wcp-name">{dir.name}</span>
+                    <span class="wcp-spacer" />
+                    <Show when={canRevert(group())}>
+                      <span class="wcp-row-revert" onClick={(event) => event.stopPropagation()}>
+                        <ui.Tooltip value={ctx.t("changes.revertFolder")}>
+                          <ui.IconButton
+                            icon="arrow-undo-down"
+                            size="small"
+                            variant="ghost-muted"
+                            label={ctx.t("changes.revertFolder")}
+                            onClick={() => void revert(group())}
+                          />
+                        </ui.Tooltip>
+                      </span>
+                    </Show>
                   </div>
                   <Show when={!folded[dir.path]}>
                     <TreeRows node={dir} depth={rowProps.depth + 1} />
@@ -638,6 +656,18 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             )}
           </Show>
           <span class="wcp-spacer" />
+          <Show when={!commitView() && workMode() !== "staged"}>
+            <ui.Tooltip value={ctx.t("changes.revertAll")}>
+              <ui.IconButton
+                icon="arrow-undo-down"
+                size="small"
+                variant="ghost-muted"
+                disabled={!canRevert(listed())}
+                label={ctx.t("changes.revertAll")}
+                onClick={() => void revert(listed())}
+              />
+            </ui.Tooltip>
+          </Show>
           <ui.Tooltip value={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}>
             <ui.IconButton
               icon={allCollapsed() ? "expand" : "collapse"}
@@ -757,6 +787,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     <Checkbox state={stageStateOf(visibleFiles())} label={ctx.t("changes.stageAll")} onToggle={() => toggle(visibleFiles())} />
                   </Show>
                   <span class="wcp-name">{ctx.plural("changes.filesChanged", visibleFiles().length)}</span>
+                  <span class="wcp-spacer" />
+                  <Show when={canRevert(visibleFiles())}>
+                    <span class="wcp-row-revert">
+                      <ui.Tooltip value={ctx.t("changes.revertAll")}>
+                        <ui.IconButton
+                          icon="arrow-undo-down"
+                          size="small"
+                          variant="ghost-muted"
+                          label={ctx.t("changes.revertAll")}
+                          onClick={() => void revert(visibleFiles())}
+                        />
+                      </ui.Tooltip>
+                    </span>
+                  </Show>
                 </div>
                 <div class="wcp-list">
                   <TreeRows node={tree()} depth={0} />

@@ -44,6 +44,68 @@ export type Changes = { branch?: string; files: ChangedFile[]; truncated: boolea
 /** "range" compares two commits, given as `from` and `to`. */
 export type DiffMode = "unstaged" | "staged" | "all" | "range"
 
+/**
+ * An open or draft pull request. `review` is GitHub's review decision (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED)
+ * and `checks` the latest commit's check rollup (SUCCESS, FAILURE, ERROR, PENDING, EXPECTED); both empty when unknown.
+ * `comments` counts conversation and review comments; `unresolved` counts open review threads.
+ */
+export type PullRequest = {
+  repo: string
+  number: number
+  title: string
+  url: string
+  draft: boolean
+  branch: string
+  updated: number
+  review: string
+  checks: string
+  comments: number
+  unresolved: number
+}
+
+/** `missing`: no `gh` on the PATH; `logged-out`: `gh` isn't signed in; `error`: anything else, with `message`. */
+export type PullRequests = {
+  status: "ok" | "missing" | "logged-out" | "error"
+  message?: string
+  repos: string[]
+  /** The listed folders whose `origin` is each repo. */
+  folders: Record<string, string[]>
+  prs: PullRequest[]
+}
+
+export type ReviewThread = {
+  path: string
+  line: number
+  outdated: boolean
+  comments: { author: string; body: string; created: number; url: string }[]
+}
+
+export type PullRequestDetails = {
+  status: "ok" | "missing" | "logged-out" | "error"
+  message?: string
+  pr?: {
+    repo: string
+    number: number
+    title: string
+    url: string
+    author: string
+    draft: boolean
+    state: string
+    created: number
+    updated: number
+    branch: string
+    base: string
+    additions: number
+    deletions: number
+    files: number
+    review: string
+    mergeable: string
+    checks: string
+    /** Unresolved review threads only. */
+    threads: ReviewThread[]
+  }
+}
+
 export type BranchCommit = { sha: string; subject: string; added: number; deleted: number }
 
 /** Commits on the branch that `base` lacks, newest first; `from` is where the branch left `base`. */
@@ -219,6 +281,90 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
       output: { type: "object", properties: { files: CHANGED_FILES }, required: ["files"], additionalProperties: false },
+    },
+    githubPullRequest: {
+      input: {
+        type: "object",
+        properties: { repo: { type: "string" }, number: { type: "number" } },
+        required: ["repo", "number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "missing", "logged-out", "error"] },
+          message: { type: "string" },
+          pr: { type: "object" },
+        },
+        required: ["status"],
+        additionalProperties: false,
+      },
+    },
+    githubPullRequests: {
+      input: {
+        type: "object",
+        properties: { directories: { type: "array", items: { type: "string" } } },
+        required: ["directories"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "missing", "logged-out", "error"] },
+          message: { type: "string" },
+          repos: { type: "array", items: { type: "string" } },
+          folders: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+          prs: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                repo: { type: "string" },
+                number: { type: "number" },
+                title: { type: "string" },
+                url: { type: "string" },
+                draft: { type: "boolean" },
+                branch: { type: "string" },
+                updated: { type: "number" },
+                review: { type: "string" },
+                checks: { type: "string" },
+                comments: { type: "number" },
+                unresolved: { type: "number" },
+              },
+              required: [
+                "repo",
+                "number",
+                "title",
+                "url",
+                "draft",
+                "branch",
+                "updated",
+                "review",
+                "checks",
+                "comments",
+                "unresolved",
+              ],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["status", "repos", "folders", "prs"],
+        additionalProperties: false,
+      },
+    },
+    gitFetch: {
+      input: {
+        type: "object",
+        properties: { directories: { type: "array", items: { type: "string" } }, periodMs: { type: "number" } },
+        required: ["directories"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { fetched: { type: "array", items: { type: "string" } } },
+        required: ["fetched"],
+        additionalProperties: false,
+      },
     },
     gitStage: {
       input: {

@@ -326,6 +326,8 @@
   display: none;
 }
 
+.wcp-all:is(:hover, :focus-within) .wcp-row-revert,
+.wcp-dir:is(:hover, :focus-within) .wcp-row-revert,
 .wcp-file:is(:hover, :focus-within, .wcp-selected) .wcp-row-revert {
   display: flex;
 }

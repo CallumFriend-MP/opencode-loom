@@ -99,7 +99,95 @@
 }
 
 .wts-dialog {
+  display: flex;
+  flex-direction: column;
   height: min(70vh, 640px);
+}
+
+/* In the pop-up the tabs, search box and rows share one left edge. */
+.wts-dialog .wts-search {
+  padding: 2px 6px 6px;
+}
+
+.wts-dialog > .wts {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The tabs stand in for the pop-up's title, which stays for screen readers only; this reaches into the app's dialog
+   markup, so if that changes the title simply shows above the tabs again. */
+[data-slot="dialog-container"]:has(.wts-dialog) {
+  position: relative;
+}
+
+/* Only the close button is left in the header: shrink the header to it and line it up with the tabs. The header's
+   positioning box sits about 14px inside the container, so these offsets put the button 16px from the right edge and
+   centered on the tab row. */
+[data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-header"] {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  width: auto;
+  padding: 0;
+}
+
+[data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-close-button"] {
+  margin: 0;
+}
+
+[data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-title-group"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.wts-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 12px 44px 6px 6px;
+}
+
+.wts-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.wts-tab:hover {
+  opacity: 0.9;
+}
+
+.wts-tab[aria-selected="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  opacity: 1;
+}
+
+.wts-tab-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.wts-context {
+  max-width: 35%;
 }
 
 .wts-search {
@@ -147,6 +235,13 @@
 .wts-row:hover,
 .wts-row:focus-within {
   background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.wts-row[data-wts-highlight],
+.wts-more-button[data-wts-highlight] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  outline: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  outline-offset: -1px;
 }
 
 .wts-project-row {
@@ -325,9 +420,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Clickable counts: a border and tint appear on hover only; the transparent border and negative margin keep the layout fixed. */
 .wts-git-item {
   display: flex;
   align-items: center;
+  margin: -1px -4px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.wts-git-item:hover,
+.wts-git-item:focus-visible {
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  outline: none;
+}
+
+.wts-git-item:active {
+  background: color-mix(in srgb, currentColor 22%, transparent);
 }
 
 .wts-git-icon {
@@ -461,6 +573,17 @@
   outline: none;
 }
 
+/* Shown on hover just before the time or status, so the time keeps its place and the title gives up the room. */
+.wts-archive {
+  display: none;
+  flex-shrink: 0;
+}
+
+.wts-session-row:hover .wts-archive,
+.wts-session-row:focus-within .wts-archive {
+  display: flex;
+}
+
 .wts-add svg,
 .wts-add [data-component="icon"] {
   width: 14px;
@@ -479,7 +602,10 @@
   opacity: 0.65;
 }
 
-.wts-pinned .wts-session-row {
+.wts-recent .wts-session-row,
+.wts-pinned .wts-session-row,
+.wts-active-list .wts-session-row,
+.wts-new-row {
   padding-left: 8px;
 }
 
@@ -601,4 +727,498 @@
 
 .wts-elapsed {
   font-variant-numeric: tabular-nums;
+}
+
+.wts-new-plus {
+  flex-shrink: 0;
+  margin-left: auto;
+  opacity: 0;
+}
+
+.wts-new-row:hover .wts-new-plus,
+.wts-new-row:focus-visible .wts-new-plus,
+.wts-new-row[data-wts-highlight] .wts-new-plus {
+  opacity: 0.6;
+}
+
+/* Full name of a cut-off label when scrolling is off; drawn by the plugin since native title tooltips don't show. */
+.wts-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 320px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02, #2a2a2a);
+  box-shadow: var(--v2-elevation-floating, 0 4px 16px rgb(0 0 0 / 0.35));
+  color: var(--v2-text-text-base, inherit);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* Model aliases: the editor dialog, the settings rows and the pop-up step between folder and session. */
+.wla-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+
+.wla-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.wla-grow {
+  flex: 1;
+}
+
+.wla-label {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.wla-editor [data-component="text-input-v2"] {
+  width: 100%;
+}
+
+.wla-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 8px;
+}
+
+.wla-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.wla-picker-search [data-component="text-input-v2"] {
+  flex: 1;
+}
+
+
+.wla-models {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 140px;
+  overflow-y: auto;
+  padding: 0 4px 4px;
+}
+
+.wla-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 4px;
+  border: 0;
+  background: var(--v2-background-bg-layer-01, #1f1f1f);
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wla-group:hover {
+  color: inherit;
+}
+
+.wla-group-count {
+  margin-left: auto;
+  padding-right: 4px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.wla-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding-right: 4px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.wla-model-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px 0 24px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The check sits in the indent so names stay aligned. */
+.wla-model[aria-selected="true"] .wla-model-pick {
+  padding-left: 6px;
+}
+
+.wla-model-provider {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-check {
+  flex-shrink: 0;
+  width: 12px;
+}
+
+/* The picked row's name takes only its own width, so the reasoning level follows it rather than the row's end. */
+.wla-model[aria-selected="true"] .wla-model-pick {
+  flex: 0 1 auto;
+  padding-right: 0;
+}
+
+.wla-model-reasoning {
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.wla-model-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-model:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.wla-model[aria-selected="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+
+.wla-note {
+  padding: 12px 8px;
+  opacity: 0.6;
+}
+
+.wla-missing {
+  opacity: 0.45;
+}
+
+.wla-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.wla-down svg {
+  transform: rotate(180deg);
+}
+
+.wla-footer {
+  display: flex;
+  padding-top: 8px;
+}
+
+.wla-step-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 44px 4px 4px;
+}
+
+.wla-step-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-choice {
+  padding-left: 8px;
+}
+
+.wla-choice-model {
+  margin-left: auto;
+  max-width: 60%;
+}
+
+.wla-choice:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Pull requests tab: title over repo, number, draft and review state; counts and checks at the end. */
+.wts-pr-bar {
+  display: flex;
+  align-items: center;
+  padding: 0 6px 2px 14px;
+}
+
+.wts-pr-status {
+  padding: 12px 14px;
+  line-height: 1.4;
+}
+
+.wts-pr-row {
+  text-align: left;
+}
+
+.wts-pr-line {
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.wts-pr-draft {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.wts-pr-review[data-review="APPROVED"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-pr-review[data-review="CHANGES_REQUESTED"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wts-pr-meta {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wts-pr-count {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.75;
+}
+
+.wts-pr-count svg {
+  width: 12px;
+  height: 12px;
+}
+
+.wts-pr-open {
+  color: #e3a33b;
+  opacity: 1;
+}
+
+.wts-pr-checks {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e3a33b;
+}
+
+.wts-pr-checks[data-checks="SUCCESS"] {
+  background: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-pr-checks[data-checks="FAILURE"],
+.wts-pr-checks[data-checks="ERROR"] {
+  background: var(--syntax-diff-delete, #f85149);
+}
+
+/* Pull request side panel. */
+.wpr {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+
+.wpr-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 24px;
+}
+
+.wpr-empty {
+  padding: 24px 16px;
+  opacity: 0.6;
+}
+
+.wpr-repo {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.wpr-spacer {
+  flex: 1;
+}
+
+.wpr-title {
+  margin: 4px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.wpr-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.wpr-badge {
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.wpr-badge[data-kind="open"],
+.wpr-badge[data-review="APPROVED"],
+.wpr-badge[data-checks="SUCCESS"] {
+  background: color-mix(in srgb, #3fb950 22%, transparent);
+}
+
+.wpr-badge[data-review="CHANGES_REQUESTED"],
+.wpr-badge[data-checks="FAILURE"],
+.wpr-badge[data-checks="ERROR"],
+.wpr-badge[data-kind="conflict"] {
+  background: color-mix(in srgb, #f85149 22%, transparent);
+}
+
+.wpr-badge[data-checks="PENDING"],
+.wpr-badge[data-checks="EXPECTED"] {
+  background: color-mix(in srgb, #e3a33b 22%, transparent);
+}
+
+.wpr-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.wpr-facts dt {
+  opacity: 0.6;
+}
+
+.wpr-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.wpr-mono {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.wpr-added {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-deleted {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-section {
+  margin-top: 20px;
+}
+
+.wpr-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wpr-count {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.wpr-muted {
+  margin: 0;
+  opacity: 0.6;
+}
+
+.wpr-markdown {
+  overflow-wrap: anywhere;
+}
+
+.wpr-thread {
+  margin-bottom: 12px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 8px;
+}
+
+.wpr-thread-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.wpr-comment {
+  padding: 8px 10px;
+}
+
+.wpr-comment + .wpr-comment {
+  border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.wpr-comment-head {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.wpr-author {
+  font-weight: 600;
 }

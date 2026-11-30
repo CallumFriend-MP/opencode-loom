@@ -1,6 +1,19 @@
 import { Schema } from "effect"
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
-import { createStore } from "solid-js/store"
+import {
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  useContext,
+} from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import {
   Command,
@@ -10,14 +23,17 @@ import {
   Plugin,
   Slot,
   Store,
+  SettingsPage,
   Style,
   TitlebarItem,
   type PanelTab,
 } from "@opencode/plugin/gui"
 import type { OpenCodeClient } from "@opencode/client"
+import { type AliasChoice, createAliases } from "./aliases"
 import { createChangesPanel } from "./changes-panel"
-import { LeftSidebarTree, type LeftSidebarMode } from "./left-sidebar"
-import { type GitBranch, type GitResult, type GitState, Loom } from "./rpc"
+import { createPrPanel } from "./pr-panel"
+import { LeftSidebarTree } from "./left-sidebar"
+import { type GitBranch, type GitResult, type GitState, Loom, type PullRequest, type PullRequests } from "./rpc"
 import changes from "./icons/changes.svg?raw"
 import collapseH from "./icons/collapse-h.svg?raw"
 import commit from "./icons/commit.svg?raw"
@@ -30,7 +46,6 @@ const SERVER = "sidecar"
 const PAGE_SIZE = 100
 const MAX_SESSIONS = 400
 const REFRESH_DEBOUNCE_MS = 300
-const SESSION_STEP = 5
 const WHOLE_CONVERSATION = "whole-conversation"
 const GIT_DEBOUNCE_MS = 1_000
 const GIT_REFRESH_MS = 10_000
@@ -58,6 +73,7 @@ type SessionRow = {
   title: string
   projectID: string
   directory: string
+  /** Last activity: when the latest run started or ended, else when the session was created. */
   updated: number
   idle: number | undefined
   viewed: number | undefined
@@ -65,6 +81,8 @@ type SessionRow = {
   busy: number | undefined
   /** Never prompted: no title yet and no run, as left by a new session that was opened and not used. */
   empty: boolean
+  /** The model the session last ran with, if any. */
+  model: { providerID: string; modelID: string } | undefined
 }
 
 type WorktreeGroup = {
@@ -96,18 +114,38 @@ const MARQUEE_END_PAUSE_MS = 2_000
 
 // At rest, overflowing text keeps its start and end with an ellipsis in the middle. While the row is hovered, the full
 // text slides to its end, waits, slides back, waits at the start and repeats; the first slide starts sooner.
+// Set from the plugin's settings; when off, a cut-off name shows its full text as a tooltip instead of scrolling.
+const [marqueeEnabled, setMarqueeEnabled] = createSignal(true)
+const TOOLTIP_DELAY_MS = 500
+
 function ScrollingText(props: { text: string; class?: string }) {
   let outer!: HTMLSpanElement
   let inner!: HTMLSpanElement
   let head!: HTMLSpanElement
   let tail!: HTMLSpanElement
   let animation: Animation | undefined
+  // The window doesn't show native title tooltips, so a cut-off name that doesn't scroll draws its own.
+  let tipTimer: ReturnType<typeof setTimeout> | undefined
+  const [tip, setTip] = createSignal<{ x: number; y: number }>()
   const split = () => Math.ceil(props.text.length / 2)
+  const scrolls = () => marqueeEnabled() && !matchMedia("(prefers-reduced-motion: reduce)").matches
+  const cutOff = () => head.scrollWidth + tail.scrollWidth > outer.clientWidth
+  const showTip = () => {
+    if (scrolls() || !cutOff()) return
+    tipTimer = setTimeout(() => {
+      const rect = outer.getBoundingClientRect()
+      setTip({ x: rect.left, y: rect.bottom + 4 })
+    }, TOOLTIP_DELAY_MS)
+  }
+  const hideTip = () => {
+    clearTimeout(tipTimer)
+    setTip(undefined)
+  }
   const start = () => {
     const style = getComputedStyle(outer)
     const room = outer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
     const distance = head.scrollWidth + tail.scrollWidth - room
-    if (distance <= 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    if (distance <= 0 || !scrolls()) return
     const move = (distance / MARQUEE_PX_PER_SECOND) * 1000
     const total = MARQUEE_START_PAUSE_MS + move * 2 + MARQUEE_END_PAUSE_MS
     const at = (ms: number) => ms / total
@@ -116,8 +154,14 @@ function ScrollingText(props: { text: string; class?: string }) {
       [
         { transform: "translateX(0)", offset: 0 },
         { transform: "translateX(0)", offset: at(MARQUEE_START_PAUSE_MS) },
-        { transform: `translateX(-${distance}px)`, offset: at(MARQUEE_START_PAUSE_MS + move) },
-        { transform: `translateX(-${distance}px)`, offset: at(MARQUEE_START_PAUSE_MS + move + MARQUEE_END_PAUSE_MS) },
+        {
+          transform: `translateX(-${distance}px)`,
+          offset: at(MARQUEE_START_PAUSE_MS + move),
+        },
+        {
+          transform: `translateX(-${distance}px)`,
+          offset: at(MARQUEE_START_PAUSE_MS + move + MARQUEE_END_PAUSE_MS),
+        },
         { transform: "translateX(0)", offset: 1 },
       ],
       // A negative delay skips most of the first start pause, so only the first slide begins after the short delay.
@@ -138,10 +182,15 @@ function ScrollingText(props: { text: string; class?: string }) {
     const row = outer.closest(".wts-row") ?? outer
     row.addEventListener("mouseenter", start)
     row.addEventListener("mouseleave", stop)
+    outer.addEventListener("mouseenter", showTip)
+    outer.addEventListener("mouseleave", hideTip)
     onCleanup(() => {
       stop()
+      hideTip()
       row.removeEventListener("mouseenter", start)
       row.removeEventListener("mouseleave", stop)
+      outer.removeEventListener("mouseenter", showTip)
+      outer.removeEventListener("mouseleave", hideTip)
     })
   })
   return (
@@ -155,6 +204,22 @@ function ScrollingText(props: { text: string; class?: string }) {
       <span ref={inner} class="wts-marquee-text">
         {props.text}
       </span>
+      <Show when={tip()}>
+        {(at) => (
+          <Portal>
+            <div
+              class="wts-tooltip"
+              role="tooltip"
+              style={{
+                left: `${Math.max(8, Math.min(at().x, window.innerWidth - 328))}px`,
+                top: `${Math.min(at().y, window.innerHeight - 40)}px`,
+              }}
+            >
+              {props.text}
+            </div>
+          </Portal>
+        )}
+      </Show>
     </span>
   )
 }
@@ -162,6 +227,14 @@ function ScrollingText(props: { text: string; class?: string }) {
 const basename = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path
 
 // The two largest units, e.g. "45s", "1m 05s", "1h 23m", "1d 2h".
+const RUN_GRACE_MS = 2_000
+const RECENT_MODELS = 5
+const PRS_STALE_MS = 60_000
+const PRS_REFRESH_MS = 180_000
+// How recently the view may have left a session for its archive event to still count as archiving the open session.
+const CLOSED_TAB_WINDOW_MS = 3_000
+const GIT_FETCH_TICK_MS = 30_000
+
 const formatElapsed = (ms: number) => {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   const pad = (value: number) => String(value).padStart(2, "0")
@@ -171,8 +244,8 @@ const formatElapsed = (ms: number) => {
   return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`
 }
 
-const relativeTime = (time: number) => {
-  const minutes = Math.round((Date.now() - time) / 60_000)
+const relativeTime = (time: number, now: number) => {
+  const minutes = Math.round((now - time) / 60_000)
   if (minutes < 1) return "now"
   if (minutes < 60) return `${minutes}m`
   const hours = Math.round(minutes / 60)
@@ -188,14 +261,58 @@ export default Plugin.define({
     tree: Store.global(Schema.Struct({ collapsed: Schema.Array(Schema.String) }), { collapsed: [] }),
     left: Store.global(Schema.Struct({ mode: Schema.Literals(["replace", "above", "off"]) }), { mode: "replace" }),
     marks: Store.global(Schema.Struct({ unread: Schema.Array(Schema.String) }), { unread: [] }),
-    nav: Store.global(Schema.Struct({ hidden: Schema.Boolean }), { hidden: true }),
-    changesView: Store.global(Schema.Struct({ files: Schema.Boolean }), { files: true }),
-    changesTree: Store.global(Schema.Struct({ width: Schema.Number }), { width: 0 }),
-    folders: Store.global(Schema.Struct({ hidden: Schema.Array(Schema.String) }), { hidden: [] }),
-    pins: Store.global(Schema.Struct({ local: Schema.Array(Schema.String), global: Schema.Array(Schema.String) }), {
-      local: [],
-      global: [],
+    nav: Store.global(Schema.Struct({ hidden: Schema.Boolean }), {
+      hidden: true,
     }),
+    // Replaced by afterCreate; read once to carry an earlier "on" over.
+    settings: Store.global(Schema.Struct({ modelPicker: Schema.Boolean }), { modelPicker: false }),
+    afterCreate: Store.global(Schema.Struct({ do: Schema.Literals(["nothing", "picker", "alias"]) }), {
+      do: "nothing",
+    }),
+    aliases: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            providerID: Schema.String,
+            modelID: Schema.String,
+            variant: Schema.String,
+          }),
+        ),
+      }),
+      { list: [] },
+    ),
+    marquee: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
+    layout: Store.global(Schema.Struct({ by: Schema.Literals(["folders", "sessions"]) }), { by: "folders" }),
+    branchLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    gitLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
+    afterArchive: Store.global(Schema.Struct({ go: Schema.Literals(["previous", "next", "stay"]) }), {
+      go: "previous",
+    }),
+    perFolder: Store.global(Schema.Struct({ count: Schema.Number }), { count: 5 }),
+    popupTab: Store.global(Schema.Struct({ open: Schema.Literals(["last", "all", "active"]) }), { open: "last" }),
+    shiftTab: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
+    // Minutes between background fetches of each repo; 0 turns fetching off.
+    fetch: Store.global(Schema.Struct({ minutes: Schema.Number }), { minutes: 3 }),
+    changesView: Store.global(Schema.Struct({ files: Schema.Boolean }), {
+      files: true,
+    }),
+    changesTree: Store.global(Schema.Struct({ width: Schema.Number }), {
+      width: 0,
+    }),
+    folders: Store.global(Schema.Struct({ hidden: Schema.Array(Schema.String) }), { hidden: [] }),
+    pins: Store.global(
+      Schema.Struct({
+        local: Schema.Array(Schema.String),
+        global: Schema.Array(Schema.String),
+      }),
+      {
+        local: [],
+        global: [],
+      },
+    ),
   },
   i18n: {
     en: {
@@ -204,22 +321,149 @@ export default Plugin.define({
       "command.refresh": "Refresh sessions sidebar",
       search: "Search sessions",
       empty: "No sessions",
+      "dialog.all": "All",
+      "dialog.active": "Active",
+      "dialog.new": "New",
+      "dialog.prs": "PRs",
+      "prs.search": "Search pull requests",
+      "prs.refresh": "Refresh",
+      "prs.repos.one": "{{count}} GitHub repo",
+      "prs.repos.other": "{{count}} GitHub repos",
+      "prs.missing": "Install the GitHub CLI (gh) to see your pull requests here.",
+      "prs.loggedOut": "The GitHub CLI isn't signed in. Run gh auth login in a terminal, then refresh.",
+      "prs.failed": "Couldn't load pull requests: {{message}}",
+      "prs.noRepos": "None of your folders has a GitHub origin remote.",
+      "prs.none": "You have no open or draft pull requests in these repos.",
+      "prs.noMatch": "No matching pull requests",
+      "prs.draft": "Draft",
+      "prs.approved": "Approved",
+      "prs.changes": "Changes requested",
+      "prs.reviewRequired": "Review required",
+      "prs.checksPassed": "Checks passed",
+      "prs.checksFailed": "Checks failed",
+      "prs.checksRunning": "Checks running",
+      "prs.comments.one": "{{count}} comment",
+      "prs.comments.other": "{{count}} comments",
+      "prs.unresolved.one": "{{count}} unresolved review thread",
+      "prs.unresolved.other": "{{count}} unresolved review threads",
+      "prs.open": "{{count}} open",
+      "pr.title": "Pull request",
+      "pr.none": "Pick a pull request in the Sessions pop-up's PRs tab.",
+      "pr.open": "Open",
+      "pr.conflicts": "Conflicts",
+      "pr.author": "Author",
+      "pr.branches": "Branch",
+      "pr.size": "Changes",
+      "pr.files.one": "1 file",
+      "pr.files.other": "{{count}} files",
+      "pr.updated": "Updated",
+      "pr.unresolved": "Unresolved comments",
+      "pr.allResolved": "No unresolved review threads.",
+      "pr.outdated": "Outdated",
+      "dialog.searchFolders": "Search folders",
+      "dialog.noFolders": "No matching folders",
+      "dialog.noActive": "Nothing running, waiting for you or unread",
       loading: "Loading sessions…",
       failed: "Couldn't load sessions",
       retry: "Retry",
       newSession: "New session in this worktree",
+      "settings.title": "Loom",
+      "settings.sessions": "Sessions",
+      "settings.sidebar": "Left sidebar",
+      "settings.git": "Git",
+      "settings.popup": "Sessions pop-up",
+      "settings.shortcut": "Keyboard shortcut",
+      "settings.shortcutDescription":
+        "Opens and closes the Sessions pop-up from anywhere. Change it in Settings › Shortcuts.",
+      "settings.popupTab": "Opens on",
+      "settings.popupTabDescription": "Which tab the Sessions pop-up shows when it opens.",
+      "settings.popupTab.last": "The last tab used",
+      "settings.popupTab.all": "All",
+      "settings.popupTab.active": "Active, when anything is active",
+      "settings.shiftTab": "Shift+Tab opens the pop-up",
+      "settings.shiftTabDescription":
+        "Works in the message box and on the page, not in text fields, dialogs or menus. Shift+Tab then no longer moves focus backwards there.",
+      "settings.fetch": "Fetch in the background",
+      "settings.fetchDescription":
+        "Runs git fetch for each repo while OpenCode is focused, so the incoming-commit count stays current. Turn it off if each fetch asks your SSH agent for approval.",
+      "settings.fetch.0": "Off",
+      "settings.fetch.1": "Every minute",
+      "settings.fetch.3": "Every 3 minutes",
+      "settings.fetch.10": "Every 10 minutes",
+      "settings.leftMode": "Show in left sidebar",
+      "settings.afterArchive": "After archiving the open session",
+      "settings.afterArchiveDescription":
+        "Where to go when the session you're in is archived. Without one to go back to, the session below it in the folder opens (or above, if it was last); when the folder has none left, a new session opens there.",
+      "settings.afterArchive.previous": "Open the previous session",
+      "settings.afterArchive.next": "Open the session below it",
+      "settings.afterArchive.stay": "Stay on the archived session",
+      "settings.marquee": "Scroll long names on hover",
+      "settings.marqueeDescription":
+        "A cut-off folder, branch or session name scrolls to show the rest. When off, hovering shows the full name as a tooltip.",
+      "settings.layout": "Session list",
+      "settings.layoutDescription":
+        "Group sessions under their folders, or list every session in one list, most recent first, with its folder name at the end of the row. Applies to the left sidebar and the pop-up's All tab.",
+      "settings.layout.folders": "Grouped by folder",
+      "settings.layout.sessions": "All sessions, most recent first",
+      "settings.branchLine": "Show branch under folders",
+      "settings.branchLineDescription": "The folder's current git branch, under its name.",
+      "settings.gitLine": "Show git counts under folders",
+      "settings.gitLineDescription":
+        "Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull…, Push… or Changes….",
+      "settings.folderOrder": "Folder order",
+      "settings.folderOrderDescription":
+        "How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the folder whose session last worked first.",
+      "settings.folderOrder.name": "Alphabetical",
+      "settings.folderOrder.recent": "Most recent activity first",
+      "settings.perFolder": "Sessions per folder",
+      "settings.perFolderDescription":
+        "How many sessions each folder lists before Show more, which then adds the same number again. Also applies to the pop-up's All tab.",
+      "settings.leftModeDescription":
+        "Loom's session list replaces the app's own in the left sidebar. When off, the app's list comes back and Loom stays in the ⌘⇧E pop-up.",
+      "settings.modelPicker": "After creating a session",
+      "settings.modelPickerDescription":
+        "What happens after + in the sidebar or a folder in the pop-up's New tab. Model aliases are set up below.",
+      "settings.afterCreate.nothing": "Nothing",
+      "settings.afterCreate.picker": "Open OpenCode's model picker",
+      "settings.afterCreate.alias": "Pick a model alias",
+      "aliases.title": "Model aliases",
+      "aliases.description":
+        "Named models, such as Review or Coding, to pick from when you create a session. Choose Pick a model alias above to use them.",
+      "aliases.empty": "No model aliases yet",
+      "aliases.add": "Add alias…",
+      "aliases.edit": "Edit alias",
+      "aliases.new": "New model alias",
+      "aliases.model": "Model",
+      "aliases.noModels": "No matching models",
+      "aliases.delete": "Delete",
+      "aliases.deleteTitle": "Delete the alias “{{name}}”?",
+      "aliases.moveUp": "Move up",
+      "aliases.moveDown": "Move down",
+      "aliases.name": "Name",
+      "aliases.namePlaceholder": "Review, Coding…",
+      "aliases.searchModels": "Search models",
+      "aliases.recent": "Recent",
+      "aliases.reasoning": "Reasoning",
+      "aliases.loading": "Loading models…",
+      "aliases.cancel": "Cancel",
+      "aliases.save": "Save",
+      "aliases.unavailable": "Not available: {{model}}",
+      "aliases.failed": "Couldn't set the model for “{{name}}”; the session uses its default model.",
+      "aliases.back": "Back to folders",
+      "aliases.stepTitle": "New session in {{folder}}",
+      "aliases.searchAliases": "Search aliases",
+      "aliases.defaultModel": "Default model",
+      "aliases.otherModel": "Other model…",
       "newSession.failed": "Couldn't create session",
       untitled: "Untitled session",
       root: "root",
       "root.description": "OpenCode's root folder for this project",
       showMore: "Show more ({{count}})",
       showLess: "Show less",
-      "command.leftSidebar": "Sessions in left sidebar…",
-      "left.replace": "Replace the built-in session list",
-      "left.above": "Show above the built-in session list",
-      "left.off": "Don't show in the left sidebar",
+      "command.leftShow": "Show Loom in left sidebar",
+      "command.leftHide": "Hide Loom from left sidebar",
       "left.failed": "Sessions sidebar couldn't load",
-      "left.failedDescription": "The built-in sidebar is shown instead. The side panel and ⌘⇧E still work.",
+      "left.failedDescription": "The built-in sidebar is shown instead. The ⌘⇧E pop-up still works.",
       rename: "Rename…",
       "rename.title": "Rename session",
       "rename.failed": "Couldn't rename session",
@@ -255,8 +499,7 @@ export default Plugin.define({
       "git.switchedTo": "Switched to {{branch}}",
       "git.failedGeneric": "git exited with an error",
       "git.continue": "Continue",
-      "git.runningWarning":
-        "A session in this folder is running. Changing files under it can confuse the agent.",
+      "git.runningWarning": "A session in this folder is running. Changing files under it can confuse the agent.",
       "command.nav.show": "Show Home, Search and New session in left sidebar",
       "command.nav.hide": "Hide Home, Search and New session in left sidebar",
       pin: "Pin",
@@ -302,10 +545,13 @@ export default Plugin.define({
       "changes.expandDown": "Show more lines below",
       "changes.expandUp": "Show more lines above",
       "changes.revert": "Discard changes",
+      "changes.revertAll": "Discard all changes",
+      "changes.revertFolder": "Discard changes in this folder",
       "changes.revertOne": "Discard changes in {{file}}?",
       "changes.revertMany": "Discard changes in {{count}} files?",
       "changes.revertDescription": "The file goes back to its last staged or committed version. This can't be undone.",
-      "changes.revertUntracked": "New files are deleted, and changed files go back to their last staged or committed version. This can't be undone.",
+      "changes.revertUntracked":
+        "New files are deleted, and changed files go back to their last staged or committed version. This can't be undone.",
       "changes.failed": "git failed",
       "archive.done": "Archived “{{title}}”",
       "archive.undo": "Undo",
@@ -317,8 +563,11 @@ export default Plugin.define({
       "fork.failed": "Couldn't fork session",
       unreadCount: "{{count}} unread",
       "command.hidden": "Manage hidden folders…",
-      "hidden.title": "Pick a folder to show again",
+      "hidden.title": "Hidden folders",
+      "hidden.description":
+        "Folders hidden with Hide folder in the sidebar. Their sessions and git status stay out of Loom.",
       "hidden.empty": "No hidden folders",
+      "hidden.show": "Show",
     },
   },
   setup(ctx) {
@@ -330,6 +579,7 @@ export default Plugin.define({
     const [projects, setProjects] = createSignal<ProjectRow[]>([])
     const [error, setError] = createSignal<unknown>()
     const [query, setQuery] = createSignal("")
+    const [dialogQuery, setDialogQuery] = createSignal("")
 
     const loadProjects = async (client: OpenCodeClient): Promise<ProjectRow[]> => {
       const list = await client.project.list()
@@ -337,9 +587,7 @@ export default Plugin.define({
         list
           .filter((project) => project.id !== "global" && !project.time.archived)
           .map(async (project) => {
-            const worktrees = await client.worktree
-              .list({ projectID: project.id })
-              .catch(() => [])
+            const worktrees = await client.worktree.list({ projectID: project.id }).catch(() => [])
             return {
               id: project.id,
               name: project.name || basename(project.canonical),
@@ -362,7 +610,14 @@ export default Plugin.define({
         let cursor: string | undefined
         do {
           const page = await ref.client.session.list(
-            cursor ? { cursor, limit: PAGE_SIZE } : { limit: PAGE_SIZE, order: "desc", parentID: null, archived: false },
+            cursor
+              ? { cursor, limit: PAGE_SIZE }
+              : {
+                  limit: PAGE_SIZE,
+                  order: "desc",
+                  parentID: null,
+                  archived: false,
+                },
           )
           for (const info of page.data) {
             if (info.parentID || info.time.archived) continue
@@ -371,11 +626,13 @@ export default Plugin.define({
               title: info.title || ctx.t("untitled"),
               projectID: info.projectID,
               directory: info.location.directory,
-              updated: info.time.updated,
+              // time.updated also moves on renames, reads and moves, so it doesn't say when the session last worked.
+              updated: Math.max(info.time.busy ?? 0, info.time.idle ?? 0) || info.time.created,
               idle: info.time.idle,
               viewed: info.time.viewed,
               busy: info.time.busy,
               empty: !info.title && info.time.idle === undefined && info.time.busy === undefined,
+              model: info.model ? { providerID: info.model.providerID, modelID: info.model.id } : undefined,
             })
           }
           cursor = page.cursor.next ?? undefined
@@ -453,6 +710,30 @@ export default Plugin.define({
     const onVisible = () => {
       if (!document.hidden) scheduleGit()
     }
+
+    // Asks the server to fetch, while this window is focused; the server decides which repos are due, so frequent
+    // asks from several windows still fetch each repo at most once per period.
+    const fetchRemotes = async () => {
+      const ref = server()
+      const directories = gitDirectories()
+      const minutes = ctx.stores.fetch.value.minutes
+      if (!ref || minutes <= 0 || directories.length === 0 || document.hidden || !document.hasFocus()) return
+      try {
+        const { fetched } = (await ref.client.rpc(Loom).gitFetch({ directories, periodMs: minutes * 60_000 })) as {
+          fetched: string[]
+        }
+        if (fetched.length > 0) scheduleGit()
+      } catch {
+        // The server part may still be loading; the next tick retries.
+      }
+    }
+    const fetchInterval = setInterval(() => void fetchRemotes(), GIT_FETCH_TICK_MS)
+    const onFocus = () => void fetchRemotes()
+    window.addEventListener("focus", onFocus)
+    onCleanup(() => {
+      clearInterval(fetchInterval)
+      window.removeEventListener("focus", onFocus)
+    })
     document.addEventListener("visibilitychange", onVisible)
     onCleanup(() => {
       clearTimeout(gitTimer)
@@ -485,10 +766,9 @@ export default Plugin.define({
       return data.location.vcs.info({ directory })?.branch.current
     }
 
-    const groups = createMemo<ProjectGroup[] | undefined>(() => {
+    const groupsFor = (needle: string): ProjectGroup[] | undefined => {
       const rows = sessions()
       if (!rows) return undefined
-      const needle = query().trim().toLowerCase()
       const groups = new Map<string, ProjectGroup>()
       const worktreeOf = (project: ProjectGroup, directory: string) => {
         let worktree = project.worktrees.find((item) => item.directory === directory)
@@ -517,7 +797,13 @@ export default Plugin.define({
         }
         let project = groups.get(row.projectID)
         if (!project) {
-          project = { id: row.projectID, name: basename(row.directory), canonical: undefined, updated: 0, worktrees: [] }
+          project = {
+            id: row.projectID,
+            name: basename(row.directory),
+            canonical: undefined,
+            updated: 0,
+            worktrees: [],
+          }
           groups.set(row.projectID, project)
         }
         const worktree = worktreeOf(project, row.directory)
@@ -552,7 +838,7 @@ export default Plugin.define({
         for (const worktree of project.worktrees) worktree.sessions.sort((a, b) => b.updated - a.updated)
       }
       return list
-    })
+    }
 
     const collapsed = (key: string) => ctx.stores.tree.value.collapsed.includes(key)
     const toggleCollapsed = (key: string) =>
@@ -563,7 +849,49 @@ export default Plugin.define({
         return undefined
       })
 
-    const running = (id: string) => server()?.data.session.status(id) === "running"
+    // A session counts as running while it or any of its subagents runs, or it has queued prompts, as in the app's own
+    // sidebar. Handoffs between a parent and its subagents leave short gaps with nothing running, so a run is only over
+    // once the family has been quiet for RUN_GRACE_MS; until then it keeps its spinner and its start time.
+    const busyRoots = createMemo(() => {
+      const data = server()?.data
+      if (!data) return new Set<string>()
+      const roots = new Set(data.session.active().map((id) => data.session.root(id)))
+      for (const session of sessions() ?? []) {
+        if (data.session.pending.list(session.id).some((item) => item.type !== "synthetic")) roots.add(session.id)
+      }
+      return roots
+    })
+    const [runs, setRuns] = createStore<Record<string, { start: number; quietSince?: number }>>({})
+    const graceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    onCleanup(() => graceTimers.forEach(clearTimeout))
+    const runStart = (id: string) => {
+      const live = server()?.data.session.get(id)?.time
+      const row = (sessions() ?? []).find((session) => session.id === id)
+      const busy = live?.busy ?? row?.busy
+      const idle = live?.idle ?? row?.idle
+      return busy !== undefined && (idle === undefined || busy > idle) ? busy : Date.now()
+    }
+    createEffect(() => {
+      const roots = busyRoots()
+      for (const id of roots) {
+        clearTimeout(graceTimers.get(id))
+        graceTimers.delete(id)
+        if (!runs[id]) setRuns(id, { start: runStart(id) })
+        else if (runs[id].quietSince !== undefined) setRuns(id, "quietSince", undefined)
+      }
+      for (const id of Object.keys(runs)) {
+        if (roots.has(id) || graceTimers.has(id)) continue
+        setRuns(id, "quietSince", Date.now())
+        graceTimers.set(
+          id,
+          setTimeout(() => {
+            graceTimers.delete(id)
+            setRuns(id, undefined!)
+          }, RUN_GRACE_MS),
+        )
+      }
+    })
+    const running = (id: string) => !!runs[id]
 
     // A session waits for the user when it or one of its subagents has a pending permission request or question.
     const waiting = createMemo(() => {
@@ -590,10 +918,10 @@ export default Plugin.define({
     const [now, setNow] = createSignal(Date.now())
     const clock = setInterval(() => setNow(Date.now()), 1_000)
     onCleanup(() => clearInterval(clock))
-    const elapsed = (session: SessionRow) =>
-      session.busy !== undefined && (session.idle === undefined || session.busy > session.idle)
-        ? formatElapsed(now() - session.busy)
-        : undefined
+    const elapsed = (session: SessionRow) => {
+      const run = runs[session.id]
+      return run ? formatElapsed(Math.max(0, now() - run.start)) : undefined
+    }
     const activeID = () => ctx.sessions.current()?.id
 
     const markedUnread = (id: string) => ctx.stores.marks.value.unread.includes(id)
@@ -621,7 +949,10 @@ export default Plugin.define({
     }
 
     const rename = async (session: SessionRow) => {
-      const title = await ctx.dialogs.prompt({ title: ctx.t("rename.title"), value: session.title })
+      const title = await ctx.dialogs.prompt({
+        title: ctx.t("rename.title"),
+        value: session.title,
+      })
       const ref = server()
       if (!title || title === session.title || !ref) return
       try {
@@ -665,7 +996,11 @@ export default Plugin.define({
       })
       if (choice === undefined) return
       const prompt = prompts.find((message) => message.id === choice)?.text
-      const pending = ctx.toast.show({ variant: "loading", title: ctx.t("fork.running"), persistent: true })
+      const pending = ctx.toast.show({
+        variant: "loading",
+        title: ctx.t("fork.running"),
+        persistent: true,
+      })
       try {
         const forked = await ref.client.session.fork({
           sessionID: session.id,
@@ -682,33 +1017,87 @@ export default Plugin.define({
     }
 
     const setArchived = (sessionID: string, archived: boolean) =>
-      server()
-        ?.client.session.update({ sessionID, archived })
-        .then(scheduleLoad)
+      server()?.client.session.update({ sessionID, archived }).then(scheduleLoad)
 
     // Session order within a folder as the sidebar lists it: locally pinned first, then newest first.
     const folderOrder = (directory: string) => {
       const inFolder = (sessions() ?? [])
         .filter((session) => session.directory === directory && !pinnedGlobally(session.id))
         .sort((a, b) => b.updated - a.updated)
-      return [...inFolder.filter((session) => pinnedLocally(session.id)), ...inFolder.filter((session) => !pinnedLocally(session.id))]
+      return [
+        ...inFolder.filter((session) => pinnedLocally(session.id)),
+        ...inFolder.filter((session) => !pinnedLocally(session.id)),
+      ]
     }
 
-    // Archiving the open session moves to its neighbour in the folder (below, else above), or a new session there.
-    const archive = async (session: SessionRow) => {
+    // Sessions this window showed, most recent last, for going back to the previous one after an archive.
+    const visited: string[] = []
+    // The session shown before the latest switch, with the history as it was then: OpenCode's own archive closes the
+    // session's tab, so its archive event arrives after the view has already moved on.
+    let lastSwitch: { from: string | undefined; history: string[]; at: number } | undefined
+    let shown: string | undefined
+    createEffect(() => {
+      const id = activeID()
+      if (id === shown) return
+      lastSwitch = { from: shown, history: [...visited], at: Date.now() }
+      shown = id
+      if (!id) return
+      const index = visited.indexOf(id)
+      if (index !== -1) visited.splice(index, 1)
+      visited.push(id)
+      if (visited.length > 50) visited.shift()
+    })
+
+    // Archiving the open session goes where the setting says: the session open before it, or the one below it in the
+    // folder; failing that, a neighbour in the folder, else a new session there. Or it stays put.
+    // Where to go once `session` is archived, worked out while it is still listed.
+    const leaveTarget = (session: SessionRow, history: readonly string[] = visited) => {
       const order = folderOrder(session.directory)
       const index = order.findIndex((row) => row.id === session.id)
+      const after = ctx.stores.afterArchive.value.go
+      const listed = new Set((sessions() ?? []).map((row) => row.id))
+      const previous =
+        after === "previous" ? [...history].reverse().find((id) => id !== session.id && listed.has(id)) : undefined
       const neighbour = index === -1 ? order[0] : (order[index + 1] ?? order[index - 1])
+      return { stay: after === "stay", target: previous ?? neighbour?.id }
+    }
+    const leave = (session: SessionRow, plan: ReturnType<typeof leaveTarget>, wasOpen = activeID() === session.id) => {
+      if (!wasOpen || plan.stay) return
+      if (plan.target) openSession(plan.target)
+      else void newSession(session.directory, session.id)
+    }
+
+    // Archives started here move on themselves; others (the app's ⌘⇧S, another window) are caught by the event.
+    const archivingHere = new Set<string>()
+    createKeyed(
+      () => server()?.data,
+      (data) => {
+        onCleanup(
+          data.on("session.archived", (event) => {
+            const id = event.data.sessionID
+            if (archivingHere.has(id)) return
+            const session = (sessions() ?? []).find((row) => row.id === id)
+            if (!session) return
+            if (id === activeID()) return leave(session, leaveTarget(session))
+            if (lastSwitch?.from === id && Date.now() - lastSwitch.at < CLOSED_TAB_WINDOW_MS)
+              leave(session, leaveTarget(session, lastSwitch.history), true)
+          }),
+        )
+      },
+    )
+
+    const archive = async (session: SessionRow) => {
+      const plan = leaveTarget(session)
+      archivingHere.add(session.id)
       try {
         await setArchived(session.id, true)
       } catch {
         ctx.toast.show({ variant: "error", title: ctx.t("archive.failed") })
         return
+      } finally {
+        setTimeout(() => archivingHere.delete(session.id), 5_000)
       }
-      if (activeID() === session.id) {
-        if (neighbour) openSession(neighbour.id)
-        else void newSession(session.directory, session.id)
-      }
+      leave(session, plan)
       ctx.toast.show({
         title: ctx.t("archive.done", { title: session.title }),
         actions: [
@@ -716,7 +1105,10 @@ export default Plugin.define({
             label: ctx.t("archive.undo"),
             run: () =>
               void setArchived(session.id, false)?.catch(() =>
-                ctx.toast.show({ variant: "error", title: ctx.t("archive.failed") }),
+                ctx.toast.show({
+                  variant: "error",
+                  title: ctx.t("archive.failed"),
+                }),
               ),
           },
         ],
@@ -733,7 +1125,11 @@ export default Plugin.define({
       }, 50)
     }
 
-    const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuEntry[] }>()
+    const [menu, setMenu] = createSignal<{
+      x: number
+      y: number
+      items: MenuEntry[]
+    }>()
     // Matches tree.css: 28px items, 5px separators, 2px padding top and bottom.
     const menuHeight = (items: MenuEntry[]) =>
       items.reduce((height, entry) => height + (entry === "separator" ? 5 : 28), 4)
@@ -753,32 +1149,42 @@ export default Plugin.define({
         if (scope) draft[scope].push(id)
         return undefined
       })
-    const globalPins = createMemo(() => {
-      const needle = query().trim().toLowerCase()
-      return (sessions() ?? [])
+    const pinsFor = (needle: string) =>
+      (sessions() ?? [])
         .filter((session) => pinnedGlobally(session.id))
         .filter(
           (session) =>
             !needle || session.title.toLowerCase().includes(needle) || session.directory.toLowerCase().includes(needle),
         )
         .sort((a, b) => b.updated - a.updated)
-    })
 
     const sessionMenu = (session: SessionRow): MenuEntry[] => [
       unread(session)
         ? { label: ctx.t("markRead"), run: () => markRead(session) }
-        : { label: ctx.t("markUnread"), run: () => setMarked(session.id, true) },
+        : {
+            label: ctx.t("markUnread"),
+            run: () => setMarked(session.id, true),
+          },
       "separator",
       { label: ctx.t("rename"), run: () => void rename(session) },
       { label: ctx.t("fork"), run: () => void fork(session) },
-      { label: ctx.t("changes"), run: () => void showChanges({ sessionID: session.id }) },
+      {
+        label: ctx.t("changes"),
+        run: () => void showChanges({ sessionID: session.id }),
+      },
       "separator",
       pinnedLocally(session.id)
         ? { label: ctx.t("unpin"), run: () => setPin(session.id, undefined) }
         : { label: ctx.t("pin"), run: () => setPin(session.id, "local") },
       pinnedGlobally(session.id)
-        ? { label: ctx.t("unpinGlobal"), run: () => setPin(session.id, undefined) }
-        : { label: ctx.t("pinGlobal"), run: () => setPin(session.id, "global") },
+        ? {
+            label: ctx.t("unpinGlobal"),
+            run: () => setPin(session.id, undefined),
+          }
+        : {
+            label: ctx.t("pinGlobal"),
+            run: () => setPin(session.id, "global"),
+          },
       "separator",
       { label: ctx.t("archive"), run: () => void archive(session) },
     ]
@@ -854,11 +1260,7 @@ export default Plugin.define({
           const text = () => terminalText(result()?.output ?? output())
           const follow = () => queueMicrotask(() => log && (log.scrollTop = log.scrollHeight))
           return (
-            <ui.Dialog
-              title={ctx.t(`git.title.${input.action}`)}
-              description={description}
-              size="fit"
-            >
+            <ui.Dialog title={ctx.t(`git.title.${input.action}`)} description={description} size="fit">
               <div class="wts-git-run">
                 <div class="wts-git-run-status" classList={{ "wts-git-failed": result()?.ok === false }}>
                   <Show when={result()} fallback={<span class="wts-spinner" />}>
@@ -867,7 +1269,9 @@ export default Plugin.define({
                   <span>
                     {result()
                       ? gitSummary(input.action, result()!, input.target)
-                      : ctx.t(`git.running.${input.action}`, { branch: input.target ?? "" })}
+                      : ctx.t(`git.running.${input.action}`, {
+                          branch: input.target ?? "",
+                        })}
                   </span>
                 </div>
                 <Show when={!result() && lastLine(output())}>
@@ -892,7 +1296,10 @@ export default Plugin.define({
       show()
       void input
         .start(rpc, runID)
-        .catch((cause: unknown) => ({ ok: false, output: cause instanceof Error ? cause.message : String(cause) }))
+        .catch((cause: unknown) => ({
+          ok: false,
+          output: cause instanceof Error ? cause.message : String(cause),
+        }))
         .then((done) => {
           unsubscribe()
           setResult(done)
@@ -920,7 +1327,11 @@ export default Plugin.define({
     const confirmIfRunning = async (directory: string, title: string) => {
       const busy = (sessions() ?? []).some((session) => session.directory === directory && running(session.id))
       if (!busy) return true
-      return ctx.dialogs.confirm({ title, description: ctx.t("git.runningWarning"), confirm: ctx.t("git.continue") })
+      return ctx.dialogs.confirm({
+        title,
+        description: ctx.t("git.runningWarning"),
+        confirm: ctx.t("git.continue"),
+      })
     }
 
     const pull = async (directory: string) => {
@@ -944,9 +1355,15 @@ export default Plugin.define({
       if (!rpc) return
       let list: { current?: string; branches: GitBranch[] }
       try {
-        list = (await rpc.gitBranches({ directory })) as { current?: string; branches: GitBranch[] }
+        list = (await rpc.gitBranches({ directory })) as {
+          current?: string
+          branches: GitBranch[]
+        }
       } catch {
-        ctx.toast.show({ variant: "error", title: ctx.t("git.branchesFailed") })
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("git.branchesFailed"),
+        })
         return
       }
       const choice = await ctx.dialogs.select<GitBranch>({
@@ -965,7 +1382,10 @@ export default Plugin.define({
       if (choice.worktree) {
         await ctx.dialogs.alert({
           title: ctx.t("git.switchTitle", { folder: basename(directory) }),
-          description: ctx.t("git.branchInUse", { branch: choice.name, folder: choice.worktree }),
+          description: ctx.t("git.branchInUse", {
+            branch: choice.name,
+            folder: choice.worktree,
+          }),
         })
         return
       }
@@ -976,7 +1396,12 @@ export default Plugin.define({
         directory,
         target,
         start: (rpc, runID) =>
-          rpc.gitSwitch({ directory, runID, branch: choice.name, remote: choice.remote }) as Promise<GitResult>,
+          rpc.gitSwitch({
+            directory,
+            runID,
+            branch: choice.name,
+            remote: choice.remote,
+          }) as Promise<GitResult>,
       })
     }
 
@@ -1032,7 +1457,11 @@ export default Plugin.define({
               >
                 <For each={state().items}>
                   {(entry) =>
-                    entry === "separator" ? <div class="wts-menu-separator" role="separator" /> : item(entry.label, entry.run)
+                    entry === "separator" ? (
+                      <div class="wts-menu-separator" role="separator" />
+                    ) : (
+                      item(entry.label, entry.run)
+                    )
                   }
                 </For>
               </div>
@@ -1056,7 +1485,9 @@ export default Plugin.define({
         return unused.id
       }
       try {
-        const created = await ref.client.session.create({ location: { directory } })
+        const created = await ref.client.session.create({
+          location: { directory },
+        })
         ctx.tabs.open({ server: SERVER, id: created.id }, { focus: true })
         scheduleLoad()
         return created.id
@@ -1071,7 +1502,11 @@ export default Plugin.define({
       rpc: gitRpc,
       switchBranch: (directory) => void switchBranch(directory),
       changed: () => scheduleGit(),
-      icons: { expand: ctx.icons.expandH, collapse: ctx.icons.collapseH, commit: ctx.icons.commit },
+      icons: {
+        expand: ctx.icons.expandH,
+        collapse: ctx.icons.collapseH,
+        commit: ctx.icons.commit,
+      },
       fileList: {
         shown: () => ctx.stores.changesView.value.files,
         set: (files) => ctx.stores.changesView.set({ files }),
@@ -1091,12 +1526,23 @@ export default Plugin.define({
 
     const ui = ctx.ui
     const [limits, setLimits] = createStore<Record<string, number>>({})
+    const sessionStep = () => ctx.stores.perFolder.value.count
+    createEffect(() => setMarqueeEnabled(ctx.stores.marquee.value.enabled))
 
-    const SessionItem = (props: { session: SessionRow; folder?: boolean; onPick?: () => void }) => (
+    const SessionItem = (props: {
+      session: SessionRow
+      folder?: boolean
+      context?: boolean
+      hidePin?: boolean
+      onPick?: () => void
+    }) => (
       <button
         type="button"
         class="wts-row wts-session-row"
-        classList={{ "wts-active": activeID() === props.session.id, "wts-unread": unread(props.session) }}
+        classList={{
+          "wts-active": activeID() === props.session.id,
+          "wts-unread": unread(props.session),
+        }}
         title={props.session.title}
         onClick={() => {
           props.onPick?.()
@@ -1104,14 +1550,38 @@ export default Plugin.define({
         }}
         onContextMenu={(event) => openMenu(event, sessionMenu(props.session))}
       >
-        <Show when={pinnedLocally(props.session.id) || pinnedGlobally(props.session.id)}>
+        <Show when={!props.hidePin && (pinnedLocally(props.session.id) || pinnedGlobally(props.session.id))}>
           <ui.Icon name="pin" size="small" class="wts-pin" />
         </Show>
         <ScrollingText text={props.session.title} />
+        <span
+          class="wts-add wts-archive"
+          role="button"
+          tabIndex={0}
+          aria-label={ctx.t("archive")}
+          title={ctx.t("archive")}
+          onClick={(event) => {
+            event.stopPropagation()
+            void archive(props.session)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return
+            event.preventDefault()
+            event.stopPropagation()
+            void archive(props.session)
+          }}
+        >
+          <ui.Icon name="archive" size="small" />
+        </span>
+        <Show when={props.context}>
+          <span class="wts-muted wts-context" title={branch(props.session.directory) ?? props.session.directory}>
+            {basename(props.session.directory)}
+          </span>
+        </Show>
         <Switch
           fallback={
             <span class="wts-muted">
-              {props.folder ? basename(props.session.directory) : relativeTime(props.session.updated)}
+              {props.folder ? basename(props.session.directory) : relativeTime(props.session.updated, now())}
             </span>
           }
         >
@@ -1131,45 +1601,83 @@ export default Plugin.define({
       </button>
     )
 
-    const PinnedSection = (props: { onPick?: () => void }) => (
-      <Show when={globalPins().length > 0}>
-        <div class="wts-pinned">
-          <div class="wts-section-label">{ctx.t("pinned")}</div>
-          <For each={globalPins()}>
-            {(session) => <SessionItem session={session} folder onPick={props.onPick} />}
-          </For>
-        </div>
-      </Show>
-    )
+    const PinnedSection = (props: { onPick?: () => void }) => {
+      const search = useContext(SearchContext)
+      return (
+        <Show when={search.globalPins().length > 0}>
+          <div class="wts-pinned">
+            <div class="wts-section-label">{ctx.t("pinned")}</div>
+            <For each={search.globalPins()}>
+              {(session) => <SessionItem session={session} folder onPick={props.onPick} />}
+            </For>
+          </div>
+        </Show>
+      )
+    }
 
-    const GitLine = (props: { directory: string }) => {
+    // The counts sit inside the folder's toggle button, so they are spans acting as buttons rather than nested buttons.
+    const GitItem = (props: { title: string; run: () => void; children: JSX.Element }) => {
+      const activate = (event: Event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        props.run()
+      }
+      return (
+        <span
+          class="wts-git-item"
+          role="button"
+          tabIndex={0}
+          title={props.title}
+          onClick={activate}
+          onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && activate(event)}
+        >
+          {props.children}
+        </span>
+      )
+    }
+
+    const GitLine = (props: { directory: string; onPick?: () => void }) => {
       const state = () => gitStates()[props.directory]
-      const visible = () => !!state()?.behind || !!state()?.ahead || !!state()?.changes
+      const visible = () =>
+        ctx.stores.gitLine.value.shown && (!!state()?.behind || !!state()?.ahead || !!state()?.changes)
+      const then = (action: () => void) => () => {
+        props.onPick?.()
+        action()
+      }
       return (
         <Show when={visible()}>
           <span class="wts-subtext wts-git">
             <Show when={state()?.behind}>
               {(count) => (
-                <span class="wts-git-item" title={ctx.t("git.behind", { count: count() })}>
+                <GitItem
+                  title={`${ctx.t("git.behind", { count: count() })} · ${ctx.t("git.pull")}`}
+                  run={then(() => void pull(props.directory))}
+                >
                   <ui.Icon name="arrow-up" size="small" class="wts-git-icon wts-git-down" />
                   {count()}
-                </span>
+                </GitItem>
               )}
             </Show>
             <Show when={state()?.ahead}>
               {(count) => (
-                <span class="wts-git-item" title={ctx.t("git.ahead", { count: count() })}>
+                <GitItem
+                  title={`${ctx.t("git.ahead", { count: count() })} · ${ctx.t("git.push")}`}
+                  run={then(() => push(props.directory))}
+                >
                   <ui.Icon name="arrow-up" size="small" class="wts-git-icon" />
                   {count()}
-                </span>
+                </GitItem>
               )}
             </Show>
             <Show when={state()?.changes}>
               {(count) => (
-                <span class="wts-git-item" title={ctx.t("git.changes", { count: count() })}>
+                <GitItem
+                  title={`${ctx.t("git.changes", { count: count() })} · ${ctx.t("changes")}`}
+                  run={then(() => void showChanges({ directory: props.directory }))}
+                >
                   <ui.Icon name={ctx.icons.changes} size="small" class="wts-git-icon" />
                   {count()}
-                </span>
+                </GitItem>
               )}
             </Show>
           </span>
@@ -1183,19 +1691,20 @@ export default Plugin.define({
       flat?: boolean
       onPick?: () => void
     }) => {
+      const search = useContext(SearchContext)
       const key = `${props.project.id}\n${props.worktree.directory}`
       const name = () => branch(props.worktree.directory) ?? basename(props.worktree.directory)
-      const limit = () => limits[key] ?? SESSION_STEP
+      const limit = () => limits[key] ?? sessionStep()
       const sessions = () => props.worktree.sessions.filter((session) => !pinnedGlobally(session.id))
       const pinned = () => sessions().filter((session) => pinnedLocally(session.id))
       const rest = () => sessions().filter((session) => !pinnedLocally(session.id))
       const shown = () => {
-        if (query().trim()) return [...pinned(), ...rest()]
+        if (search.query().trim()) return [...pinned(), ...rest()]
         const head = rest().slice(0, limit())
         const active = rest().find((session, index) => index >= limit() && session.id === activeID())
         return [...pinned(), ...head, ...(active ? [active] : [])]
       }
-      const hidden = () => (query().trim() ? 0 : Math.max(0, rest().length - limit()))
+      const hidden = () => (search.query().trim() ? 0 : Math.max(0, rest().length - limit()))
       const unreadCount = () => sessions().filter(unread).length
       const anyRunning = () => sessions().some((session) => running(session.id))
       const anyWaiting = () => sessions().some((session) => needsAttention(session.id))
@@ -1209,7 +1718,10 @@ export default Plugin.define({
             <button
               type="button"
               class="wts-worktree-toggle"
-              classList={{ "wts-empty": sessions().length === 0, "wts-unread": unreadCount() > 0 }}
+              classList={{
+                "wts-empty": sessions().length === 0,
+                "wts-unread": unreadCount() > 0,
+              }}
               onClick={() => toggleCollapsed(key)}
             >
               <Show when={!props.flat}>
@@ -1227,10 +1739,10 @@ export default Plugin.define({
                     <span class="wts-stack">
                       <ScrollingText text={basename(props.worktree.directory)} />
                       <span class="wts-meta">
-                        <Show when={branch(props.worktree.directory)}>
+                        <Show when={ctx.stores.branchLine.value.shown && branch(props.worktree.directory)}>
                           {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
                         </Show>
-                        <GitLine directory={props.worktree.directory} />
+                        <GitLine directory={props.worktree.directory} onPick={props.onPick} />
                       </span>
                     </span>
                   </>
@@ -1255,8 +1767,7 @@ export default Plugin.define({
                 aria-label={ctx.t("newSession")}
                 title={ctx.t("newSession")}
                 onClick={() => {
-                  props.onPick?.()
-                  void newSession(props.worktree.directory)
+                  pickFolder(props.worktree.directory, props.onPick)
                 }}
               >
                 <ui.Icon name="plus" size="small" />
@@ -1283,18 +1794,16 @@ export default Plugin.define({
             </span>
           </div>
           <Show when={!collapsed(key)}>
-            <For each={shown()}>
-              {(session) => <SessionItem session={session} onPick={props.onPick} />}
-            </For>
-            <Show when={hidden() > 0 || limit() > SESSION_STEP}>
+            <For each={shown()}>{(session) => <SessionItem session={session} onPick={props.onPick} />}</For>
+            <Show when={hidden() > 0 || limit() > sessionStep()}>
               <div class="wts-more">
                 <Show when={hidden() > 0}>
-                  <button type="button" class="wts-more-button" onClick={() => setLimits(key, limit() + SESSION_STEP)}>
+                  <button type="button" class="wts-more-button" onClick={() => setLimits(key, limit() + sessionStep())}>
                     {ctx.t("showMore", { count: hidden() })}
                   </button>
                 </Show>
-                <Show when={limit() > SESSION_STEP}>
-                  <button type="button" class="wts-more-button" onClick={() => setLimits(key, SESSION_STEP)}>
+                <Show when={limit() > sessionStep()}>
+                  <button type="button" class="wts-more-button" onClick={() => setLimits(key, sessionStep())}>
                     {ctx.t("showLess")}
                   </button>
                 </Show>
@@ -1305,79 +1814,132 @@ export default Plugin.define({
       )
     }
 
-    const flatWorktrees = createMemo(() =>
-      (groups() ?? [])
+    // Alphabetical by folder name, or most recent session activity first (folders without sessions last, alphabetical).
+    const flatOf = (list: ProjectGroup[] | undefined) => {
+      const recent = ctx.stores.folderOrder.value.by === "recent"
+      return (list ?? [])
         .flatMap((project) => project.worktrees.map((worktree) => ({ project, worktree })))
         .sort(
           (a, b) =>
+            (recent ? b.worktree.updated - a.worktree.updated : 0) ||
             basename(a.worktree.directory).localeCompare(basename(b.worktree.directory), undefined, {
               numeric: true,
               sensitivity: "base",
-            }) || a.worktree.directory.localeCompare(b.worktree.directory),
-        ),
-    )
+            }) ||
+            a.worktree.directory.localeCompare(b.worktree.directory),
+        )
+    }
 
-    const Tree = (props: { flat?: boolean; onPick?: () => void }) => (
-      <div class="wts">
-        <div class="wts-search">
-          <ui.TextInput type="search" label={ctx.t("search")} placeholder={ctx.t("search")} value={query()} onInput={setQuery} />
-        </div>
-        <Show
-          when={groups()}
-          fallback={
-            <Show
-              when={error()}
-              fallback={
+    // The left sidebar and the pop-up each keep their own search; components read theirs from SearchContext.
+    const makeSearch = (query: () => string, set: (value: string) => void) => {
+      const needle = createMemo(() => query().trim().toLowerCase())
+      const groups = createMemo(() => groupsFor(needle()))
+      return {
+        query,
+        set,
+        groups,
+        flatWorktrees: createMemo(() => flatOf(groups())),
+        // Every listed session outside the Pinned section, newest activity first, for the flat layout.
+        recentSessions: createMemo(() =>
+          (groups() ?? [])
+            .flatMap((project) => project.worktrees.flatMap((worktree) => worktree.sessions))
+            .filter((session) => !pinnedGlobally(session.id))
+            .sort((a, b) => b.updated - a.updated),
+        ),
+        globalPins: createMemo(() => pinsFor(needle())),
+      }
+    }
+    const sidebarSearch = makeSearch(query, setQuery)
+    const dialogSearch = makeSearch(dialogQuery, setDialogQuery)
+    const SearchContext = createContext(sidebarSearch)
+
+    const Tree = (props: { flat?: boolean; onPick?: () => void }) => {
+      const search = useContext(SearchContext)
+      return (
+        <div class="wts">
+          <div class="wts-search">
+            <ui.TextInput
+              type="search"
+              label={ctx.t("search")}
+              placeholder={ctx.t("search")}
+              value={search.query()}
+              onInput={search.set}
+            />
+          </div>
+          <Show
+            when={search.groups()}
+            fallback={
+              <Show
+                when={error()}
+                fallback={
+                  <div class="wts-status">
+                    <ui.Loader size="small" /> {ctx.t("loading")}
+                  </div>
+                }
+              >
                 <div class="wts-status">
-                  <ui.Loader size="small" /> {ctx.t("loading")}
+                  {ctx.t("failed")}
+                  <ui.Button size="small" variant="ghost" onClick={() => void load()}>
+                    {ctx.t("retry")}
+                  </ui.Button>
                 </div>
-              }
-            >
-              <div class="wts-status">
-                {ctx.t("failed")}
-                <ui.Button size="small" variant="ghost" onClick={() => void load()}>
-                  {ctx.t("retry")}
-                </ui.Button>
-              </div>
-            </Show>
-          }
-        >
-          {(list) => (
-            <Show when={list().length > 0} fallback={<div class="wts-status">{ctx.t("empty")}</div>}>
-              <div class="wts-list">
-                <PinnedSection onPick={props.onPick} />
-                <Show
-                  when={props.flat}
-                  fallback={
-                    <For each={list()}>
-                      {(project) => (
-                        <div class="wts-project">
-                          <button type="button" class="wts-row wts-project-row" onClick={() => toggleCollapsed(project.id)}>
-                            <ui.Icon name={collapsed(project.id) ? "chevron-right" : "chevron-down"} size="small" />
-                            <span class="wts-label">{project.name}</span>
-                          </button>
-                          <Show when={!collapsed(project.id)}>
-                            <For each={project.worktrees}>
-                              {(worktree) => <WorktreeNode project={project} worktree={worktree} onPick={props.onPick} />}
-                            </For>
-                          </Show>
-                        </div>
-                      )}
-                    </For>
-                  }
-                >
-                  <For each={flatWorktrees()}>
-                    {(item) => (
-                      <WorktreeNode project={item.project} worktree={item.worktree} flat onPick={props.onPick} />
-                    )}
-                  </For>
-                </Show>
-              </div>
-            </Show>
-          )}
-        </Show>
-      </div>
-    )
+              </Show>
+            }
+          >
+            {(list) => (
+              <Show when={list().length > 0} fallback={<div class="wts-status">{ctx.t("empty")}</div>}>
+                <div class="wts-list">
+                  <PinnedSection onPick={props.onPick} />
+                  <Show
+                    when={props.flat}
+                    fallback={
+                      <For each={list()}>
+                        {(project) => (
+                          <div class="wts-project">
+                            <button
+                              type="button"
+                              class="wts-row wts-project-row"
+                              onClick={() => toggleCollapsed(project.id)}
+                            >
+                              <ui.Icon name={collapsed(project.id) ? "chevron-right" : "chevron-down"} size="small" />
+                              <span class="wts-label">{project.name}</span>
+                            </button>
+                            <Show when={!collapsed(project.id)}>
+                              <For each={project.worktrees}>
+                                {(worktree) => (
+                                  <WorktreeNode project={project} worktree={worktree} onPick={props.onPick} />
+                                )}
+                              </For>
+                            </Show>
+                          </div>
+                        )}
+                      </For>
+                    }
+                  >
+                    <Show
+                      when={ctx.stores.layout.value.by === "sessions"}
+                      fallback={
+                        <For each={search.flatWorktrees()}>
+                          {(item) => (
+                            <WorktreeNode project={item.project} worktree={item.worktree} flat onPick={props.onPick} />
+                          )}
+                        </For>
+                      }
+                    >
+                      <div class="wts-recent">
+                        <For each={search.recentSessions()}>
+                          {(session) => <SessionItem session={session} context onPick={props.onPick} />}
+                        </For>
+                      </div>
+                    </Show>
+                  </Show>
+                </div>
+              </Show>
+            )}
+          </Show>
+        </div>
+      )
+    }
 
     const changesTab: PanelTab = {
       id: "changes",
@@ -1392,46 +1954,523 @@ export default Plugin.define({
       list: (input) => (input.open.includes("changes") ? [changesTab] : []),
       render: (props) => <gitChanges.View directory={props.session.directory} />,
     })
-    ctx.add(
-      MenuItem,
-      (): MenuItem => {
-        const session = ctx.sessions.current()
-        return {
-          menu: "session.panel",
-          id: "changes",
-          title: ctx.t("changes.title"),
-          icon: "review",
-          opened: !!session && ctx.layout.state(gitChanges.panelKey, session) !== "closed",
-          run: () => {
-            if (session) ctx.layout.open(gitChanges.panelKey, session)
-          },
-        }
+    const prPanel = createPrPanel(ctx, { rpc: gitRpc })
+    const prTab: PanelTab = {
+      id: "pr",
+      get title() {
+        const pr = prPanel.target()
+        return pr ? `#${pr.number}` : ctx.t("pr.title")
       },
-    )
+      closable: "compact",
+    }
+    ctx.add(Panel, {
+      id: "pr",
+      region: "side",
+      list: (input) => (input.open.includes("pr") ? [prTab] : []),
+      render: () => <prPanel.View />,
+    })
 
-    ctx.add(
-      Command,
-      (): Command => ({
-        id: "toggle",
-        title: ctx.t("command.toggle"),
-        group: ctx.t("title"),
-        section: "navigation",
-        bind: "mod+shift+e",
-        run: () => openDialog(),
-      }),
-    )
+    ctx.add(MenuItem, (): MenuItem => {
+      const session = ctx.sessions.current()
+      return {
+        menu: "session.panel",
+        id: "changes",
+        title: ctx.t("changes.title"),
+        icon: "review",
+        opened: !!session && ctx.layout.state(gitChanges.panelKey, session) !== "closed",
+        run: () => {
+          if (session) ctx.layout.open(gitChanges.panelKey, session)
+        },
+      }
+    })
+
+    ctx.add(Command, (): Command => ({
+      id: "toggle",
+      title: ctx.t("command.toggle"),
+      group: ctx.t("title"),
+      section: "navigation",
+      bind: "mod+shift+e",
+      run: () => openDialog(),
+    }))
+
+    // Shift+Tab also opens the pop-up, except where it still has a job: moving back through form fields, and inside
+    // dialogs, menus and lists. The message box and plain page focus are taken over; the open pop-up cycles its tabs.
+    const shiftTab = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.isComposing || dialog || !ctx.stores.shiftTab.value.enabled) return
+      const target = event.target instanceof Element ? event.target : undefined
+      if (
+        target?.closest('input, select, textarea, [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"]')
+      )
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      openDialog()
+    }
+    document.addEventListener("keydown", shiftTab, true)
+    onCleanup(() => document.removeEventListener("keydown", shiftTab, true))
 
     // The tree's pop-up, for drafts, Home and anywhere the left sidebar isn't showing it.
+    // Sessions that want a look: waiting for you first, then running, then unread; newest first within each.
+    const activeSessions = createMemo(() => {
+      const needle = dialogQuery().trim().toLowerCase()
+      const rank = (session: SessionRow) =>
+        needsAttention(session.id) ? 0 : running(session.id) ? 1 : unread(session) ? 2 : 3
+      return (sessions() ?? [])
+        .filter((session) => rank(session) < 3)
+        .filter(
+          (session) =>
+            !needle || session.title.toLowerCase().includes(needle) || session.directory.toLowerCase().includes(needle),
+        )
+        .sort((a, b) => rank(a) - rank(b) || b.updated - a.updated)
+    })
+
+    const ActiveList = (props: { onPick?: () => void }) => (
+      <div class="wts">
+        <div class="wts-search">
+          <ui.TextInput
+            type="search"
+            label={ctx.t("search")}
+            placeholder={ctx.t("search")}
+            value={dialogQuery()}
+            onInput={setDialogQuery}
+          />
+        </div>
+        <Show when={activeSessions().length > 0} fallback={<div class="wts-status">{ctx.t("dialog.noActive")}</div>}>
+          <div class="wts-list wts-active-list">
+            <For each={activeSessions()}>
+              {(session) => <SessionItem session={session} context hidePin onPick={props.onPick} />}
+            </For>
+          </div>
+        </Show>
+      </div>
+    )
+
+    // Most recent session activity first; folders without sessions follow alphabetically.
+    const newFolders = createMemo(() => {
+      const needle = dialogQuery().trim().toLowerCase()
+      const latest = new Map<string, number>()
+      for (const row of sessions() ?? [])
+        latest.set(row.directory, Math.max(latest.get(row.directory) ?? 0, row.updated))
+      return gitDirectories()
+        .filter(
+          (directory) =>
+            !needle ||
+            directory.toLowerCase().includes(needle) ||
+            (branch(directory) ?? "").toLowerCase().includes(needle),
+        )
+        .sort(
+          (a, b) =>
+            (latest.get(b) ?? 0) - (latest.get(a) ?? 0) ||
+            basename(a).localeCompare(basename(b), undefined, {
+              numeric: true,
+              sensitivity: "base",
+            }) ||
+            a.localeCompare(b),
+        )
+    })
+
+    // Opens the session, then the app's own model picker on it, so the list, favorites and variants are the user's.
+    // The picker's command id isn't a stable API; if it ever stops existing, the session just opens without it.
+    const MODEL_PICKER_COMMAND = "model.choose"
+    const openModelPicker = (id: string) =>
+      whenRouted(id, () => {
+        const started = Date.now()
+        const timer = setInterval(() => {
+          if (ctx.commands.run(MODEL_PICKER_COMMAND) || Date.now() - started > 3000) clearInterval(timer)
+        }, 100)
+      })
+
+    if (ctx.stores.settings.value.modelPicker) {
+      ctx.stores.afterCreate.set({ do: "picker" })
+      ctx.stores.settings.set({ modelPicker: false })
+    }
+    const aliases = createAliases(ctx, {
+      data: () => server()?.data,
+      list: () => ctx.stores.aliases.value.list,
+      // The distinct models of the most recently active sessions, newest first.
+      recent: () => {
+        const seen = new Set<string>()
+        return [...(sessions() ?? [])]
+          .sort((a, b) => b.updated - a.updated)
+          .flatMap((row) => {
+            if (!row.model) return []
+            const key = `${row.model.providerID}:${row.model.modelID}`
+            if (seen.has(key)) return []
+            seen.add(key)
+            return [row.model]
+          })
+          .slice(0, RECENT_MODELS)
+      },
+      set: (list) => ctx.stores.aliases.set({ list }),
+    })
+    // With aliases to offer, picking a folder shows them in the pop-up before the session is created.
+    const [aliasFolder, setAliasFolder] = createSignal<string>()
+    const wantsAliasStep = () => ctx.stores.afterCreate.value.do === "alias" && ctx.stores.aliases.value.list.length > 0
+
+    const startSession = async (directory: string) => {
+      const id = await newSession(directory)
+      if (!id) return
+      if (ctx.stores.afterCreate.value.do !== "nothing") openModelPicker(id)
+    }
+    // `close` closes whatever the folder was picked from, when the session is created straight away.
+    const pickFolder = (directory: string, close?: () => void) => {
+      if (!wantsAliasStep()) {
+        close?.()
+        void startSession(directory)
+        return
+      }
+      if (!dialog) openDialog()
+      setAliasFolder(directory)
+    }
+    const finishWithAlias = async (directory: string, choice: AliasChoice) => {
+      dialog?.close()
+      const id = await newSession(directory)
+      if (!id) return
+      if (choice.type === "picker") openModelPicker(id)
+      if (choice.type === "alias") whenRouted(id, () => aliases.apply(choice.alias))
+    }
+
+    const NewList = (props: { onPick?: () => void }) => (
+      <div class="wts">
+        <div class="wts-search">
+          <ui.TextInput
+            type="search"
+            label={ctx.t("search")}
+            placeholder={ctx.t("dialog.searchFolders")}
+            value={dialogQuery()}
+            onInput={setDialogQuery}
+          />
+        </div>
+        <Show when={newFolders().length > 0} fallback={<div class="wts-status">{ctx.t("dialog.noFolders")}</div>}>
+          <div class="wts-list wts-active-list">
+            <For each={newFolders()}>
+              {(directory) => (
+                <button
+                  type="button"
+                  class="wts-row wts-new-row"
+                  title={directory}
+                  onClick={() => {
+                    pickFolder(directory, props.onPick)
+                  }}
+                >
+                  <ui.Icon name="folder" size="small" class="wts-folder-icon" />
+                  <span class="wts-stack">
+                    <ScrollingText text={basename(directory)} />
+                    <Show when={ctx.stores.branchLine.value.shown && branch(directory)}>
+                      {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
+                    </Show>
+                  </span>
+                  <ui.Icon name="plus" size="small" class="wts-new-plus" />
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+    )
+
+    // The user's open and draft pull requests in the GitHub repos behind the listed folders, through the `gh` CLI.
+    const [prs, setPrs] = createSignal<PullRequests>()
+    const [prsLoading, setPrsLoading] = createSignal(false)
+    const [prsLoadedAt, setPrsLoadedAt] = createSignal(0)
+    const loadPrs = async () => {
+      const rpc = gitRpc()
+      if (!rpc || prsLoading()) return
+      setPrsLoading(true)
+      try {
+        setPrs((await rpc.githubPullRequests({ directories: gitDirectories() })) as PullRequests)
+        setPrsLoadedAt(Date.now())
+      } catch (cause) {
+        setPrs({ status: "error", message: String(cause), repos: [], folders: {}, prs: [] })
+      } finally {
+        setPrsLoading(false)
+      }
+    }
+    const reviewLabel = (pr: PullRequest) =>
+      pr.review === "APPROVED"
+        ? ctx.t("prs.approved")
+        : pr.review === "CHANGES_REQUESTED"
+          ? ctx.t("prs.changes")
+          : pr.review === "REVIEW_REQUIRED"
+            ? ctx.t("prs.reviewRequired")
+            : undefined
+    const checksLabel = (pr: PullRequest) =>
+      pr.checks === "SUCCESS"
+        ? ctx.t("prs.checksPassed")
+        : pr.checks === "FAILURE" || pr.checks === "ERROR"
+          ? ctx.t("prs.checksFailed")
+          : pr.checks
+            ? ctx.t("prs.checksRunning")
+            : undefined
+
+    // The PR panel belongs to a session: the open one, else the latest session in a folder on the PR's branch, else in
+    // any folder of its repo, else a new session in one.
+    const openPr = async (pr: PullRequest) => {
+      prPanel.setTarget({ repo: pr.repo, number: pr.number })
+      dialog?.close()
+      let sessionID = ctx.sessions.current()?.id
+      if (!sessionID) {
+        const folders = prs()?.folders[pr.repo] ?? []
+        const onBranch = folders.filter((folder) => gitStates()[folder]?.branch === pr.branch)
+        const candidates = onBranch.length > 0 ? onBranch : folders
+        const latest = (sessions() ?? [])
+          .filter((row) => candidates.includes(row.directory))
+          .sort((a, b) => b.updated - a.updated)[0]
+        sessionID = latest?.id ?? (candidates[0] ? await newSession(candidates[0]) : undefined)
+      }
+      if (!sessionID) return
+      if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
+      whenRouted(sessionID, () => {
+        const session = ctx.sessions.current()
+        if (session) ctx.layout.open(prPanel.panelKey, session)
+      })
+    }
+
+    const PrList = () => {
+      if (Date.now() - prsLoadedAt() > PRS_STALE_MS) void loadPrs()
+      const timer = setInterval(() => {
+        if (!document.hidden && document.hasFocus()) void loadPrs()
+      }, PRS_REFRESH_MS)
+      onCleanup(() => clearInterval(timer))
+      const visible = createMemo(() => {
+        const needle = dialogQuery().trim().toLowerCase()
+        return (prs()?.prs ?? []).filter(
+          (pr) => !needle || `${pr.repo} #${pr.number} ${pr.title} ${pr.branch}`.toLowerCase().includes(needle),
+        )
+      })
+      const status = () => {
+        const result = prs()
+        if (!result) return ctx.t("loading")
+        if (result.status === "missing") return ctx.t("prs.missing")
+        if (result.status === "logged-out") return ctx.t("prs.loggedOut")
+        if (result.status === "error") return ctx.t("prs.failed", { message: result.message?.split("\n")[0] ?? "" })
+        if (result.repos.length === 0) return ctx.t("prs.noRepos")
+        if (result.prs.length === 0) return ctx.t("prs.none")
+        if (visible().length === 0) return ctx.t("prs.noMatch")
+        return undefined
+      }
+      return (
+        <div class="wts">
+          <div class="wts-search">
+            <ui.TextInput
+              type="search"
+              label={ctx.t("search")}
+              placeholder={ctx.t("prs.search")}
+              value={dialogQuery()}
+              onInput={setDialogQuery}
+            />
+          </div>
+          <div class="wts-pr-bar">
+            <span class="wts-muted">
+              {prs()?.repos.length ? ctx.plural("prs.repos", prs()?.repos.length ?? 0) : ""}
+            </span>
+            <span class="wts-spacer" />
+            <ui.Tooltip value={ctx.t("prs.refresh")}>
+              <ui.IconButton
+                icon="refresh"
+                size="small"
+                variant="ghost-muted"
+                busy={prsLoading()}
+                label={ctx.t("prs.refresh")}
+                onClick={() => void loadPrs()}
+              />
+            </ui.Tooltip>
+          </div>
+          <Show when={!status()} fallback={<div class="wts-status wts-pr-status">{status()}</div>}>
+            <div class="wts-list wts-active-list">
+              <For each={visible()}>
+                {(pr) => (
+                  <button
+                    type="button"
+                    class="wts-row wts-pr-row"
+                    title={`${pr.repo} #${pr.number}`}
+                    onClick={() => void openPr(pr)}
+                  >
+                    <span class="wts-stack">
+                      <ScrollingText text={pr.title} />
+                      <span class="wts-subtext wts-pr-line">
+                        <span>
+                          {pr.repo.split("/").pop()} #{pr.number}
+                        </span>
+                        <Show when={pr.draft}>
+                          <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
+                        </Show>
+                        <Show when={reviewLabel(pr)}>
+                          {(label) => (
+                            <span class="wts-pr-review" data-review={pr.review}>
+                              {label()}
+                            </span>
+                          )}
+                        </Show>
+                      </span>
+                    </span>
+                    <span class="wts-pr-meta">
+                      <span class="wts-pr-count" title={ctx.plural("prs.comments", pr.comments)}>
+                        <ui.Icon name="comment" size="small" />
+                        {pr.comments}
+                      </span>
+                      <Show when={pr.unresolved}>
+                        <span class="wts-pr-count wts-pr-open" title={ctx.plural("prs.unresolved", pr.unresolved)}>
+                          {ctx.t("prs.open", { count: pr.unresolved })}
+                        </span>
+                      </Show>
+                      <Show when={checksLabel(pr)}>
+                        {(label) => <span class="wts-pr-checks" data-checks={pr.checks} title={label()} />}
+                      </Show>
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+      )
+    }
+
+    const DIALOG_TABS = ["all", "active", "new", "prs"] as const
+    const [dialogTab, setDialogTab] = createSignal<(typeof DIALOG_TABS)[number]>("all")
     let dialog: { close(): void } | undefined
     const openDialog = () => {
       if (dialog) return dialog.close()
+      const start = ctx.stores.popupTab.value.open
+      if (start === "all") setDialogTab("all")
+      if (start === "active")
+        setDialogTab(
+          (sessions() ?? []).some((row) => needsAttention(row.id) || running(row.id) || unread(row)) ? "active" : "all",
+        )
       dialog = ctx.dialogs.open((handle) => {
         onCleanup(() => (dialog = undefined))
+        // Tab and Shift+Tab switch between the pop-up's tabs instead of moving focus.
+        onCleanup(() => setAliasFolder(undefined))
+        const cycleTabs = (event: KeyboardEvent) => {
+          if (event.key === "Escape" && aliasFolder()) {
+            event.preventDefault()
+            event.stopPropagation()
+            setAliasFolder(undefined)
+            return
+          }
+          if (aliasFolder()) return
+          if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          const step = event.shiftKey ? DIALOG_TABS.length - 1 : 1
+          setDialogTab(DIALOG_TABS[(DIALOG_TABS.indexOf(dialogTab()) + step) % DIALOG_TABS.length])
+        }
+        document.addEventListener("keydown", cycleTabs, true)
+        onCleanup(() => document.removeEventListener("keydown", cycleTabs, true))
+
+        // Up and Down move a highlight through the listed rows; Enter, or Space once a row is highlighted, acts like a
+        // click on it. Typing in the search box drops the highlight so Space types again.
+        let root: HTMLDivElement | undefined
+        let highlighted: HTMLElement | undefined
+        const highlight = (element: HTMLElement | undefined) => {
+          highlighted?.removeAttribute("data-wts-highlight")
+          highlighted = element
+          element?.setAttribute("data-wts-highlight", "")
+          element?.scrollIntoView({ block: "nearest" })
+        }
+        const rows = () =>
+          [
+            ...(root?.querySelectorAll<HTMLElement>(".wts-list .wts-row, .wts-list .wts-more .wts-more-button") ?? []),
+          ].filter((element) => element.offsetParent !== null)
+        const navigate = (event: KeyboardEvent) => {
+          if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
+            const search = root?.querySelector<HTMLInputElement>(".wts-search input")
+            if (!search) return
+            event.preventDefault()
+            event.stopPropagation()
+            search.focus()
+            search.select()
+            return
+          }
+          if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+          if (highlighted && !highlighted.isConnected) highlighted = undefined
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            const list = rows()
+            if (list.length === 0) return
+            event.preventDefault()
+            const index = highlighted ? list.indexOf(highlighted) : -1
+            const step = event.key === "ArrowDown" ? 1 : -1
+            const next = index === -1 ? (step === 1 ? 0 : list.length - 1) : (index + step + list.length) % list.length
+            highlight(list[next])
+            return
+          }
+          if (!highlighted) return
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            const target =
+              highlighted instanceof HTMLButtonElement
+                ? highlighted
+                : highlighted.querySelector<HTMLElement>(".wts-worktree-toggle")
+            target?.click()
+          }
+        }
+        const typed = () => highlight(undefined)
+        document.addEventListener("keydown", navigate, true)
+        document.addEventListener("input", typed, true)
+        onCleanup(() => {
+          document.removeEventListener("keydown", navigate, true)
+          document.removeEventListener("input", typed, true)
+        })
+        createEffect(() => {
+          void dialogTab()
+          void aliasFolder()
+          highlight(undefined)
+        })
         return (
           <ui.Dialog title={ctx.t("title")} size="fit">
-            <div class="wts-dialog">
-              <Tree flat onPick={handle.close} />
-            </div>
+            <SearchContext.Provider value={dialogSearch}>
+              <div class="wts-dialog" ref={root}>
+                <Show
+                  when={aliasFolder()}
+                  fallback={
+                    <>
+                      <div class="wts-tabs" role="tablist">
+                        <For each={DIALOG_TABS}>
+                          {(tab) => (
+                            <button
+                              type="button"
+                              role="tab"
+                              class="wts-tab"
+                              aria-selected={dialogTab() === tab}
+                              onClick={() => setDialogTab(tab)}
+                            >
+                              {ctx.t(`dialog.${tab}`)}
+                              <Show when={tab === "active" && activeSessions().length > 0}>
+                                <span class="wts-tab-count">{activeSessions().length}</span>
+                              </Show>
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                      <Switch>
+                        <Match when={dialogTab() === "all"}>
+                          <Tree flat onPick={handle.close} />
+                        </Match>
+                        <Match when={dialogTab() === "active"}>
+                          <ActiveList onPick={handle.close} />
+                        </Match>
+                        <Match when={dialogTab() === "new"}>
+                          <NewList onPick={handle.close} />
+                        </Match>
+                        <Match when={dialogTab() === "prs"}>
+                          <PrList />
+                        </Match>
+                      </Switch>
+                    </>
+                  }
+                >
+                  {(folder) => (
+                    <aliases.Step
+                      folder={basename(folder())}
+                      onBack={() => setAliasFolder(undefined)}
+                      onPick={(choice) => void finishWithAlias(folder(), choice)}
+                    />
+                  )}
+                </Show>
+              </div>
+            </SearchContext.Provider>
           </ui.Dialog>
         )
       })
@@ -1439,13 +2478,326 @@ export default Plugin.define({
 
     ctx.add(Slot, { at: "window.bottom", render: () => <ContextMenu /> })
 
+    ctx.add(SettingsPage, {
+      id: "settings",
+      title: ctx.t("settings.title"),
+      icon: "sessions-stack",
+      entries: [
+        {
+          id: "left-mode",
+          title: ctx.t("settings.leftMode"),
+          description: ctx.t("settings.leftModeDescription"),
+          keywords: "left sidebar show hide replace session list loom",
+        },
+        {
+          id: "popup-shortcut",
+          title: ctx.t("settings.shortcut"),
+          description: ctx.t("settings.shortcutDescription"),
+          keywords: "sessions pop-up hotkey keybind cmd shift e loom",
+        },
+        {
+          id: "popup-tab",
+          title: ctx.t("settings.popupTab"),
+          description: ctx.t("settings.popupTabDescription"),
+          keywords: "sessions pop-up tab opens all active last loom",
+        },
+        {
+          id: "shift-tab",
+          title: ctx.t("settings.shiftTab"),
+          description: ctx.t("settings.shiftTabDescription"),
+          keywords: "shift tab hotkey keybind sessions pop-up loom",
+        },
+        {
+          id: "background-fetch",
+          title: ctx.t("settings.fetch"),
+          description: ctx.t("settings.fetchDescription"),
+          keywords: "git fetch background remote pull incoming ssh 1password loom",
+        },
+        {
+          id: "marquee",
+          title: ctx.t("settings.marquee"),
+          description: ctx.t("settings.marqueeDescription"),
+          keywords: "scroll marquee long names tooltip hover animation loom",
+        },
+        {
+          id: "layout",
+          title: ctx.t("settings.layout"),
+          description: ctx.t("settings.layoutDescription"),
+          keywords: "session list flat folders grouped recent layout loom",
+        },
+        {
+          id: "branch-line",
+          title: ctx.t("settings.branchLine"),
+          description: ctx.t("settings.branchLineDescription"),
+          keywords: "git branch folder show hide loom",
+        },
+        {
+          id: "git-line",
+          title: ctx.t("settings.gitLine"),
+          description: ctx.t("settings.gitLineDescription"),
+          keywords: "git counts pull push changes ahead behind folder loom",
+        },
+        {
+          id: "folder-order",
+          title: ctx.t("settings.folderOrder"),
+          description: ctx.t("settings.folderOrderDescription"),
+          keywords: "folder order sort alphabetical recent activity loom",
+        },
+        {
+          id: "per-folder",
+          title: ctx.t("settings.perFolder"),
+          description: ctx.t("settings.perFolderDescription"),
+          keywords: "sessions per folder show more count limit loom",
+        },
+        {
+          id: "after-archive",
+          title: ctx.t("settings.afterArchive"),
+          description: ctx.t("settings.afterArchiveDescription"),
+          keywords: "archive next previous stay session loom",
+        },
+        {
+          id: "model-picker",
+          title: ctx.t("settings.modelPicker"),
+          description: ctx.t("settings.modelPickerDescription"),
+          keywords: "model picker new session alias loom",
+        },
+        {
+          id: "model-aliases",
+          title: ctx.t("aliases.title"),
+          description: ctx.t("aliases.description"),
+          keywords: "model alias review coding reasoning variant loom",
+        },
+        {
+          id: "hidden-folders",
+          title: ctx.t("hidden.title"),
+          description: ctx.t("hidden.description"),
+          keywords: "hide show folder worktree loom",
+        },
+      ],
+      render: () => (
+        <ui.SettingsLayout title={ctx.t("settings.title")}>
+          <ui.SettingsSection title={ctx.t("settings.sidebar")}>
+            <ui.SettingsRow
+              id="left-mode"
+              title={ctx.t("settings.leftMode")}
+              description={ctx.t("settings.leftModeDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.leftMode")}
+                hideLabel
+                checked={ctx.stores.left.value.mode !== "off"}
+                onChange={(on) => ctx.stores.left.set({ mode: on ? "replace" : "off" })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="marquee"
+              title={ctx.t("settings.marquee")}
+              description={ctx.t("settings.marqueeDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.marquee")}
+                hideLabel
+                checked={ctx.stores.marquee.value.enabled}
+                onChange={(enabled) => ctx.stores.marquee.set({ enabled })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="layout"
+              title={ctx.t("settings.layout")}
+              description={ctx.t("settings.layoutDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.layout")}
+                options={(["folders", "sessions"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.layout.${value}`),
+                }))}
+                value={ctx.stores.layout.value.by}
+                onChange={(by) => ctx.stores.layout.set({ by })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="branch-line"
+              title={ctx.t("settings.branchLine")}
+              description={ctx.t("settings.branchLineDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.branchLine")}
+                hideLabel
+                checked={ctx.stores.branchLine.value.shown}
+                onChange={(shown) => ctx.stores.branchLine.set({ shown })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="git-line"
+              title={ctx.t("settings.gitLine")}
+              description={ctx.t("settings.gitLineDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.gitLine")}
+                hideLabel
+                checked={ctx.stores.gitLine.value.shown}
+                onChange={(shown) => ctx.stores.gitLine.set({ shown })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="folder-order"
+              title={ctx.t("settings.folderOrder")}
+              description={ctx.t("settings.folderOrderDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.folderOrder")}
+                options={(["name", "recent"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.folderOrder.${value}`),
+                }))}
+                value={ctx.stores.folderOrder.value.by}
+                onChange={(by) => ctx.stores.folderOrder.set({ by })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="per-folder"
+              title={ctx.t("settings.perFolder")}
+              description={ctx.t("settings.perFolderDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.perFolder")}
+                options={(["3", "5", "10", "20"] as const).map((value) => ({ value, label: value }))}
+                value={String(sessionStep())}
+                onChange={(value) => {
+                  setLimits(reconcile({}))
+                  ctx.stores.perFolder.set({ count: Number(value) })
+                }}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title={ctx.t("settings.sessions")}>
+            <ui.SettingsRow
+              id="after-archive"
+              title={ctx.t("settings.afterArchive")}
+              description={ctx.t("settings.afterArchiveDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.afterArchive")}
+                options={(["previous", "next", "stay"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.afterArchive.${value}`),
+                }))}
+                value={ctx.stores.afterArchive.value.go}
+                onChange={(go) => ctx.stores.afterArchive.set({ go })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="model-picker"
+              title={ctx.t("settings.modelPicker")}
+              description={ctx.t("settings.modelPickerDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.modelPicker")}
+                options={(["nothing", "picker", "alias"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.afterCreate.${value}`),
+                }))}
+                value={ctx.stores.afterCreate.value.do}
+                onChange={(value) => ctx.stores.afterCreate.set({ do: value })}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+          <aliases.SettingsSection />
+          <ui.SettingsSection title={ctx.t("settings.popup")}>
+            <ui.SettingsRow
+              id="popup-shortcut"
+              title={ctx.t("settings.shortcut")}
+              description={ctx.t("settings.shortcutDescription")}
+            >
+              <ui.Keybind keys={ctx.keybinds.keybind(`${ctx.id}.toggle`)} />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="popup-tab"
+              title={ctx.t("settings.popupTab")}
+              description={ctx.t("settings.popupTabDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.popupTab")}
+                options={(["last", "all", "active"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.popupTab.${value}`),
+                }))}
+                value={ctx.stores.popupTab.value.open}
+                onChange={(open) => ctx.stores.popupTab.set({ open })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="shift-tab"
+              title={ctx.t("settings.shiftTab")}
+              description={ctx.t("settings.shiftTabDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.shiftTab")}
+                hideLabel
+                checked={ctx.stores.shiftTab.value.enabled}
+                onChange={(enabled) => ctx.stores.shiftTab.set({ enabled })}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title={ctx.t("settings.git")}>
+            <ui.SettingsRow
+              id="background-fetch"
+              title={ctx.t("settings.fetch")}
+              description={ctx.t("settings.fetchDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.fetch")}
+                options={(["0", "1", "3", "10"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.fetch.${value}`),
+                }))}
+                value={String(ctx.stores.fetch.value.minutes)}
+                onChange={(value) => ctx.stores.fetch.set({ minutes: Number(value) })}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title={ctx.t("hidden.title")}>
+            <Show
+              when={hiddenFolders().length > 0}
+              fallback={
+                <ui.SettingsRow
+                  id="hidden-folders"
+                  title={ctx.t("hidden.empty")}
+                  description={ctx.t("hidden.description")}
+                />
+              }
+            >
+              <For each={[...hiddenFolders()].sort((a, b) => basename(a).localeCompare(basename(b)))}>
+                {(directory, index) => (
+                  <ui.SettingsRow
+                    id={index() === 0 ? "hidden-folders" : undefined}
+                    title={basename(directory)}
+                    description={directory}
+                  >
+                    <ui.Button size="small" variant="ghost" onClick={() => setHidden(directory, false)}>
+                      {ctx.t("hidden.show")}
+                    </ui.Button>
+                  </ui.SettingsRow>
+                )}
+              </For>
+            </Show>
+          </ui.SettingsSection>
+        </ui.SettingsLayout>
+      ),
+    })
+
     // Reported once per window; the built-in sidebar is already back by the time this runs.
     let sidebarErrorReported = false
     const reportSidebarError = (error: unknown) => {
       console.error("[opencode-loom] left sidebar failed", error)
       if (sidebarErrorReported) return
       sidebarErrorReported = true
-      ctx.toast.show({ variant: "error", title: ctx.t("left.failed"), description: ctx.t("left.failedDescription") })
+      ctx.toast.show({
+        variant: "error",
+        title: ctx.t("left.failed"),
+        description: ctx.t("left.failedDescription"),
+      })
     }
 
     ctx.add(Slot, {
@@ -1472,37 +2824,26 @@ export default Plugin.define({
       id: "hidden-folders",
       title: ctx.t("command.hidden"),
       group: ctx.t("title"),
-      run: async () => {
-        const folders = hiddenFolders()
-        if (folders.length === 0) {
-          ctx.toast.show({ title: ctx.t("hidden.empty") })
-          return
-        }
-        const directory = await ctx.dialogs.select({
-          title: ctx.t("hidden.title"),
-          options: folders.map((value) => ({ title: basename(value), description: value, value })),
-        })
-        if (directory) setHidden(directory, false)
-      },
+      run: () => ctx.layout.settings("settings"),
     }))
 
     ctx.add(Command, () => ({
       id: "left-sidebar",
-      title: ctx.t("command.leftSidebar"),
+      title: ctx.t(ctx.stores.left.value.mode === "off" ? "command.leftShow" : "command.leftHide"),
       group: ctx.t("title"),
-      run: async () => {
-        const modes: LeftSidebarMode[] = ["replace", "above", "off"]
-        const mode = await ctx.dialogs.select({
-          title: ctx.t("command.leftSidebar"),
-          options: modes.map((value) => ({ title: ctx.t(`left.${value}`), value })),
-          current: ctx.stores.left.value.mode,
-        })
-        if (mode) ctx.stores.left.set({ mode })
-      },
+      run: () => ctx.stores.left.set({ mode: ctx.stores.left.value.mode === "off" ? "replace" : "off" }),
     }))
 
+    // Drafts and Home get a Sessions button; sessions and the Settings screen don't need one.
     ctx.add(TitlebarItem, (): TitlebarItem | undefined =>
-      ctx.sessions.current() ? undefined : { id: "tree", label: ctx.t("title"), icon: "sessions-stack", run: openDialog },
+      ctx.sessions.current() || ctx.router.path().startsWith("/settings")
+        ? undefined
+        : {
+            id: "tree",
+            label: ctx.t("title"),
+            icon: "sessions-stack",
+            run: openDialog,
+          },
     )
 
     ctx.add(Command, () => ({
@@ -1511,6 +2852,5 @@ export default Plugin.define({
       group: ctx.t("title"),
       run: () => void load(),
     }))
-
   },
 })

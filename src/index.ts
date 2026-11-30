@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import { isAbsolute } from "node:path"
 import { Plugin } from "@opencode/plugin"
+import { pullRequestDetails, pullRequests } from "./github"
 import { branchCommits, fileDiff, listChanges, rangeFiles, revert, stage, unstage } from "./changes"
 import { type DiffMode, type GitBranch, type GitResult, type GitState, Loom } from "./rpc"
 
@@ -35,7 +36,7 @@ const isWatched = async (directory: string, signal: AbortSignal) => {
   return value
 }
 
-// Ahead/behind compare against the last fetched upstream; this never fetches.
+// Ahead/behind compare against the last fetched upstream; background fetches (gitFetch) keep that current.
 const parseStatus = (directory: string, output: string, watched: boolean): GitState => {
   let branch: string | undefined
   let ahead: number | undefined
@@ -65,6 +66,38 @@ const parseStatus = (directory: string, output: string, watched: boolean): GitSt
     ...(behind === undefined ? {} : { behind }),
   }
 }
+
+// Background fetching follows VS Code's git.autofetch: each repository at most once per period (the caller's setting,
+// at least MIN_FETCH_PERIOD_MS), one fetch at a time, failures ignored. Worktrees share remote-tracking branches, so they fetch once through their common git dir.
+const FETCH_PERIOD_MS = 180_000
+const MIN_FETCH_PERIOD_MS = 60_000
+const FETCH_TIMEOUT_MS = 60_000
+// Fetch failures that mean credentials, not the network; fetching that repo stops until a manual pull or push succeeds.
+const AUTH_FAILURE = /permission denied|authentication failed|could not read (username|password)|host key verification failed|terminal prompts disabled/i
+
+const commonDirs = new Map<string, string>()
+const commonDir = async (directory: string) => {
+  const cached = commonDirs.get(directory)
+  if (cached) return cached
+  const output = await capture(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  const value = output?.trim()
+  if (value) commonDirs.set(directory, value)
+  return value
+}
+
+const lastFetch = new Map<string, number>()
+const fetching = new Set<string>()
+const fetchDisabled = new Set<string>()
+
+const fetchRepo = (directory: string) =>
+  new Promise<{ ok: boolean; output: string }>((resolve) => {
+    execFile(
+      "git",
+      ["-C", directory, "fetch", "--quiet"],
+      { timeout: FETCH_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: GIT_ENV },
+      (error, stdout, stderr) => resolve({ ok: !error, output: `${stderr}${stdout}` }),
+    )
+  })
 
 export default Plugin.define({
   // Kept from the plugin's first name: the app keys saved settings and panel tabs by this id.
@@ -179,14 +212,63 @@ export default Plugin.define({
         return mutate(directory, () => revert(directory, tracked, untracked))
       },
 
-      gitPull: (input) => {
+      gitPull: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
-        return run(directory, runID, ["pull", "--progress"])
+        const result = await run(directory, runID, ["pull", "--progress"])
+        if (result.ok) await resumeFetching(directory, true)
+        return result
       },
 
-      gitPush: (input) => {
+      gitPush: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
-        return run(directory, runID, ["push", "--progress"])
+        const result = await run(directory, runID, ["push", "--progress"])
+        if (result.ok) await resumeFetching(directory, false)
+        return result
+      },
+
+      githubPullRequest: (input) => {
+        const { repo, number } = input as { repo: string; number: number }
+        return pullRequestDetails(repo, number)
+      },
+
+      githubPullRequests: (input) => {
+        const { directories } = input as { directories: string[] }
+        return pullRequests(directories.filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES))
+      },
+
+      // Fetches the repositories behind these folders that are due; returns the folders whose repo fetched.
+      gitFetch: async (input) => {
+        const { directories, periodMs } = input as { directories: string[]; periodMs?: number }
+        const period = Math.max(MIN_FETCH_PERIOD_MS, periodMs ?? FETCH_PERIOD_MS)
+        const repos = new Map<string, string[]>()
+        for (const directory of directories.slice(0, MAX_DIRECTORIES)) {
+          if (!isAbsolute(directory)) continue
+          const repo = await commonDir(directory)
+          if (!repo) continue
+          repos.set(repo, [...(repos.get(repo) ?? []), directory])
+        }
+        const now = Date.now()
+        const due = [...repos].filter(
+          ([repo, folders]) =>
+            !fetching.has(repo) &&
+            !fetchDisabled.has(repo) &&
+            now - (lastFetch.get(repo) ?? 0) >= period &&
+            !folders.some((folder) => busy.has(folder)),
+        )
+        const fetched = await Promise.all(
+          due.map(async ([repo, folders]) => {
+            fetching.add(repo)
+            lastFetch.set(repo, now)
+            try {
+              const result = await fetchRepo(folders[0])
+              if (!result.ok && AUTH_FAILURE.test(result.output)) fetchDisabled.add(repo)
+              return result.ok ? folders : []
+            } finally {
+              fetching.delete(repo)
+            }
+          }),
+        )
+        return { fetched: fetched.flat() }
       },
 
       gitSwitch: async (input) => {
@@ -205,6 +287,15 @@ export default Plugin.define({
           : run(directory, runID, ["switch", local])
       },
     })
+
+    // A manual pull or push that worked proves the credentials, so background fetching may try again; a pull also
+    // just fetched, so the next background fetch waits a full period.
+    const resumeFetching = async (directory: string, fetched: boolean) => {
+      const repo = await commonDir(directory)
+      if (!repo) return
+      fetchDisabled.delete(repo)
+      if (fetched) lastFetch.set(repo, Date.now())
+    }
 
     const emit = (runID: string, text: string) => void registration.events.emit("output", { runID, text })
 

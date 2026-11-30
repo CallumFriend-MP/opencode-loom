@@ -1,0 +1,434 @@
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+import type { Data } from "@opencode/client/solid"
+import type { Context } from "@opencode/plugin/gui"
+
+/** A named model choice for new sessions. An empty `variant` keeps the model's default reasoning. */
+export type ModelAlias = { id: string; name: string; providerID: string; modelID: string; variant: string }
+
+/** What the user picked in the alias step: an alias, the default model, or OpenCode's own picker. */
+export type AliasChoice = { type: "alias"; alias: ModelAlias } | { type: "default" } | { type: "picker" }
+
+type CatalogModel = {
+  providerID: string
+  providerName: string
+  modelID: string
+  name: string
+  variants: string[]
+}
+
+export type AliasesDeps = {
+  data: () => Data | undefined
+  list: () => readonly ModelAlias[]
+  set: (list: ModelAlias[]) => void
+  recent: () => readonly { providerID: string; modelID: string }[]
+}
+
+const SET_MODEL_TIMEOUT_MS = 5_000
+
+// Variant ids are lowercase (`xhigh`, `max`); OpenCode's picker shows them capitalised.
+export const variantLabel = (variant: string) => variant.charAt(0).toUpperCase() + variant.slice(1)
+
+export function createAliases(ctx: Context, deps: AliasesDeps) {
+  const ui = ctx.ui
+  const synced = new Set<string>()
+
+  // Models of connected, enabled providers, as the app's default location lists them. Undefined while loading.
+  const catalog = createMemo<CatalogModel[] | undefined>(() => {
+    const data = deps.data()
+    if (!data) return undefined
+    const ref = data.location.default()
+    const models = data.location.model.list(ref)
+    const providers = data.location.provider.list(ref)
+    const integrations = data.location.integration.list(ref)
+    if (!models || !providers) {
+      if (!synced.has(ref.directory)) {
+        synced.add(ref.directory)
+        void Promise.all([
+          data.location.model.sync(ref),
+          data.location.provider.sync(ref),
+          data.location.integration.sync(ref),
+        ]).catch(() => synced.delete(ref.directory))
+      }
+      return undefined
+    }
+    const connected = (integrationID: string | undefined) =>
+      !integrationID ||
+      !integrations ||
+      (integrations.find((item) => item.id === integrationID)?.connections.length ?? 0) > 0
+    const usable = new Map(
+      providers
+        .filter((provider) => provider.activation !== "disabled" && connected(provider.integrationID))
+        .map((provider) => [provider.id, provider.name]),
+    )
+    return models
+      .filter((model) => model.enabled && model.status !== "deprecated" && (!model.type || model.type === "chat"))
+      .flatMap((model) => {
+        const providerName = usable.get(model.providerID)
+        if (!providerName) return []
+        return [
+          {
+            providerID: model.providerID,
+            providerName,
+            modelID: model.id,
+            name: model.name.replace("(latest)", "").trim(),
+            variants: model.variants.map((variant) => variant.id),
+          },
+        ]
+      })
+      .sort((a, b) => a.providerName.localeCompare(b.providerName) || a.name.localeCompare(b.name))
+  })
+
+  const modelOf = (alias: Pick<ModelAlias, "providerID" | "modelID">) =>
+    catalog()?.find((model) => model.providerID === alias.providerID && model.modelID === alias.modelID)
+
+  // Unknown while the catalog loads, so nothing greys out before it has been checked.
+  const available = (alias: ModelAlias) => {
+    if (!catalog()) return true
+    const model = modelOf(alias)
+    return !!model && (!alias.variant || model.variants.includes(alias.variant))
+  }
+
+  const describe = (alias: ModelAlias) => {
+    const model = modelOf(alias)
+    const name = model ? `${model.name} · ${model.providerName}` : alias.modelID
+    return alias.variant ? `${name} · ${variantLabel(alias.variant)}` : name
+  }
+
+  // Sets the model on the session on screen, retrying while its composer and the model catalog load.
+  const apply = (alias: ModelAlias) => {
+    const started = Date.now()
+    const timer = setInterval(() => {
+      const composer = ctx.screen.current()?.composer
+      const done = composer?.setModel({
+        providerID: alias.providerID,
+        modelID: alias.modelID,
+        ...(alias.variant ? { variant: alias.variant } : {}),
+      })
+      if (done) return clearInterval(timer)
+      if (Date.now() - started < SET_MODEL_TIMEOUT_MS) return
+      clearInterval(timer)
+      ctx.toast.show({ variant: "error", title: ctx.t("aliases.failed", { name: alias.name }) })
+    }, 150)
+  }
+
+  function Editor(props: { alias?: ModelAlias; onDone: () => void }) {
+    const [name, setName] = createSignal(props.alias?.name ?? "")
+    const [picked, setPicked] = createSignal<{ providerID: string; modelID: string } | undefined>(
+      props.alias ? { providerID: props.alias.providerID, modelID: props.alias.modelID } : undefined,
+    )
+    const [variant, setVariant] = createSignal(props.alias?.variant ?? "")
+    const [search, setSearch] = createSignal("")
+    const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
+    const isPicked = (model: CatalogModel) =>
+      picked()?.providerID === model.providerID && picked()?.modelID === model.modelID
+    // Recently used models lead the list, then every provider; a recent model also stays listed in its provider.
+    const recent = createMemo(() =>
+      deps.recent().flatMap((item) => {
+        const model = modelOf(item)
+        return model ? [model] : []
+      }),
+    )
+    const groups = createMemo(() => {
+      const needle = search().trim().toLowerCase()
+      const matches = (model: CatalogModel) =>
+        !needle || `${model.name} ${model.providerName} ${model.modelID}`.toLowerCase().includes(needle)
+      const byProvider = new Map<string, CatalogModel[]>()
+      const recentMatches = recent().filter(matches)
+      if (recentMatches.length > 0) byProvider.set(ctx.t("aliases.recent"), recentMatches)
+      for (const model of catalog() ?? []) {
+        if (!matches(model)) continue
+        byProvider.set(model.providerName, [...(byProvider.get(model.providerName) ?? []), model])
+      }
+      return [...byProvider]
+    })
+    const pickedModel = () => {
+      const value = picked()
+      return value ? modelOf(value) : undefined
+    }
+    // Models don't name a default reasoning level, so a model with levels starts at Medium, else its first level.
+    const effectiveVariant = () => {
+      const variants = pickedModel()?.variants ?? []
+      if (variants.includes(variant())) return variant()
+      return variants.includes("medium") ? "medium" : (variants[0] ?? "")
+    }
+    const save = () => {
+      const model = picked()
+      if (!model || !name().trim()) return
+      const next: ModelAlias = {
+        id: props.alias?.id ?? crypto.randomUUID(),
+        name: name().trim(),
+        providerID: model.providerID,
+        modelID: model.modelID,
+        variant: effectiveVariant(),
+      }
+      const list = [...deps.list()]
+      const index = list.findIndex((item) => item.id === next.id)
+      if (index === -1) list.push(next)
+      else list[index] = next
+      deps.set(list)
+      props.onDone()
+    }
+    return (
+      <ui.Dialog
+        title={ctx.t(props.alias ? "aliases.edit" : "aliases.new")}
+        size="large"
+        footer={
+          <>
+            <ui.Button variant="ghost" onClick={props.onDone}>
+              {ctx.t("aliases.cancel")}
+            </ui.Button>
+            <ui.Button variant="submit" disabled={!name().trim() || !picked()} onClick={save}>
+              {ctx.t("aliases.save")}
+            </ui.Button>
+          </>
+        }
+      >
+        <div class="wla-editor">
+          <label class="wla-field">
+            <span class="wla-label">{ctx.t("aliases.name")}</span>
+            <ui.TextInput
+              label={ctx.t("aliases.name")}
+              placeholder={ctx.t("aliases.namePlaceholder")}
+              value={name()}
+              onInput={setName}
+              autofocus
+            />
+          </label>
+          <div class="wla-field wla-grow">
+            <span class="wla-label">{ctx.t("aliases.model")}</span>
+            <div class="wla-picker">
+              <div class="wla-picker-search">
+                <ui.TextInput
+                  type="search"
+                  label={ctx.t("aliases.searchModels")}
+                  placeholder={ctx.t("aliases.searchModels")}
+                  value={search()}
+                  onInput={setSearch}
+                />
+              </div>
+              <div class="wla-models">
+                <Show when={catalog()} fallback={<div class="wla-note">{ctx.t("aliases.loading")}</div>}>
+                  <For each={groups()} fallback={<div class="wla-note">{ctx.t("aliases.noModels")}</div>}>
+                    {([provider, models]) => {
+                      const isRecent = provider === ctx.t("aliases.recent")
+                      const open = () => !!search().trim() || !collapsed().has(provider)
+                      const toggle = () => {
+                        const next = new Set(collapsed())
+                        if (next.has(provider)) next.delete(provider)
+                        else next.add(provider)
+                        setCollapsed(next)
+                      }
+                      return (
+                        <>
+                          <button type="button" class="wla-group" aria-expanded={open()} onClick={toggle}>
+                            <ui.Icon name={open() ? "chevron-down" : "chevron-right"} size="small" />
+                            <span>{provider}</span>
+                            <span class="wla-group-count">{models.length}</span>
+                          </button>
+                          <Show when={open()}>
+                            <For each={models}>
+                              {(model) => {
+                                const selected = () => isPicked(model)
+                                return (
+                                  // The picked row carries its reasoning level, so it is a row holding a button and
+                                  // a select rather than one button.
+                                  <div class="wla-model" aria-selected={selected()}>
+                                    <button
+                                      type="button"
+                                      class="wla-model-pick"
+                                      onClick={() =>
+                                        setPicked({ providerID: model.providerID, modelID: model.modelID })
+                                      }
+                                    >
+                                      <Show when={selected()}>
+                                        <ui.Icon name="check" size="small" class="wla-check" />
+                                      </Show>
+                                      <span class="wla-model-name">{model.name}</span>
+                                      <Show when={isRecent}>
+                                        <span class="wla-model-provider">{model.providerName}</span>
+                                      </Show>
+                                    </button>
+                                    <Show when={selected() && model.variants.length > 0}>
+                                      <div class="wla-model-reasoning">
+                                        <ui.Select
+                                          label={ctx.t("aliases.reasoning")}
+                                          options={model.variants.map((value) => ({
+                                            value,
+                                            label: variantLabel(value),
+                                          }))}
+                                          value={effectiveVariant() || undefined}
+                                          onChange={setVariant}
+                                        />
+                                      </div>
+                                    </Show>
+                                  </div>
+                                )
+                              }}
+                            </For>
+                          </Show>
+                        </>
+                      )
+                    }}
+                  </For>
+                </Show>
+              </div>
+            </div>
+          </div>
+        </div>
+      </ui.Dialog>
+    )
+  }
+
+  const openEditor = (alias?: ModelAlias) =>
+    ctx.dialogs.open((handle) => <Editor alias={alias} onDone={handle.close} />)
+
+  const move = (index: number, step: number) => {
+    const list = [...deps.list()]
+    const target = index + step
+    if (target < 0 || target >= list.length) return
+    ;[list[index], list[target]] = [list[target], list[index]]
+    deps.set(list)
+  }
+
+  const remove = async (alias: ModelAlias) => {
+    const ok = await ctx.dialogs.confirm({
+      title: ctx.t("aliases.deleteTitle", { name: alias.name }),
+      confirm: ctx.t("aliases.delete"),
+      danger: true,
+    })
+    if (ok) deps.set(deps.list().filter((item) => item.id !== alias.id))
+  }
+
+  function SettingsSection(): JSX.Element {
+    return (
+      <ui.SettingsSection
+        title={ctx.t("aliases.title")}
+        footer={
+          <div class="wla-footer">
+            <ui.Button size="small" variant="neutral" icon="plus" onClick={() => openEditor()}>
+              {ctx.t("aliases.add")}
+            </ui.Button>
+          </div>
+        }
+      >
+        <Show
+          when={deps.list().length > 0}
+          fallback={
+            <ui.SettingsRow
+              id="model-aliases"
+              title={ctx.t("aliases.empty")}
+              description={ctx.t("aliases.description")}
+            />
+          }
+        >
+          <For each={deps.list()}>
+            {(alias, index) => (
+              <ui.SettingsRow
+                id={index() === 0 ? "model-aliases" : undefined}
+                title={<span classList={{ "wla-missing": !available(alias) }}>{alias.name}</span>}
+                description={
+                  <span classList={{ "wla-missing": !available(alias) }}>
+                    {available(alias) ? describe(alias) : ctx.t("aliases.unavailable", { model: describe(alias) })}
+                  </span>
+                }
+              >
+                <div class="wla-actions">
+                  <ui.IconButton
+                    icon="arrow-up"
+                    size="small"
+                    variant="ghost-muted"
+                    label={ctx.t("aliases.moveUp")}
+                    disabled={index() === 0}
+                    onClick={() => move(index(), -1)}
+                  />
+                  <ui.IconButton
+                    icon="arrow-up"
+                    class="wla-down"
+                    size="small"
+                    variant="ghost-muted"
+                    label={ctx.t("aliases.moveDown")}
+                    disabled={index() === deps.list().length - 1}
+                    onClick={() => move(index(), 1)}
+                  />
+                  <ui.IconButton
+                    icon="pencil-line"
+                    size="small"
+                    variant="ghost-muted"
+                    label={ctx.t("aliases.edit")}
+                    onClick={() => openEditor(alias)}
+                  />
+                  <ui.IconButton
+                    icon="trash"
+                    size="small"
+                    variant="ghost-muted"
+                    label={ctx.t("aliases.delete")}
+                    onClick={() => void remove(alias)}
+                  />
+                </div>
+              </ui.SettingsRow>
+            )}
+          </For>
+        </Show>
+      </ui.SettingsSection>
+    )
+  }
+
+  /** The pop-up's step between picking a folder and creating its session. */
+  function Step(props: { folder: string; onBack: () => void; onPick: (choice: AliasChoice) => void }): JSX.Element {
+    const [search, setSearch] = createSignal("")
+    const matches = (text: string) => !search().trim() || text.toLowerCase().includes(search().trim().toLowerCase())
+    const aliases = () => deps.list().filter((alias) => matches(`${alias.name} ${describe(alias)}`))
+    return (
+      <div class="wts">
+        <div class="wla-step-head">
+          <ui.IconButton
+            icon="chevron-left"
+            size="small"
+            variant="ghost-muted"
+            label={ctx.t("aliases.back")}
+            onClick={props.onBack}
+          />
+          <span class="wla-step-title">{ctx.t("aliases.stepTitle", { folder: props.folder })}</span>
+        </div>
+        <div class="wts-search">
+          <ui.TextInput
+            type="search"
+            label={ctx.t("aliases.searchAliases")}
+            placeholder={ctx.t("aliases.searchAliases")}
+            value={search()}
+            onInput={setSearch}
+            autofocus
+          />
+        </div>
+        <div class="wts-list wts-active-list">
+          <For each={aliases()}>
+            {(alias) => (
+              <button
+                type="button"
+                class="wts-row wla-choice"
+                disabled={!available(alias)}
+                title={available(alias) ? undefined : ctx.t("aliases.unavailable", { model: describe(alias) })}
+                onClick={() => props.onPick({ type: "alias", alias })}
+              >
+                <span class="wts-label">{alias.name}</span>
+                <span class="wts-muted wla-choice-model">{describe(alias)}</span>
+              </button>
+            )}
+          </For>
+          <Show when={matches(ctx.t("aliases.defaultModel"))}>
+            <button type="button" class="wts-row wla-choice" onClick={() => props.onPick({ type: "default" })}>
+              <span class="wts-label">{ctx.t("aliases.defaultModel")}</span>
+            </button>
+          </Show>
+          <Show when={matches(ctx.t("aliases.otherModel"))}>
+            <button type="button" class="wts-row wla-choice" onClick={() => props.onPick({ type: "picker" })}>
+              <span class="wts-label">{ctx.t("aliases.otherModel")}</span>
+            </button>
+          </Show>
+        </div>
+      </div>
+    )
+  }
+
+  return { SettingsSection, Step, apply, available }
+}
