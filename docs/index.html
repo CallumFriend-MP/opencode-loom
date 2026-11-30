@@ -61,19 +61,11 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; font-size: 12.5p
 .btn-line:hover { background: var(--g4); border-color: var(--g6); }
 .btn .ic { width: 18px; height: 18px; }
 
-/* ---------- Hero ---------- */
-.hero { padding: 72px 0 0; }
-.hero .lede { margin-top: 24px; }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 40px; align-items: end; }
-.hero-meta { font: 400 13px var(--mono); color: var(--g8); display: flex; flex-direction: column; gap: 10px; padding-bottom: 6px; }
-.hero-meta div { display: flex; gap: 10px; align-items: baseline; }
-.hero-meta span:first-child { color: var(--g7); min-width: 64px; }
-.hero-meta span:last-child { color: var(--g10); }
-.band { margin-top: 64px; background: var(--g3); border: 1px solid var(--g5); padding: 40px; position: relative; }
-.band-note { position: absolute; left: 40px; bottom: 12px; font: 400 12px var(--mono); color: var(--g8); letter-spacing: .04em; text-transform: uppercase; }
-
 /* ---------- Sections ---------- */
 .sec { padding: 112px 0 0; }
+.sec-first { padding-top: 56px; }
+.sec-first .sec-head { border-top: 0; padding-top: 0; }
+.sec-head h1 { font-size: clamp(28px, 3.8vw, 44px); line-height: 1.12; max-width: 24ch; }
 .sec-head { border-top: 1px solid var(--g5); padding-top: 28px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; }
 .sec-num { font: 400 13px var(--mono); color: var(--g8); letter-spacing: .06em; text-transform: uppercase; padding-top: 10px; }
 .sec-num b { color: var(--g11); font-weight: 400; }
@@ -128,7 +120,7 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; font-size: 12.5p
 .step-n { font: 400 13px var(--mono); color: var(--g8); letter-spacing: .06em; text-transform: uppercase; display: block; margin-bottom: 12px; }
 .step p { margin: 0 0 16px; font-size: 15.5px; }
 .code { position: relative; background: var(--g2); border: 1px solid var(--g5); }
-.code pre { margin: 0; padding: 18px 20px; font-size: 13.5px; line-height: 1.75; color: var(--g10); overflow-x: auto; }
+.code pre { margin: 0; padding: 18px 96px 18px 20px; font-size: 13.5px; line-height: 1.75; color: var(--g10); overflow-x: auto; }
 .code .p { color: var(--g7); user-select: none; }
 .code .c { color: var(--g8); }
 .code .s { color: #9bcd97; }
@@ -180,7 +172,6 @@ footer img { display: block; height: 20px; }
 .crumb b { color: var(--tx); font-weight: 500; }
 .tbar-r { margin-left: auto; display: flex; gap: 2px; color: var(--mut); }
 .wbody { display: flex; min-height: 0; flex: 1; }
-.w-side { width: 292px; flex: none; border-right: 1px solid var(--bd); background: #141414; overflow: hidden; }
 .w-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .w-panel { width: 440px; flex: none; border-left: 1px solid var(--bd); display: flex; flex-direction: column; min-width: 0; }
 
@@ -467,11 +458,8 @@ footer img { display: block; height: 20px; }
 .cmp .app { border-radius: 10px; box-shadow: var(--elev); }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 1180px) {
-  .w-panel:not(.pr-side) { display: none; }
-}
 @media (max-width: 980px) {
-  .hero-grid, .split, .split.flip, .sec-head { grid-template-columns: 1fr; }
+  .split, .split.flip, .sec-head { grid-template-columns: 1fr; }
   .sec-head { gap: 8px; }
   .split.flip > :first-child { order: 2; }
   .legend { grid-template-columns: 1fr 1fr; }
@@ -492,10 +480,6 @@ footer img { display: block; height: 20px; }
 }
 @media (max-width: 760px) {
   .wrap { padding: 0 20px; }
-  .band { padding: 16px; }
-  .band-note { display: none; }
-  .w-main { display: none; }
-  .w-side { width: 100%; border-right: 0; }
   .stage { padding: 14px; }
   .cmp, .steps, .faq { grid-template-columns: 1fr; }
   .cmp > div + div { border-left: 0; border-top: 1px solid var(--g5); }
@@ -512,7 +496,6 @@ footer img { display: block; height: 20px; }
   .prwin .w-main { display: flex; order: 2; height: 300px; flex: none; border-top: 1px solid var(--bd); }
   .req td:nth-child(2) { display: none; }
   .req td:first-child { white-space: normal; width: auto; }
-  .hero { padding-top: 56px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -579,98 +562,58 @@ footer img { display: block; height: 20px; }
       <a href="#changes"><span>[2]</span> Changes</a>
       <a href="#prs"><span>[3]</span> Pull requests</a>
       <a href="#keyboard"><span>[4]</span> Keyboard</a>
-      <a href="#install"><span>[5]</span> Install</a>
+      <a href="#install"><span>[6]</span> Install</a>
     </nav>
     <a class="nav-gh" href="https://github.com/koskokos2/opencode-loom" aria-label="Loom on GitHub"><svg class="ic"><use href="#i-github"/></svg></a>
   </header>
 </div>
 
 <main id="top">
-<!-- ============ HERO ============ -->
-<section class="hero">
-  <div class="wrap">
-    <p class="eyebrow">A plugin for OpenCode Desktop</p>
-    <h1>Every agent, every worktree, one sidebar.</h1>
-    <div class="hero-grid">
-      <div>
-        <p class="lede">Loom groups your OpenCode sessions by the git worktree they run in. You see which agent is running, which one is waiting for you and what each branch changed. Then you review, stage and answer pull request comments without leaving the app.</p>
-        <div class="btns">
-          <a class="btn btn-ink" href="#install">Install Loom <svg class="ic"><use href="#i-arrow"/></svg></a>
-          <a class="btn btn-line" href="https://github.com/koskokos2/opencode-loom"><svg class="ic"><use href="#i-github"/></svg>View on GitHub</a>
-        </div>
-      </div>
-      <div class="hero-meta" aria-label="Requirements">
-        <div><span>Runs in</span><span>OpenCode Desktop</span></div>
-        <div><span>Needs</span><span>git</span></div>
-        <div><span>Optional</span><span>gh, for pull requests</span></div>
-        <div><span>Opens</span><span><kbd data-keys="mod shift E">⌘⇧E</kbd></span></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="wrap">
-    <div class="band">
-      <div class="app win" id="hero-win" style="height:600px" aria-label="OpenCode Desktop with Loom in the left sidebar">
-        <div class="tbar">
-          <div class="lights"><i></i><i></i><i></i></div>
-          <span class="crumb">checkout-api-partial-refunds / <b>Partial refunds</b></span>
-          <div class="tbar-r"><span class="ibtn" data-tip="Sessions"><svg class="ic"><use href="#i-sessions"/></svg></span></div>
-        </div>
-        <div class="wbody">
-          <aside class="w-side" id="hero-tree"></aside>
-          <div class="w-main">
-            <div class="convo" id="hero-convo">
-              <div class="msg-u">Support partial refunds. Cap each refund at the merchant's limit and keep the ledger tests green.</div>
-              <div class="used">Used <b>3</b> Read · <b>1</b> Grep</div>
-              <div class="msg-a"><p>Refunds are capped by a global constant today. I'll read the cap from the merchant and stop a refund from going past what's left on the charge.</p></div>
-              <div class="tool"><svg class="ic"><use href="#i-edit"/></svg><b>Edit</b><code>src/refunds/limits.ts</code><span class="r"><span class="n a">+14</span><span class="n r">−6</span></span></div>
-              <div class="tool"><svg class="ic"><use href="#i-file"/></svg><b>Write</b><code>src/refunds/idempotency.ts</code><span class="r"><span class="n a">+28</span></span></div>
-            </div>
-            <div class="composer">
-              <div class="ph">Ask anything, / for commands, @ for context…</div>
-              <div class="cb"><svg class="ic"><use href="#i-plus"/></svg><span>Build</span><span>Claude Opus 5.5 ⌄</span><span class="send"><svg class="ic"><use href="#i-up"/></svg></span></div>
-            </div>
-          </div>
-          <aside class="w-panel">
-            <div class="ptabs">
-              <span class="ptab2 on"><svg class="ic"><use href="#i-changes"/></svg>Git changes</span>
-              <span class="ptab2"><svg class="ic"><use href="#i-pr"/></svg>#481</span>
-            </div>
-            <div class="cp" id="hero-cp" style="flex:1"></div>
-          </aside>
-        </div>
-      </div>
-      <span class="band-note">Live mock-up · fictional repos</span>
-    </div>
-  </div>
-</section>
-
 <!-- ============ 01 SIDEBAR ============ -->
-<section class="sec" id="sidebar">
+<section class="sec sec-first" id="sidebar">
   <div class="wrap">
     <div class="sec-head">
       <div class="sec-num"><b>[01]</b> Sidebar</div>
       <div>
-        <h2>Sessions live next to their code.</h2>
-        <p class="lede">Each worktree is a folder showing its branch, pull request and git counts. Sessions sit under the folder they run in, so ten agents on five branches stay easy to read.</p>
+        <h1>Sessions live next to their code.</h1>
+        <p class="lede">Loom is a plugin for OpenCode Desktop that replaces its date-sorted session list. Each worktree becomes a folder showing its branch, pull request and git counts, and sessions sit under the folder they run in, so ten agents on five branches stay easy to read.</p>
       </div>
     </div>
 
-    <div class="split">
-      <ul class="points">
-        <li><h3>See which agent needs you</h3><p>An amber mark means a session is waiting for a permission or an answer. A spinner shows a run in progress and how long it has taken. A dot means the agent finished and you haven't looked yet.</p></li>
-        <li><h3>Click the counts</h3><p>↓ pulls, ↑ pushes and ✱ opens that worktree's changes. Loom runs plain <code>git pull</code> and <code>git push</code>, so your own git config applies.</p></li>
-        <li><h3>Pin in two places</h3><p>Pin a session to the top of its folder, outside the five-row limit, or pin it globally into a Pinned section above every folder.</p></li>
-        <li><h3>See the PR at a glance</h3><p>A PR icon appears before the branch, grey for a draft, green when open and purple once merged. Click it to open that pull request beside the session.</p></li>
-      </ul>
+    <div style="margin-top:44px">
+    <p class="try" >The same sessions in two sidebars. The Loom side is live, so try right-clicking a row</p>
+    <div class="cmp" style="margin-top:0">
       <div>
-        <p class="try">Right-click a row, hover the counts, click a folder to collapse it</p>
-        <div class="stage center">
-          <div class="app win" style="width:330px; max-width:100%">
-            <div id="demo-tree"></div>
-          </div>
+        <div class="cmp-h"><b>Built-in list</b><span>By date</span></div>
+        <div class="app oc-flat" style="padding:10px 6px">
+          <div class="b"><svg class="ic"><use href="#i-plus"/></svg>New session</div>
+          <div class="b"><svg class="ic"><use href="#i-search"/></svg>Search</div>
+          <div class="grp">Today</div>
+          <div class="r on"><span>Partial refunds</span><span class="tm">1m</span></div>
+          <div class="r"><span>Webhook retries</span><span class="tm">14m</span></div>
+          <div class="r"><span>Round sub-cent deltas</span><span class="tm">20m</span></div>
+          <div class="r"><span>Flaky ledger test</span><span class="tm">32m</span></div>
+          <div class="r"><span>Semantic surface tokens</span><span class="tm">2h</span></div>
+          <div class="grp">Yesterday</div>
+          <div class="r"><span>Refund state machine spec</span><span class="tm">1d</span></div>
+          <div class="r"><span>Backport refund fix to 2.4</span><span class="tm">1d</span></div>
+          <div class="grp">Previous 7 days</div>
+          <div class="r"><span>Release checklist</span><span class="tm">4d</span></div>
         </div>
+        <p class="cmp-foot">No folders, branches, git status or markers for which agent needs you. Every repo and worktree shares one timeline.</p>
       </div>
+      <div>
+        <div class="cmp-h"><b>With Loom</b><span>By worktree</span></div>
+        <div class="app" id="cmp-tree" style="padding:0"></div>
+        <p class="cmp-foot">Each session sits under its worktree and branch. Important ones stay pinned, and the one waiting for you stands out.</p>
+      </div>
+    </div>
+    </div>
+    <div class="cols4">
+      <div><h3>See which agent needs you</h3><p>An amber mark means a session is waiting for a permission or an answer. A spinner shows a run in progress and how long it has taken. A dot means the agent finished and you haven't looked yet.</p></div>
+      <div><h3>Click the counts</h3><p>↓ pulls, ↑ pushes and ✱ opens that worktree's changes. Loom runs plain <code>git pull</code> and <code>git push</code>, so your own git config applies.</p></div>
+      <div><h3>Pin in two places</h3><p>Pin a session to the top of its folder, outside the five-row limit, or pin it globally into a Pinned section above every folder.</p></div>
+      <div><h3>See the PR at a glance</h3><p>A PR icon appears before the branch, grey for a draft, green when open and purple once merged. Click it to open that pull request beside the session.</p></div>
     </div>
 
     <div class="legend" aria-label="Status markers">
@@ -774,7 +717,7 @@ footer img { display: block; height: 20px; }
             <div class="wbody">
               <div class="w-main">
                 <div class="convo" id="pr-convo">
-                  <div class="used" id="pr-convo-empty" style="margin:auto;text-align:center">New session in checkout-api-partial-refunds</div>
+                  <div class="used" id="pr-convo-empty" style="margin:auto;text-align:center">New session in checkout-api-partial-refunds<br><span style="opacity:.6">Threads you send with Ask agent or Fix appear here</span></div>
                 </div>
                 <div class="composer">
                   <div class="ph">Ask anything, / for commands, @ for context…</div>
@@ -794,7 +737,7 @@ footer img { display: block; height: 20px; }
       <div><h3>Ask agent</h3><p>Sends the thread to the agent as a quote with the PR, file, line and every comment. The agent explains each comment, judges whether it's valid and suggests options, without changing code.</p></div>
       <div><h3>Fix</h3><p>The agent makes the smallest fix on the PR's branch, runs the checks, commits and pushes, then replies as you and resolves the thread. If it disagrees with a comment, it explains instead.</p></div>
       <div><h3>New is marked new</h3><p>Threads and replies that arrive after you opened the PR get a blue <strong>New</strong> badge, with a count by the heading and <strong>Mark as seen</strong> to clear them.</p></div>
-      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so and offers <strong>Switch branch…</strong>.</p></div>
+      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so, with a <strong>Switch branch…</strong> button next to it.</p></div>
     </div>
   </div>
 </section>
@@ -859,50 +802,11 @@ footer img { display: block; height: 20px; }
   </div>
 </section>
 
-<!-- ============ 06 COMPARE ============ -->
-<section class="sec" id="compare">
-  <div class="wrap">
-    <div class="sec-head">
-      <div class="sec-num"><b>[06]</b> Compare</div>
-      <div>
-        <h2>The same sessions, before and after.</h2>
-        <p class="lede">OpenCode's built-in list sorts sessions by date. Loom sorts them by where they run.</p>
-      </div>
-    </div>
-    <div class="cmp">
-      <div>
-        <div class="cmp-h"><b>Built-in list</b><span>By date</span></div>
-        <div class="app oc-flat" style="padding:10px 6px">
-          <div class="b"><svg class="ic"><use href="#i-plus"/></svg>New session</div>
-          <div class="b"><svg class="ic"><use href="#i-search"/></svg>Search</div>
-          <div class="grp">Today</div>
-          <div class="r on"><span>Partial refunds</span><span class="tm">1m</span></div>
-          <div class="r"><span>Webhook retries</span><span class="tm">14m</span></div>
-          <div class="r"><span>Round sub-cent deltas</span><span class="tm">20m</span></div>
-          <div class="r"><span>Flaky ledger test</span><span class="tm">32m</span></div>
-          <div class="r"><span>Semantic surface tokens</span><span class="tm">2h</span></div>
-          <div class="grp">Yesterday</div>
-          <div class="r"><span>Refund state machine spec</span><span class="tm">1d</span></div>
-          <div class="r"><span>Backport refund fix to 2.4</span><span class="tm">1d</span></div>
-          <div class="grp">Previous 7 days</div>
-          <div class="r"><span>Release checklist</span><span class="tm">4d</span></div>
-        </div>
-        <p class="cmp-foot">No folders, branches, git status or markers for which agent needs you. Every repo and worktree shares one timeline.</p>
-      </div>
-      <div>
-        <div class="cmp-h"><b>With Loom</b><span>By worktree</span></div>
-        <div class="app" id="cmp-tree" style="padding:0"></div>
-        <p class="cmp-foot">Each session sits under its worktree and branch. Important ones stay pinned, and the one waiting for you stands out.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
 <!-- ============ 07 INSTALL ============ -->
 <section class="sec" id="install">
   <div class="wrap">
     <div class="sec-head">
-      <div class="sec-num"><b>[07]</b> Install</div>
+      <div class="sec-num"><b>[06]</b> Install</div>
       <div>
         <h2>Install in two steps.</h2>
         <p class="lede">Loom loads from a local folder. The built plugin is committed, so there's nothing to compile.</p>
@@ -1117,7 +1021,7 @@ function renderTree(m, opt = {}) {
   if (m.pinned.length && !q) {
     h += `<div class="pinned"><div class="slabel">Pinned</div>`
     m.pinned.forEach((s, i) => {
-      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-pg="${i}"${nav}><span class="pin-i">${ic('pin')}</span><span class="ttl">${esc(s.title)}</span><span class="fr" data-tip="${esc(s.folder)}">${esc(s.folder)}</span></div>`
+      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-pg="${i}"${nav}><span class="pin-i">${ic('pin')}</span><span class="ttl">${esc(s.title)}</span><span class="fr" data-tip="${esc(s.folder)}">${esc(s.folder)}</span>${s.status ? rollup({ sessions: [s] }) : ''}</div>`
     })
     h += `</div>`
   }
@@ -1249,29 +1153,11 @@ function bindTree(root, m, render, opts = {}) {
   })
 }
 
-/* ---------- hero tree, live ---------- */
-const heroM = clone(BASE)
-const heroTree = $('#hero-tree')
-const paintHero = () => { heroTree.innerHTML = renderTree(heroM, { search: true }) }
-paintHero()
-bindTree(heroTree, heroM, paintHero)
-
-/* ---------- section 01 tree ---------- */
-const demoM = clone(BASE)
-demoM.folders[2].sessions[2].status = 'waiting'
-demoM.folders[2].sessions[3].status = 'unread'
-const demoTree = $('#demo-tree')
-const paintDemo = () => { demoTree.innerHTML = renderTree(demoM, { search: true }) }
-paintDemo()
-bindTree(demoTree, demoM, paintDemo)
-
-/* ---------- compare tree ---------- */
+/* ---------- compare tree, live ---------- */
 const cmpM = clone(BASE)
 cmpM.folders = cmpM.folders.filter(f => f.name !== 'design-system')
 cmpM.folders[1].collapsed = false
 cmpM.folders[2].sessions = cmpM.folders[2].sessions.slice(0, 4)
-cmpM.folders[2].sessions[2].status = 'waiting'
-cmpM.folders[2].sessions[3].status = 'unread'
 const cmpTree = $('#cmp-tree')
 const paintCmp = () => { cmpTree.innerHTML = renderTree(cmpM, {}) }
 paintCmp()
@@ -1505,30 +1391,21 @@ function makeChanges(root, opt = {}) {
   paint()
   return { S, paint }
 }
-const heroCP = makeChanges($('#hero-cp'), { compact: true })
 makeChanges($('#demo-cp'))
 
-/* ---------- hero timeline ---------- */
-const convo = $('#hero-convo')
-function addTool(html) {
-  const d = document.createElement('div'); d.className = 'tool'; d.innerHTML = html; convo.appendChild(d)
-  while (convo.scrollHeight > convo.clientHeight && convo.children.length > 3) convo.children[1].remove()
-}
-const pr = heroM.folders[2].sessions
-const fx = heroM.folders[1].sessions
+/* ---------- live status changes in the comparison ---------- */
+const pr = cmpM.folders[2].sessions
+const fx = cmpM.folders[1].sessions
+if (reduced) { pr[2].status = 'waiting'; pr[3].status = 'unread'; paintCmp() }
 const TIMELINE = [
-  [3, () => { addTool(`${ic('edit')}<b>Edit</b><code>src/refunds/api.ts</code><span class="r"><span class="n a">+9</span><span class="n r">−3</span></span>`) }],
-  [5, () => { pr[2].status = 'waiting'; paintHero() }],
-  [7, () => { addTool(`<span class="spin"></span><b>Shell</b><code>bun test refunds</code>`) }],
-  [9, () => { pr[3].status = 'unread'; paintHero() }],
-  [10, () => { const last = convo.lastElementChild; if (last) last.innerHTML = `${ic('check')}<b>Shell</b><code>bun test refunds</code><span class="r ok">42 pass</span>` }],
-  [14, () => { fx[0].status = 'unread'; paintHero() }],
-  [20, () => { pr[2].status = 'running'; paintHero() }],
+  [4, () => { pr[2].status = 'waiting'; paintCmp() }],
+  [8, () => { pr[3].status = 'unread'; paintCmp() }],
+  [13, () => { fx[0].status = 'unread'; paintCmp() }],
 ]
 let tSec = 0
 setInterval(() => {
-  tickModel(heroM); tickModel(demoM); tickModel(popM)
-  paintTimers(heroTree, heroM); paintTimers(demoTree, demoM); paintTimers($('#pop'), popM)
+  tickModel(cmpM); tickModel(popM)
+  paintTimers(cmpTree, cmpM); paintTimers($('#pop'), popM)
   if (reduced) return
   tSec++
   TIMELINE.forEach(([t, fn]) => { if (t === tSec) fn() })
@@ -1604,7 +1481,12 @@ async function runFix(ids) {
   const n = ids.length
   await convoAdd('msg-u', `<div class="quote">${ic('comment')}#481 · ${n === 1 ? PR.threads.find(t => t.id === ids[0]).loc : n + ' threads'}</div><div>Fix ${n === 1 ? 'this thread' : 'these threads'} with the smallest change, run the checks, commit, push, then reply and resolve.</div>`, 0)
   const T = (icon, name, code, r = '') => `${icon}<b>${name}</b><code>${code}</code>${r ? `<span class="r">${r}</span>` : ''}`
-  await convoAdd('tool', T(ic('check'), 'Shell', 'git branch --show-current', '<span class="ok">feat/partial-refunds</span>'), 600)
+  if (PR.notice) {
+    await convoAdd('tool', T(ic('branch'), 'Shell', 'git switch feat/partial-refunds', '<span class="ok">Switched</span>'), 600)
+    PR.notice = false; paintPR()
+  } else {
+    await convoAdd('tool', T(ic('check'), 'Shell', 'git branch --show-current', '<span class="ok">feat/partial-refunds</span>'), 600)
+  }
   for (const id of ids) {
     const t = PR.threads.find(x => x.id === id)
     const file = t.loc.split(':')[0]
@@ -1625,7 +1507,7 @@ async function runFix(ids) {
 prPanel.addEventListener('click', e => {
   const q = s => e.target.closest(s)
   const open = PR.threads.filter(t => !t.done).map(t => t.id)
-  if (q('[data-pr-switch]')) { PR.notice = false; paintPR(); return toast('Switched to feat/partial-refunds') }
+  if (q('[data-pr-switch]')) { if (PR.busy) return; PR.notice = false; paintPR(); return toast('Switched to feat/partial-refunds') }
   if (q('[data-pr-seen]')) { PR.threads.forEach(t => { t.isNew = false; t.comments.forEach(c => c.isNew = false) }); return paintPR() }
   if (q('[data-pr-refresh]')) return toast('Checked GitHub. Nothing new.')
   const f = q('[data-pr-fix]'); if (f && !PR.busy) return runFix(f.dataset.prFix === 'all' ? open : [+f.dataset.prFix])
