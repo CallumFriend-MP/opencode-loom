@@ -37,6 +37,9 @@ code, kbd, pre, .mono { font-family: var(--mono); font-feature-settings: "calt" 
 .nav-links a { text-decoration: none; color: var(--g9); }
 .nav-links a span { color: var(--g7); }
 .nav-links a:hover { color: var(--g11); }
+.nav-present { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; font: 400 13.5px var(--mono); color: var(--g10); border: 1px solid var(--g5); }
+.nav-present:hover { background: var(--g4); border-color: var(--g6); color: var(--g11); }
+.nav-present .ic { width: 13px; height: 13px; }
 .nav-gh { display: inline-flex; color: var(--g10); }
 .nav-gh:hover { color: var(--g11); }
 .nav-gh .ic { width: 22px; height: 22px; }
@@ -481,6 +484,55 @@ footer img { display: block; height: 20px; }
 .oc-flat .r.on span:first-child { opacity: 1; }
 .cmp .app { border-radius: 10px; box-shadow: var(--elev); }
 
+/* ---------- Presentation mode ---------- */
+html.presenting, html.presenting body { overflow: hidden; }
+.ps { position: fixed; inset: 0; z-index: 70; background: var(--g1); display: flex; flex-direction: column; }
+.ps-prog { position: absolute; left: 0; top: 0; height: 2px; background: var(--g11); transition: width .3s ease; }
+.ps-top { position: relative; height: 56px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 24px; border-bottom: 1px solid var(--g5); font: 400 13px var(--mono); color: var(--g8); }
+.ps-top .brand { font-size: 14px; }
+.ps-top .brand small { font-size: 12px; }
+.ps-chapter { margin-left: 18px; letter-spacing: .06em; text-transform: uppercase; color: var(--g8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-ctrl { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.ps-btn { height: 32px; min-width: 32px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--g5); color: var(--g10); font: 400 12.5px var(--mono); }
+.ps-btn:hover { background: var(--g4); color: var(--g11); }
+.ps-btn[disabled] { opacity: .35; pointer-events: none; }
+.ps-btn .ic { width: 14px; height: 14px; }
+.ps-count { min-width: 64px; text-align: center; color: var(--g10); font-variant-numeric: tabular-nums; }
+.ps-slides { position: relative; flex: 1; min-height: 0; }
+.ps-slide { position: absolute; inset: 0; display: none; flex-direction: column; gap: 28px; padding: 40px 56px 32px; }
+.ps-slide.on { display: flex; animation: psin .35s ease; }
+@keyframes psin { from { opacity: 0; transform: translateY(10px); } }
+.ps-head { flex: none; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px 56px; align-items: end; }
+.ps-eyebrow { font: 400 13px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--g8); margin: 0 0 14px; }
+.ps-eyebrow b { color: var(--g11); font-weight: 400; }
+.ps-head h2 { font-size: clamp(26px, 3.3vw, 46px); line-height: 1.12; max-width: 18ch; }
+.ps-head p { margin: 0; font-size: clamp(15px, 1.25vw, 18px); line-height: 1.55; color: var(--g9); max-width: 58ch; }
+.ps-head p strong { color: var(--g10); font-weight: 500; }
+.ps-body { position: relative; flex: 1; min-height: 0; }
+.ps-fit { position: absolute; left: 50%; top: 50%; transform-origin: center; }
+.ps-fit [data-present] { margin-top: 0 !important; }
+.ps-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+.ps-legend { display: flex; flex-direction: column; border-top: 1px solid var(--g5); }
+.ps-legend > div { display: flex; gap: 16px; align-items: flex-start; padding: 18px 0; border-bottom: 1px solid var(--g5); }
+.ps-legend .sym { width: 32px; height: 32px; display: grid; place-items: center; background: var(--g2); border: 1px solid var(--g5); flex: none; color: var(--g11); }
+.ps-legend b { display: block; font: 400 17px var(--mono); color: var(--g11); margin-bottom: 4px; }
+.ps-legend span { font-size: 15.5px; line-height: 1.5; }
+.ps-q { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--g5); }
+.ps-q li { padding: 20px 0; border-bottom: 1px solid var(--g5); font: 400 24px/1.3 var(--mono); color: var(--g10); display: flex; gap: 16px; }
+.ps-q li span { color: var(--g7); }
+.ps-cover { justify-content: center; padding: 0 9vw; gap: 0; }
+.ps-cover h1 { font-size: clamp(40px, 6.4vw, 96px); line-height: 1.05; max-width: 16ch; }
+.ps-cover p { margin: 28px 0 0; font-size: clamp(16px, 1.5vw, 21px); color: var(--g9); max-width: 56ch; }
+.ps-cover .ps-meta { margin-top: 48px; display: flex; flex-wrap: wrap; gap: 10px 28px; font: 400 14px var(--mono); color: var(--g8); }
+.ps-cover .ps-meta b { color: var(--g11); font-weight: 400; }
+.ps-cover .ps-mark { margin-bottom: 40px; }
+.ps-hint { position: absolute; left: 9vw; bottom: 32px; font: 400 13px var(--mono); color: var(--g7); display: flex; gap: 8px; align-items: center; }
+@media (max-width: 760px) {
+  .ps-slide { padding: 24px 20px; gap: 18px; }
+  .ps-head { grid-template-columns: 1fr; }
+  .ps-chapter, .ps-top .brand small, .ps-btn .lbl { display: none; }
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 980px) {
   .split, .split.flip, .sec-head { grid-template-columns: 1fr; }
@@ -502,6 +554,7 @@ footer img { display: block; height: 20px; }
   .cols3 > div + div { padding-left: 0; border-left: 0; }
   .cp-tree { width: 230px; }
   .nav-links { display: none; }
+  .nav-present { margin-left: auto; }
 }
 @media (max-width: 760px) {
   .wrap { padding: 0 20px; }
@@ -569,6 +622,8 @@ footer img { display: block; height: 20px; }
   <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8"/><path d="M10.5 5.5v-3h-8v8h3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" stroke-linejoin="round"/></symbol>
+  <symbol id="i-expand-screen" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-github" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M8 1.5a6.5 6.5 0 0 0-2.05 12.67c.32.06.44-.14.44-.31v-1.1c-1.8.39-2.18-.87-2.18-.87-.3-.75-.72-.95-.72-.95-.59-.4.04-.4.04-.4.65.05 1 .67 1 .67.58 1 1.52.71 1.89.54.06-.42.23-.71.41-.87-1.44-.16-2.95-.72-2.95-3.2 0-.71.25-1.29.67-1.74-.07-.16-.29-.82.06-1.71 0 0 .55-.18 1.79.66a6.2 6.2 0 0 1 3.26 0c1.24-.84 1.79-.66 1.79-.66.35.89.13 1.55.06 1.71.42.45.67 1.03.67 1.74 0 2.49-1.51 3.04-2.96 3.2.23.2.44.6.44 1.2v1.78c0 .17.12.37.44.31A6.5 6.5 0 0 0 8 1.5z"/></symbol>
   <symbol id="loom" viewBox="0 0 20 20">
@@ -595,6 +650,7 @@ footer img { display: block; height: 20px; }
       <a href="#keyboard"><span>[5]</span> Keyboard</a>
       <a href="#install"><span>[7]</span> Install</a>
     </nav>
+    <button type="button" class="nav-present" data-present-open><svg class="ic"><use href="#i-play"/></svg>Present</button>
     <a class="nav-gh" href="https://github.com/koskokos2/opencode-loom" aria-label="Loom on GitHub"><svg class="ic"><use href="#i-github"/></svg></a>
   </header>
 </div>
@@ -613,7 +669,7 @@ footer img { display: block; height: 20px; }
 
     <div style="margin-top:44px">
     <p class="try" >The same sessions in two sidebars. The Loom side is live, so try right-clicking a row</p>
-    <div class="cmp" style="margin-top:0">
+    <div class="cmp" data-present="cmp" style="margin-top:0">
       <div>
         <div class="cmp-h"><b>Built-in list</b><span>By date</span></div>
         <div class="app oc-flat" style="padding:10px 6px">
@@ -647,14 +703,14 @@ footer img { display: block; height: 20px; }
       <div><h3>See the PR at a glance</h3><p>A PR icon appears before the branch, grey for a draft, green when open and purple once merged. Click it to open that pull request beside the session.</p></div>
     </div>
 
-    <div class="legend" aria-label="Status markers">
+    <div class="legend" data-present="legend" aria-label="Status markers">
       <div><span class="sym app" style="color:#f2cf76;background:#161616"><svg class="ic"><use href="#i-attn"/></svg></span><span><b>Waiting</b>A permission request or a question from the session or one of its subagents.</span></div>
       <div><span class="sym app" style="background:#161616"><span class="spin"></span></span><span><b>Running</b>Shown with the run time, counted through subagent handoffs and queued prompts.</span></div>
       <div><span class="sym app" style="background:#161616"><span class="udot" style="margin:0"></span></span><span><b>Unread</b>A run finished and nobody has opened it yet. You can also mark a session unread yourself.</span></div>
       <div><span class="sym app" style="background:#161616"><svg class="ic"><use href="#i-folder"/></svg></span><span><b>Collapsed folder</b>Shows its most urgent marker, waiting first, then running, then unread.</span></div>
     </div>
 
-    <div class="mini3">
+    <div class="mini3" data-present="git">
       <div>
         <div class="shot">
           <div class="amenu menu-static" role="presentation">
@@ -706,7 +762,7 @@ footer img { display: block; height: 20px; }
 
     <div style="margin-top:56px">
       <p class="try">Change a setting and watch the sidebar update</p>
-      <div class="stage">
+      <div class="stage" data-present="settings">
         <div class="app win setwin">
           <div class="tbar">
             <div class="lights"><i></i><i></i><i></i></div>
@@ -754,7 +810,7 @@ footer img { display: block; height: 20px; }
 
     <div style="margin-top:56px">
       <p class="try">Pick a view, tick the checkboxes, collapse a file, expand the unmodified lines</p>
-      <div class="stage">
+      <div class="stage" data-present="changes">
         <div class="app win" style="height:560px">
           <div class="ptabs">
             <span class="ptab2"><svg class="ic"><use href="#i-sessions"/></svg>Session</span>
@@ -787,7 +843,7 @@ footer img { display: block; height: 20px; }
     <div style="margin-top:56px">
       <div>
         <p class="try">Press Ask agent or Fix on a thread</p>
-        <div class="stage">
+        <div class="stage" data-present="prs">
           <div class="app win prwin">
             <div class="tbar">
               <div class="lights"><i></i><i></i><i></i></div>
@@ -840,7 +896,7 @@ footer img { display: block; height: 20px; }
           <li><h3>Model aliases</h3><p>Name the setups you use, such as <strong>Review</strong> or <strong>Coding</strong>, each with a model and a reasoning level. A new session can start by asking which alias to use.</p></li>
           <li><h3>PRs</h3><p>Your open and draft pull requests across the GitHub repos behind your folders, with review state, unresolved threads and checks.</p></li>
         </ul>
-        <div class="keylist" aria-label="Pop-up shortcuts">
+        <div class="keylist" data-present="keys" aria-label="Pop-up shortcuts">
           <div><span>Switch tab</span><span class="keys"><kbd>⇥</kbd></span></div>
           <div><span>Move</span><span class="keys"><kbd>↑</kbd><kbd>↓</kbd></span></div>
           <div><span>Open, or start a session</span><span class="keys"><kbd>↵</kbd></span></div>
@@ -850,7 +906,7 @@ footer img { display: block; height: 20px; }
       </div>
       <div>
         <p class="try">Click the pop-up and use your keyboard. <kbd data-keys="mod shift E">⌘⇧E</kbd> works on this page too.</p>
-        <div class="stage center" style="padding:40px 28px">
+        <div class="stage center" data-present="pop" style="padding:40px 28px">
           <div class="app pop" id="pop" tabindex="0" aria-label="Sessions pop-up demo. Use Tab, arrow keys, Enter and Escape."></div>
         </div>
       </div>
@@ -867,7 +923,7 @@ footer img { display: block; height: 20px; }
         <h2>Small things that add up over a day.</h2>
       </div>
     </div>
-    <div class="grid9">
+    <div class="grid9" data-present="details">
       <div><span class="tag">Sessions</span><h3>No pile of empty drafts</h3><p>The <strong>+</strong> on a folder reopens an unused session there instead of creating another.</p></div>
       <div><span class="tag">Sessions</span><h3>Fork from any prompt</h3><p>The new session keeps the history before that prompt and puts its text back in the message box.</p></div>
       <div><span class="tag">Sessions</span><h3>Archive with Undo</h3><p>Archiving the open session takes you back to the one you had open before, even when you archive with OpenCode's own shortcut.</p></div>
@@ -892,7 +948,7 @@ footer img { display: block; height: 20px; }
       </div>
     </div>
 
-    <div class="steps">
+    <div class="steps" data-present="steps">
       <div class="step">
         <span class="step-n">Step 1</span>
         <p>Clone the repo and install its dependencies.</p>
@@ -914,7 +970,7 @@ footer img { display: block; height: 20px; }
         </div>
       </div>
     </div>
-    <div class="after"><svg class="ic" style="color:var(--g11)"><use href="#i-check"/></svg><span>OpenCode picks it up without a restart. Press <kbd data-keys="mod shift E">⌘⇧E</kbd> to open the pop-up.</span></div>
+    <div class="after" data-present="after"><svg class="ic" style="color:var(--g11)"><use href="#i-check"/></svg><span>OpenCode picks it up without a restart. Press <kbd data-keys="mod shift E">⌘⇧E</kbd> to open the pop-up.</span></div>
 
     <table class="req">
       <thead><tr><th>Requirement</th><th>Status</th><th>Notes</th></tr></thead>
@@ -1546,11 +1602,14 @@ const TIMELINE = [
   [8, () => { pr[3].status = 'unread'; paintCmp() }],
   [13, () => { fx[0].status = 'unread'; paintCmp() }],
 ]
-let tSec = 0
+let tSec = 0, cmpSeen = false
+new IntersectionObserver((es, ob) => {
+  if (es.some(x => x.isIntersecting)) { cmpSeen = true; ob.disconnect() }
+}, { threshold: .3 }).observe(cmpTree)
 setInterval(() => {
   tickModel(cmpM); tickModel(setM); tickModel(popM)
   paintTimers(cmpTree, cmpM); paintTimers(setTree, setM); paintTimers($('#pop'), popM)
-  if (reduced) return
+  if (reduced || !cmpSeen) return
   tSec++
   TIMELINE.forEach(([t, fn]) => { if (t === tSec) fn() })
 }, 1000)
@@ -1826,6 +1885,206 @@ $$('[data-copy]').forEach(b => b.addEventListener('click', async () => {
     setTimeout(() => { b.innerHTML = old }, 1500)
   } catch { toast('Copy failed. Select the text instead.') }
 }))
+
+/* =========================================================
+   Presentation mode
+   ========================================================= */
+const keys = spec => spec.split(' ').map(k => keyName[k] || k).join(isMac ? '' : '+')
+const SLIDES = [
+  { cover: true, chapter: 'Loom for OpenCode' },
+  { chapter: 'The problem', title: 'Many agents, one flat list.', w: 1080,
+    text: 'Git worktrees let every task run on its own branch with its own agent. OpenCode’s sidebar still sorts every session by date, so once a few branches run at once, the list stops answering the questions you actually have.',
+    build: () => {
+      const list = $('[data-present="cmp"] .oc-flat').cloneNode(true)
+      list.style.cssText = 'padding:10px 6px;border-radius:10px;box-shadow:var(--elev)'
+      const wrap = document.createElement('div')
+      wrap.className = 'ps-split'
+      wrap.innerHTML = `<div></div><ul class="ps-q"><li><span>?</span>Which agent is waiting for me?</li><li><span>?</span>Which branch is this session on?</li><li><span>?</span>Did that run finish?</li><li><span>?</span>What did it change?</li></ul>`
+      wrap.firstElementChild.appendChild(list)
+      return [wrap]
+    } },
+  { chapter: 'The idea', title: 'Sort sessions by where they run.', parts: ['cmp'],
+    text: 'Loom replaces the list with one folder per worktree, showing its branch, pull request and git status. The sessions are the same; now each one sits next to its code. The Loom side is live, so try right-clicking a row.' },
+  { chapter: 'At a glance', title: 'See which agent needs you.', w: 1080,
+    build: () => {
+      const legend = document.createElement('div')
+      legend.className = 'ps-legend'
+      $$('[data-present="legend"] > div').forEach(d => legend.appendChild(d.cloneNode(true)))
+      const g = document.createElement('div'); g.className = 'ps-split'
+      g.append(glanceEl, legend)
+      return [g]
+    },
+    text: 'Every session shows its state, and a collapsed folder shows the most urgent one inside. You stop clicking through sessions to find the one that is blocked.' },
+  { chapter: 'Act from the sidebar', title: 'Git without a terminal.', parts: ['git'],
+    text: 'The counts under each folder are buttons. <strong>↓</strong> pulls, <strong>↑</strong> pushes and <strong>✱</strong> opens the changes. The folder menu adds Switch branch, and long git runs can be sent to the background.' },
+  { chapter: 'Settings', title: 'Shape the list around how you work.', parts: ['settings'],
+    text: 'Keep every detail for a few busy branches, or strip it down to one list. Each display option applies the moment you change it. Try it here.' },
+  { chapter: 'Review', title: 'Read what the agent changed.', parts: ['changes'],
+    text: 'When a run finishes, open the Git changes panel beside the conversation. Read every file in one scroll, stage what is right and discard what is not.' },
+  { chapter: 'Ship', title: 'Close the loop on review comments.', parts: ['prs'],
+    text: 'Unresolved threads from the pull request sit next to the session. Ask the agent to weigh in first, or let it fix, push, reply and resolve. Press <strong>Fix</strong> to watch it.' },
+  { chapter: 'Keyboard', title: 'One shortcut to reach any session.', parts: ['keys', 'pop'], split: true,
+    text: `<kbd>${keys('mod shift E')}</kbd> opens the Sessions pop-up from anywhere: every session, the ones that need you, new sessions with a model alias, and your pull requests. Click the pop-up and drive it with the keyboard.` },
+  { chapter: 'Details', title: 'Small things that add up over a day.', parts: ['details'],
+    text: 'Empty drafts get reused, archives can be undone, fetches happen quietly in the background, and if OpenCode changes underneath, the built-in list comes back on its own.' },
+  { chapter: 'Install', title: 'Two steps, no restart.', parts: ['steps', 'after'],
+    text: 'Clone the repo, add the folder to your OpenCode config, and press the shortcut. It needs git; the GitHub CLI is only for pull requests.' },
+  { cover: true, end: true, chapter: 'Thank you' },
+]
+let psEl = null, psIndex = 0, psRO = null
+const psHomes = []
+const glanceM = clone(BASE)
+glanceM.pinned = []
+glanceM.folders = glanceM.folders.filter(f => f.name !== 'design-system' && f.name !== 'checkout-api')
+glanceM.folders[1].sessions = glanceM.folders[1].sessions.slice(0, 4)
+glanceM.folders[1].sessions[2].status = 'waiting'
+glanceM.folders[1].sessions[3].status = 'unread'
+const glanceEl = document.createElement('div')
+glanceEl.className = 'app win'
+glanceEl.style.cssText = 'width:340px;justify-self:center'
+const paintGlance = () => { glanceEl.innerHTML = renderTree(glanceM, {}) }
+paintGlance()
+bindTree(glanceEl, glanceM, paintGlance)
+setInterval(() => { tickModel(glanceM); paintTimers(glanceEl, glanceM) }, 1000)
+function psTake(key) {
+  const el = $(`[data-present="${key}"]`)
+  const ph = document.createComment('present:' + key)
+  el.before(ph)
+  psHomes.push([el, ph])
+  return el
+}
+function psCover(sl) {
+  return sl.end
+    ? `<h1>Every agent, every worktree, one sidebar.</h1>
+       <p>Loom for OpenCode is free on GitHub and loads straight into OpenCode Desktop.</p>
+       <div class="ps-meta"><span><b>koskokos2.github.io/opencode-loom</b></span><span>github.com/koskokos2/opencode-loom</span></div>`
+    : `<svg class="ps-mark" width="44" height="44" aria-hidden="true"><use href="#loom"/></svg>
+       <h1>Every agent, every worktree, one sidebar.</h1>
+       <p>Loom is a plugin for OpenCode Desktop that keeps many parallel agents readable: what each one is doing, which branch it is on and what it changed.</p>
+       <div class="ps-meta"><span><b>${SLIDES.length - 2}</b> short chapters</span><span>Use <b>→</b> and <b>←</b> to move</span><span><b>Esc</b> returns to the page</span></div>`
+}
+function psBuild() {
+  psEl = document.createElement('div')
+  psEl.className = 'ps'
+  psEl.setAttribute('role', 'dialog')
+  psEl.setAttribute('aria-modal', 'true')
+  psEl.setAttribute('aria-label', 'Loom presentation')
+  psEl.innerHTML = `
+    <div class="ps-prog"></div>
+    <div class="ps-top">
+      <span class="brand"><svg width="18" height="18" aria-hidden="true"><use href="#loom"/></svg>Loom <small>for OpenCode</small></span>
+      <span class="ps-chapter"></span>
+      <div class="ps-ctrl">
+        <button type="button" class="ps-btn" data-ps="prev" aria-label="Previous slide">${ic('chev-left')}</button>
+        <span class="ps-count" aria-live="polite"></span>
+        <button type="button" class="ps-btn" data-ps="next" aria-label="Next slide">${ic('chev-right')}</button>
+        <button type="button" class="ps-btn" data-ps="full" data-tip="Full screen (F)" aria-label="Full screen">${ic('expand-screen')}</button>
+        <button type="button" class="ps-btn" data-ps="exit">${ic('x')}<span class="lbl">Exit</span></button>
+      </div>
+    </div>
+    <div class="ps-slides"></div>`
+  const box = $('.ps-slides', psEl)
+  SLIDES.forEach((sl, i) => {
+    const el = document.createElement('section')
+    el.className = 'ps-slide' + (sl.cover ? ' ps-cover' : '')
+    el.setAttribute('aria-roledescription', 'slide')
+    el.setAttribute('aria-label', `${i + 1} of ${SLIDES.length}`)
+    if (sl.cover) {
+      el.innerHTML = psCover(sl) + (sl.end ? '' : `<span class="ps-hint">Press ${ic('chev-right')} to start</span>`)
+    } else {
+      el.innerHTML = `<div class="ps-head"><div><p class="ps-eyebrow"><b>${String(i).padStart(2, '0')}</b> ${sl.chapter}</p><h2>${sl.title}</h2></div><p>${sl.text}</p></div><div class="ps-body"><div class="ps-fit" style="width:${sl.w || 1136}px"></div></div>`
+      const fitEl = $('.ps-fit', el)
+      const nodes = sl.build ? sl.build() : sl.parts.map(psTake)
+      if (sl.split) {
+        const g = document.createElement('div'); g.className = 'ps-split'
+        nodes.forEach(n => g.appendChild(n)); fitEl.appendChild(g)
+      } else nodes.forEach((n, k) => { if (k) n.style.marginTop = '20px'; fitEl.appendChild(n) })
+    }
+    box.appendChild(el)
+  })
+  psEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-ps]'); if (!b) return
+    const a = b.dataset.ps
+    if (a === 'prev') psGo(psIndex - 1)
+    if (a === 'next') psGo(psIndex + 1)
+    if (a === 'exit') psClose()
+    if (a === 'full') psFull()
+  })
+  document.body.appendChild(psEl)
+  psRO = new ResizeObserver(() => psFit())
+  $$('.ps-fit', psEl).forEach(f => psRO.observe(f))
+}
+function psFit() {
+  if (!psEl) return
+  const sl = $('.ps-slide.on', psEl); if (!sl) return
+  const body = $('.ps-body', sl), f = body && body.firstElementChild
+  if (!f) return
+  const s = Math.min(body.clientWidth / f.offsetWidth, body.clientHeight / f.offsetHeight, 1.25)
+  f.style.transform = `translate(-50%, -50%) scale(${s})`
+}
+function psGo(i) {
+  psIndex = Math.max(0, Math.min(SLIDES.length - 1, i))
+  $$('.ps-slide', psEl).forEach((el, k) => el.classList.toggle('on', k === psIndex))
+  $('.ps-prog', psEl).style.width = (psIndex / (SLIDES.length - 1) * 100) + '%'
+  $('.ps-count', psEl).textContent = `${String(psIndex + 1).padStart(2, '0')} / ${String(SLIDES.length).padStart(2, '0')}`
+  $('.ps-chapter', psEl).textContent = SLIDES[psIndex].cover ? '' : SLIDES[psIndex].chapter
+  $('[data-ps="prev"]', psEl).disabled = psIndex === 0
+  $('[data-ps="next"]', psEl).disabled = psIndex === SLIDES.length - 1
+  history.replaceState(null, '', '#present-' + (psIndex + 1))
+  tip.classList.remove('on'); closeMenu()
+  psFit()
+}
+function psOpen(at = 0, full = false) {
+  if (psEl) return psGo(at)
+  document.documentElement.classList.add('presenting')
+  psBuild()
+  psGo(at)
+  if (full) psFull(true)
+  $('[data-ps="next"]', psEl).focus({ preventScroll: true })
+}
+function psClose() {
+  if (!psEl) return
+  psRO.disconnect()
+  psHomes.splice(0).forEach(([el, ph]) => ph.replaceWith(el))
+  psEl.remove(); psEl = null
+  document.documentElement.classList.remove('presenting')
+  history.replaceState(null, '', location.pathname + location.search)
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  tip.classList.remove('on'); closeMenu()
+  $('[data-present-open]').focus({ preventScroll: true })
+}
+function psFull(force) {
+  if (!document.fullscreenEnabled) return
+  if (document.fullscreenElement && !force) document.exitFullscreen().catch(() => {})
+  else if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {})
+}
+addEventListener('resize', psFit)
+$('[data-present-open]').addEventListener('click', () => psOpen(0, true))
+addEventListener('keydown', e => {
+  if (!psEl) return
+  const t = e.target
+  if ((isMac ? e.metaKey : e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+    e.preventDefault(); e.stopImmediatePropagation()
+    psGo(SLIDES.findIndex(s => s.parts && s.parts.includes('pop')))
+    setTimeout(() => $('#pop').focus({ preventScroll: true }), 50)
+    return
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (t.closest && t.closest('#pop, input, select, textarea, .amenu, .scrim')) return
+  if (document.querySelector('.amenu:not(.menu-static)')) return
+  const onButton = t.closest && t.closest('button, a')
+  const k = e.key
+  let to = null
+  if (k === 'ArrowRight' || k === 'PageDown' || (k === ' ' && !e.shiftKey && !onButton)) to = psIndex + 1
+  else if (k === 'ArrowLeft' || k === 'PageUp' || (k === ' ' && e.shiftKey && !onButton)) to = psIndex - 1
+  else if (k === 'Home') to = 0
+  else if (k === 'End') to = SLIDES.length - 1
+  else if (k === 'Escape') { e.preventDefault(); return psClose() }
+  else if (k === 'f' || k === 'F') { e.preventDefault(); return psFull() }
+  if (to != null) { e.preventDefault(); psGo(to) }
+}, true)
+const psHash = /^#present(?:-(\d+))?$/.exec(location.hash)
+if (psHash) psOpen((+psHash[1] || 1) - 1)
 })()
 </script>
 </body>
