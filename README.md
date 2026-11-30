@@ -31,6 +31,13 @@ OpenCode loads it without a restart. The plugin's internal id is still `opencode
 
 If your network's npm registry rejects very recent package versions, `bunfig.toml` already limits installs to versions at least a week old.
 
+## Requirements and limits
+
+- **OpenCode Desktop**, working with its built-in local server. Sessions on other servers you've added to the app aren't listed.
+- **git** on the PATH, for branches, git counts, the Git changes panel and background fetch.
+- **GitHub CLI (`gh`)**, signed in, for the **PRs** tab and the pull request panel only; everything else works without it. Only repos whose `origin` remote is on github.com are covered, so GitHub Enterprise hosts aren't supported yet.
+- Shortcuts are written with macOS keys (⌘); on Windows and Linux they're Ctrl. The plugin has been used on macOS only.
+
 ## Behavior
 
 ### Layout

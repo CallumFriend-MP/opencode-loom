@@ -224,7 +224,12 @@ function ScrollingText(props: { text: string; class?: string }) {
   )
 }
 
-const basename = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path
+// Folder paths come from the OS, so Windows paths use backslashes.
+const basename = (path: string) =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop() || path
 
 // The two largest units, e.g. "45s", "1m 05s", "1h 23m", "1d 2h".
 const RUN_GRACE_MS = 2_000
@@ -2377,7 +2382,7 @@ export default Plugin.define({
                       [["⇥"], "hints.tabs"],
                       [["↑", "↓"], "hints.move"],
                       [["↵"], "hints.open"],
-                      [["⌘", "F"], "hints.search"],
+                      [ctx.keybinds.keys("mod+f"), "hints.search"],
                       [["esc"], "hints.close"],
                     ] as const)
               }
@@ -2583,7 +2588,7 @@ export default Plugin.define({
           id: "background-fetch",
           title: ctx.t("settings.fetch"),
           description: ctx.t("settings.fetchDescription"),
-          keywords: "git fetch background remote pull incoming ssh 1password loom",
+          keywords: "git fetch background remote pull incoming ssh loom",
         },
         {
           id: "marquee",
