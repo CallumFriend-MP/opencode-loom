@@ -325,6 +325,14 @@ export default Plugin.define({
       "dialog.active": "Active",
       "dialog.new": "New",
       "dialog.prs": "PRs",
+      "hints.title": "Keyboard shortcuts",
+      "hints.tabs": "switch tab",
+      "hints.move": "move",
+      "hints.open": "open",
+      "hints.create": "create",
+      "hints.search": "search",
+      "hints.close": "close",
+      "hints.back": "back",
       "prs.search": "Search pull requests",
       "prs.refresh": "Refresh",
       "prs.repos.one": "{{count}} GitHub repo",
@@ -348,6 +356,29 @@ export default Plugin.define({
       "prs.unresolved.other": "{{count}} unresolved review threads",
       "prs.open": "{{count}} open",
       "pr.title": "Pull request",
+      "pr.otherBranch": "This folder is on {{current}}, not the PR's branch {{branch}}.",
+      "pr.switchBranch": "Switch branch…",
+      "pr.openOnGitHub": "Open on GitHub",
+      "pr.fixOne": "Fix",
+      "pr.fixOneHint": "Ask the agent to fix this, push, reply on the thread and resolve it",
+      "pr.fixAll": "Fix all",
+      "pr.fixAllHint": "Ask the agent to fix every unresolved thread, push, reply on each and resolve them",
+      "pr.fixOnePrompt":
+        "Address this unresolved review thread on my pull request. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. If the comment calls for a code change, make the smallest change that resolves it, run the relevant checks, commit with a one-line message and push. Then reply on the thread with a short note on what changed, written as the PR author, and resolve the thread, using the commands given. If you think the comment shouldn't lead to a code change, don't change code, reply or resolve; tell me why and stop.",
+      "pr.fixAllPrompt":
+        "Address these {{count}} unresolved review threads on my pull request, one at a time. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. For each thread that calls for a code change, make the smallest change that resolves it and run the relevant checks. Commit with one-line messages and push once at the end. Then reply on each fixed thread with a short note on what changed, written as the PR author, and resolve it, using the commands given. Skip any thread you think shouldn't lead to a code change: leave it unreplied and unresolved, and tell me why at the end.",
+      "pr.askOne": "Ask agent",
+      "pr.askOneHint": "Send this thread to the agent and ask it to assess the comment and suggest options",
+      "pr.askAll": "Ask agent about all",
+      "pr.askAllHint": "Send every unresolved thread to the agent and ask it to assess each and suggest options",
+      "pr.askOnePrompt":
+        "Assess this unresolved review thread on my pull request. Explain what the reviewer is asking for, say whether you think it's valid, and suggest a few options for addressing or answering it, with their trade-offs. Don't change any code yet.",
+      "pr.askAllPrompt":
+        "Assess each of these {{count}} unresolved review threads on my pull request. For each one, explain what the reviewer is asking for, say whether you think it's valid, and suggest options for addressing or answering it, with their trade-offs. Then suggest an order to work through them. Don't change any code yet.",
+      "pr.new": "New",
+      "pr.newThread": "New thread",
+      "pr.newCount": "{{count}} new",
+      "pr.markSeen": "Mark as seen",
       "pr.none": "Pick a pull request in the Sessions pop-up's PRs tab.",
       "pr.open": "Open",
       "pr.conflicts": "Conflicts",
@@ -1712,6 +1743,8 @@ export default Plugin.define({
         <div class="wts-worktree" classList={{ "wts-flat": props.flat }}>
           <div
             class="wts-row wts-worktree-row"
+            // A collapsed folder stands in for the open session it hides.
+            classList={{ "wts-active": collapsed(key) && sessions().some((session) => session.id === activeID()) }}
             title={props.worktree.directory}
             onContextMenu={(event) => openMenu(event, folderMenu(props.worktree.directory))}
           >
@@ -1954,7 +1987,11 @@ export default Plugin.define({
       list: (input) => (input.open.includes("changes") ? [changesTab] : []),
       render: (props) => <gitChanges.View directory={props.session.directory} />,
     })
-    const prPanel = createPrPanel(ctx, { rpc: gitRpc })
+    const prPanel = createPrPanel(ctx, {
+      rpc: gitRpc,
+      branchOf: (directory) => branch(directory),
+      switchBranch: (directory) => void switchBranch(directory),
+    })
     const prTab: PanelTab = {
       id: "pr",
       get title() {
@@ -1967,7 +2004,7 @@ export default Plugin.define({
       id: "pr",
       region: "side",
       list: (input) => (input.open.includes("pr") ? [prTab] : []),
-      render: () => <prPanel.View />,
+      render: (props) => <prPanel.View directory={props.session.directory} />,
     })
 
     ctx.add(MenuItem, (): MenuItem => {
@@ -2204,21 +2241,15 @@ export default Plugin.define({
             ? ctx.t("prs.checksRunning")
             : undefined
 
-    // The PR panel belongs to a session: the open one, else the latest session in a folder on the PR's branch, else in
-    // any folder of its repo, else a new session in one.
+    // Like Changes…, the PR opens in a new (or unused) session in its folder: the one checked out on the PR's branch,
+    // else the repo's root folder. Without a local folder, it falls back to the open session.
     const openPr = async (pr: PullRequest) => {
       prPanel.setTarget({ repo: pr.repo, number: pr.number })
       dialog?.close()
-      let sessionID = ctx.sessions.current()?.id
-      if (!sessionID) {
-        const folders = prs()?.folders[pr.repo] ?? []
-        const onBranch = folders.filter((folder) => gitStates()[folder]?.branch === pr.branch)
-        const candidates = onBranch.length > 0 ? onBranch : folders
-        const latest = (sessions() ?? [])
-          .filter((row) => candidates.includes(row.directory))
-          .sort((a, b) => b.updated - a.updated)[0]
-        sessionID = latest?.id ?? (candidates[0] ? await newSession(candidates[0]) : undefined)
-      }
+      const folders = prs()?.folders[pr.repo] ?? []
+      const root = projects().find((project) => folders.includes(project.canonical))?.canonical
+      const folder = folders.find((item) => gitStates()[item]?.branch === pr.branch) ?? root ?? folders[0]
+      const sessionID = folder ? await newSession(folder) : ctx.sessions.current()?.id
       if (!sessionID) return
       if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
       whenRouted(sessionID, () => {
@@ -2327,6 +2358,43 @@ export default Plugin.define({
         </div>
       )
     }
+
+    // The pop-up's keyboard shortcuts, listed in a tooltip on a small keyboard button rather than taking a row.
+    const KeyHints = () => (
+      <ui.Tooltip
+        placement="bottom"
+        value={
+          <div class="wts-hints">
+            <For
+              each={
+                aliasFolder()
+                  ? ([
+                      [["↑", "↓"], "hints.move"],
+                      [["↵"], "hints.create"],
+                      [["esc"], "hints.back"],
+                    ] as const)
+                  : ([
+                      [["⇥"], "hints.tabs"],
+                      [["↑", "↓"], "hints.move"],
+                      [["↵"], "hints.open"],
+                      [["⌘", "F"], "hints.search"],
+                      [["esc"], "hints.close"],
+                    ] as const)
+              }
+            >
+              {([keys, label]) => (
+                <span class="wts-hint">
+                  <ui.Keybind keys={keys} />
+                  {ctx.t(label)}
+                </span>
+              )}
+            </For>
+          </div>
+        }
+      >
+        <ui.IconButton icon="keyboard" size="small" variant="ghost-muted" label={ctx.t("hints.title")} />
+      </ui.Tooltip>
+    )
 
     const DIALOG_TABS = ["all", "active", "new", "prs"] as const
     const [dialogTab, setDialogTab] = createSignal<(typeof DIALOG_TABS)[number]>("all")
@@ -2443,6 +2511,9 @@ export default Plugin.define({
                             </button>
                           )}
                         </For>
+                        <span class="wts-tabs-end">
+                          <KeyHints />
+                        </span>
                       </div>
                       <Switch>
                         <Match when={dialogTab() === "all"}>
@@ -2466,6 +2537,7 @@ export default Plugin.define({
                       folder={basename(folder())}
                       onBack={() => setAliasFolder(undefined)}
                       onPick={(choice) => void finishWithAlias(folder(), choice)}
+                      end={<KeyHints />}
                     />
                   )}
                 </Show>

@@ -74,6 +74,10 @@ export type PullRequests = {
 }
 
 export type ReviewThread = {
+  /** GraphQL node id, for resolving the thread. */
+  id: string
+  /** REST id of the thread's first comment, for replying to it. */
+  replyTo: number
   path: string
   line: number
   outdated: boolean

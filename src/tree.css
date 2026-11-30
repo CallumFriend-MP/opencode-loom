@@ -120,20 +120,22 @@
   position: relative;
 }
 
-/* Only the close button is left in the header: shrink the header to it and line it up with the tabs. The header's
-   positioning box sits about 14px inside the container, so these offsets put the button 16px from the right edge and
-   centered on the tab row. */
+/* Only the close button is left in the header: shrink the header to it and line it up with the tabs, 16px from the
+   right edge and centered on the tab row. */
 [data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-header"] {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 17px;
+  right: 16px;
   z-index: 2;
-  width: auto;
-  padding: 0;
+  width: auto !important;
+  padding: 0 !important;
+  /* The app's own header rule can still stretch it across the tabs; only the close button takes clicks. */
+  pointer-events: none;
 }
 
 [data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-close-button"] {
   margin: 0;
+  pointer-events: auto;
 }
 
 [data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-title-group"] {
@@ -165,6 +167,12 @@
   font-size: 13px;
   opacity: 0.65;
   cursor: pointer;
+}
+
+/* Tabs switch with Tab and Shift+Tab, never by focus, so a clicked tab shows no focus ring. */
+.wts-tab:focus,
+.wts-tab:focus-visible {
+  outline: none;
 }
 
 .wts-tab:hover {
@@ -1095,6 +1103,15 @@
   line-height: 1.35;
 }
 
+.wpr-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.wpr-title a:hover {
+  text-decoration: underline;
+}
+
 .wpr-badges {
   display: flex;
   flex-wrap: wrap;
@@ -1126,6 +1143,24 @@
 .wpr-badge[data-checks="PENDING"],
 .wpr-badge[data-checks="EXPECTED"] {
   background: color-mix(in srgb, #e3a33b 22%, transparent);
+}
+
+.wpr-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #e3a33b 16%, transparent);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.wpr-notice span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .wpr-facts {
@@ -1195,13 +1230,32 @@
   border-radius: 8px;
 }
 
+/* Path and badges wrap on the left; the actions keep one line on the right. */
+.wpr-thread-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
 .wpr-thread-path {
   display: flex;
+  flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: color-mix(in srgb, currentColor 5%, transparent);
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 4px 0;
   overflow-wrap: anywhere;
+}
+
+.wpr-thread-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
 }
 
 .wpr-comment {
@@ -1221,4 +1275,46 @@
 
 .wpr-author {
   font-weight: 600;
+}
+
+/* Comments that arrived while the panel was open. */
+.wpr-new {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 30%, transparent);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.wpr-badge[data-kind="new"] {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 30%, transparent);
+}
+
+.wpr-thread-new {
+  border-color: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 55%, transparent);
+}
+
+.wpr-comment-new {
+  box-shadow: inset 2px 0 0 var(--wcp-check-blue, #3b6fd1);
+}
+
+/* The pop-up's keyboard shortcuts, in the tooltip of a keyboard button at the end of the tab row. */
+.wts-tabs-end {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.wts-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.wts-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }

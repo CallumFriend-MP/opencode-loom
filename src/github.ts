@@ -127,12 +127,13 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviewThreads(first: 100) {
         nodes {
+          id
           isResolved
           isOutdated
           path
           line
           originalLine
-          comments(first: 50) { nodes { author { login } body createdAt url } }
+          comments(first: 50) { nodes { databaseId author { login } body createdAt url } }
         }
       }
     }
@@ -140,12 +141,15 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 }`
 
 type ThreadNode = {
+  id: string
   isResolved: boolean
   isOutdated: boolean
   path: string
   line: number | null
   originalLine: number | null
-  comments: { nodes: { author: { login: string } | null; body: string; createdAt: string; url: string }[] }
+  comments: {
+    nodes: { databaseId: number; author: { login: string } | null; body: string; createdAt: string; url: string }[]
+  }
 }
 
 /** One pull request with its unresolved review threads. */
@@ -176,6 +180,8 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   const threads = (pr.reviewThreads.nodes as ThreadNode[])
     .filter((thread) => !thread.isResolved)
     .map((thread) => ({
+      id: thread.id,
+      replyTo: thread.comments.nodes[0]?.databaseId ?? 0,
       path: thread.path,
       line: thread.line ?? thread.originalLine ?? 0,
       outdated: thread.isOutdated,

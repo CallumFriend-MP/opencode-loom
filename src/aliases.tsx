@@ -374,7 +374,13 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
   }
 
   /** The pop-up's step between picking a folder and creating its session. */
-  function Step(props: { folder: string; onBack: () => void; onPick: (choice: AliasChoice) => void }): JSX.Element {
+  function Step(props: {
+    folder: string
+    onBack: () => void
+    onPick: (choice: AliasChoice) => void
+    /** Shown at the end of the step's header, such as a shortcuts button. */
+    end?: JSX.Element
+  }): JSX.Element {
     const [search, setSearch] = createSignal("")
     const matches = (text: string) => !search().trim() || text.toLowerCase().includes(search().trim().toLowerCase())
     const aliases = () => deps.list().filter((alias) => matches(`${alias.name} ${describe(alias)}`))
@@ -389,6 +395,7 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
             onClick={props.onBack}
           />
           <span class="wla-step-title">{ctx.t("aliases.stepTitle", { folder: props.folder })}</span>
+          <span class="wts-tabs-end">{props.end}</span>
         </div>
         <div class="wts-search">
           <ui.TextInput

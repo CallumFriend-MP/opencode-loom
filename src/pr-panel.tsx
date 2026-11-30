@@ -1,12 +1,13 @@
 import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import type { RpcClient } from "@opencode/client"
 import type { Context } from "@opencode/plugin/gui"
-import type { Loom, PullRequestDetails } from "./rpc"
+import type { Loom, PullRequestDetails, ReviewThread } from "./rpc"
 
 type Rpc = RpcClient<typeof Loom>
 type Details = NonNullable<PullRequestDetails["pr"]>
 
-const REFRESH_MS = 180_000
+// Polls only while the panel is on screen and the window focused: one small GitHub query per tick.
+const POLL_MS = 30_000
 
 const relative = (time: number) => {
   const minutes = Math.round((Date.now() - time) / 60_000)
@@ -17,15 +18,41 @@ const relative = (time: number) => {
   return `${Math.round(hours / 24)}d`
 }
 
+// The commands an agent needs to reply to and resolve a thread through the `gh` CLI.
+const handles = (pr: { repo: string; number: number }, thread: ReviewThread) =>
+  [
+    `Reply: gh api repos/${pr.repo}/pulls/${pr.number}/comments/${thread.replyTo}/replies -f body='<reply>'`,
+    `Resolve: gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "${thread.id}"}) { thread { isResolved } } }'`,
+  ].join("\n")
+
+// The thread as the model reads it, inside a quote: where it is, then each comment with its author.
+const threadText = (thread: ReviewThread) =>
+  [
+    `File: ${thread.path}${thread.line ? `:${thread.line}` : ""}${thread.outdated ? " (outdated: the code has changed since)" : ""}`,
+    ...thread.comments.map((comment) => `@${comment.author} (${comment.url}):\n${comment.body.trim()}`),
+  ].join("\n\n")
+
 /** A side-panel tab with one pull request: its state and unresolved review threads. */
-export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }) {
+export function createPrPanel(
+  ctx: Context,
+  deps: {
+    rpc: () => Rpc | undefined
+    /** The folder's checked-out branch, if known. */
+    branchOf: (directory: string) => string | undefined
+    switchBranch: (directory: string) => void
+  },
+) {
   const ui = ctx.ui
   const panelKey = `${ctx.id}:pr`
   const [target, setTarget] = createSignal<{ repo: string; number: number }>()
 
-  function View(): JSX.Element {
+  function View(props: { directory: string }): JSX.Element {
     const [result, setResult] = createSignal<PullRequestDetails>()
     const [loading, setLoading] = createSignal(false)
+    let root: HTMLDivElement | undefined
+    // Comments present at the first load of this PR; anything that arrives later is marked new.
+    let seen: Set<string> | undefined
+    const [fresh, setFresh] = createSignal<ReadonlySet<string>>(new Set())
     let generation = 0
     const load = async () => {
       const rpc = deps.rpc()
@@ -35,7 +62,13 @@ export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }
       setLoading(true)
       try {
         const next = (await rpc.githubPullRequest(pr)) as PullRequestDetails
-        if (current === generation) setResult(next)
+        if (current !== generation) return
+        const urls = (next.pr?.threads ?? []).flatMap((thread) => thread.comments.map((comment) => comment.url))
+        if (next.pr) {
+          if (!seen) seen = new Set(urls)
+          else setFresh(new Set(urls.filter((url) => !seen?.has(url))))
+        }
+        setResult(next)
       } catch (cause) {
         if (current === generation) setResult({ status: "error", message: String(cause) })
       } finally {
@@ -44,13 +77,51 @@ export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }
     }
     createEffect(() => {
       void target()
+      seen = undefined
+      setFresh(new Set<string>())
       setResult(undefined)
       void load()
     })
+    // Side panels stay mounted while another tab is in front, so visibility is checked on each tick.
+    const onScreen = () => !!root && root.checkVisibility() && !document.hidden && document.hasFocus()
     const timer = setInterval(() => {
-      if (!document.hidden && document.hasFocus()) void load()
-    }, REFRESH_MS)
+      if (onScreen()) void load()
+    }, POLL_MS)
     onCleanup(() => clearInterval(timer))
+    const markSeen = () => {
+      for (const url of fresh()) seen?.add(url)
+      setFresh(new Set<string>())
+    }
+    // Sends the threads to the open session's agent as a quoted prompt that asks for an assessment, not changes.
+    const composer = () => ctx.screen.current()?.composer
+    const canAsk = () => !!composer()?.delivery() && !!composer()?.quotable()
+    const ask = (pr: Details, threads: readonly ReviewThread[], mode: "assess" | "fix" = "assess") => {
+      const target = composer()
+      if (!target || threads.length === 0) return
+      const commentID = `${ctx.id}:pr-${pr.number}-${Date.now()}`
+      target.attach({
+        type: "quote",
+        commentID,
+        text: [
+          `${pr.repo}#${pr.number}: ${pr.title} (${pr.branch} → ${pr.base}, ${pr.url})`,
+          ...threads.map((thread) =>
+            mode === "fix" ? `${threadText(thread)}\n\n${handles(pr, thread)}` : threadText(thread),
+          ),
+        ].join("\n\n---\n\n"),
+        comment:
+          mode === "fix"
+            ? ctx.t(threads.length === 1 ? "pr.fixOnePrompt" : "pr.fixAllPrompt", {
+                count: threads.length,
+                branch: pr.branch,
+              })
+            : ctx.t(threads.length === 1 ? "pr.askOnePrompt" : "pr.askAllPrompt", { count: threads.length }),
+        source: { label: `#${pr.number}`, icon: "comment", subject: `pull request ${pr.repo}#${pr.number}` },
+      })
+      target.send(commentID)
+    }
+
+    const freshIn = (thread: { comments: { url: string }[] }) =>
+      thread.comments.filter((comment) => fresh().has(comment.url)).length
 
     const status = () => {
       const value = result()
@@ -80,7 +151,7 @@ export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }
             : undefined
 
     return (
-      <div class="wpr">
+      <div class="wpr" ref={root}>
         <Show when={!status() && result()?.pr} fallback={<div class="wpr-empty">{status()}</div>}>
           {(pr) => (
             <div class="wpr-scroll">
@@ -101,7 +172,18 @@ export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }
                     />
                   </ui.Tooltip>
                 </div>
-                <h2 class="wpr-title">{pr().title}</h2>
+                <h2 class="wpr-title">
+                  <a
+                    href={pr().url}
+                    title={ctx.t("pr.openOnGitHub")}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      ctx.system.openExternal(pr().url)
+                    }}
+                  >
+                    {pr().title}
+                  </a>
+                </h2>
                 <div class="wpr-badges">
                   <span class="wpr-badge" data-kind={pr().draft ? "draft" : "open"}>
                     {ctx.t(pr().draft ? "prs.draft" : "pr.open")}
@@ -126,6 +208,18 @@ export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }
                     </span>
                   </Show>
                 </div>
+                <Show when={deps.branchOf(props.directory)}>
+                  {(current) => (
+                    <Show when={current() !== pr().branch}>
+                      <div class="wpr-notice">
+                        <span>{ctx.t("pr.otherBranch", { current: current(), branch: pr().branch })}</span>
+                        <ui.Button size="small" variant="ghost" onClick={() => deps.switchBranch(props.directory)}>
+                          {ctx.t("pr.switchBranch")}
+                        </ui.Button>
+                      </div>
+                    </Show>
+                  )}
+                </Show>
                 <dl class="wpr-facts">
                   <dt>{ctx.t("pr.author")}</dt>
                   <dd>{pr().author}</dd>
@@ -143,30 +237,103 @@ export function createPrPanel(ctx: Context, deps: { rpc: () => Rpc | undefined }
                 </dl>
               </header>
 
-
               <section class="wpr-section">
                 <h3>
                   {ctx.t("pr.unresolved")} <span class="wpr-count">{pr().threads.length}</span>
+                  <Show when={fresh().size > 0}>
+                    <span class="wpr-new">{ctx.t("pr.newCount", { count: fresh().size })}</span>
+                  </Show>
+                  <span class="wpr-spacer" />
+                  <Show when={fresh().size > 0}>
+                    <ui.Button size="small" variant="ghost" onClick={markSeen}>
+                      {ctx.t("pr.markSeen")}
+                    </ui.Button>
+                  </Show>
+                  <Show when={pr().threads.length > 1}>
+                    <ui.Tooltip value={ctx.t("pr.fixAllHint")}>
+                      <ui.Button
+                        size="small"
+                        variant="ghost"
+                        icon="edit"
+                        disabled={!canAsk()}
+                        onClick={() => ask(pr(), pr().threads, "fix")}
+                      >
+                        {ctx.t("pr.fixAll")}
+                      </ui.Button>
+                    </ui.Tooltip>
+                    <ui.Tooltip value={ctx.t("pr.askAllHint")}>
+                      <ui.Button
+                        size="small"
+                        variant="ghost"
+                        icon="comment"
+                        disabled={!canAsk()}
+                        onClick={() => ask(pr(), pr().threads)}
+                      >
+                        {ctx.t("pr.askAll")}
+                      </ui.Button>
+                    </ui.Tooltip>
+                  </Show>
                 </h3>
                 <Show when={pr().threads.length > 0} fallback={<p class="wpr-muted">{ctx.t("pr.allResolved")}</p>}>
                   <For each={pr().threads}>
                     {(thread) => (
-                      <article class="wpr-thread">
-                        <div class="wpr-thread-path wpr-mono">
-                          {thread.path}
-                          <Show when={thread.line}>:{thread.line}</Show>
-                          <Show when={thread.outdated}>
-                            <span class="wpr-badge" data-kind="outdated">
-                              {ctx.t("pr.outdated")}
+                      <article
+                        class="wpr-thread"
+                        classList={{ "wpr-thread-new": freshIn(thread) === thread.comments.length }}
+                      >
+                        <div class="wpr-thread-head">
+                          <div class="wpr-thread-path">
+                            <span class="wpr-mono">
+                              {thread.path}
+                              <Show when={thread.line}>:{thread.line}</Show>
                             </span>
-                          </Show>
+                            <Show when={freshIn(thread) === thread.comments.length}>
+                              <span class="wpr-badge" data-kind="new">
+                                {ctx.t("pr.newThread")}
+                              </span>
+                            </Show>
+                            <Show when={thread.outdated}>
+                              <span class="wpr-badge" data-kind="outdated">
+                                {ctx.t("pr.outdated")}
+                              </span>
+                            </Show>
+                          </div>
+                          <div class="wpr-thread-actions">
+                            <ui.Tooltip value={ctx.t("pr.fixOneHint")}>
+                              <ui.Button
+                                size="small"
+                                variant="ghost"
+                                icon="edit"
+                                disabled={!canAsk()}
+                                onClick={() => ask(pr(), [thread], "fix")}
+                              >
+                                {ctx.t("pr.fixOne")}
+                              </ui.Button>
+                            </ui.Tooltip>
+                            <ui.Tooltip value={ctx.t("pr.askOneHint")}>
+                              <ui.Button
+                                size="small"
+                                variant="ghost"
+                                icon="comment"
+                                disabled={!canAsk()}
+                                onClick={() => ask(pr(), [thread])}
+                              >
+                                {ctx.t("pr.askOne")}
+                              </ui.Button>
+                            </ui.Tooltip>
+                          </div>
                         </div>
                         <For each={thread.comments}>
                           {(comment) => (
-                            <div class="wpr-comment">
+                            <div class="wpr-comment" classList={{ "wpr-comment-new": fresh().has(comment.url) }}>
                               <div class="wpr-comment-head">
                                 <span class="wpr-author">{comment.author}</span>
                                 <span class="wpr-muted">{relative(comment.created)}</span>
+                                <Show when={fresh().has(comment.url)}>
+                                  <span class="wpr-badge" data-kind="new">
+                                    {ctx.t("pr.new")}
+                                  </span>
+                                </Show>
                               </div>
                               <ui.Markdown text={comment.body} class="wpr-markdown" />
                             </div>
