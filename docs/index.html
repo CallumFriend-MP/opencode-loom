@@ -208,7 +208,7 @@ footer img { display: block; height: 20px; }
 .fold:hover .ficon { opacity: .85; }
 .fstack { flex: 1; min-width: 0; display: flex; flex-direction: column; row-gap: 2px; line-height: 1.25; }
 .fline { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.fname { flex: 1; min-width: 0; font-size: 14px; font-weight: 580; letter-spacing: -.005em; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fname { flex: 1; min-width: 0; font-size: var(--fs, 14px); font-weight: 580; letter-spacing: var(--ftr, -.005em); line-height: var(--flh, 18px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fold .mini { display: grid; visibility: hidden; }
 .fold:hover .mini { visibility: visible; }
 .meta { display: flex; align-items: center; column-gap: 8px; font-size: 11px; min-width: 0; font-weight: 400; }
@@ -230,7 +230,9 @@ footer img { display: block; height: 20px; }
 .pinned { margin-bottom: 10px; padding-bottom: 10px; position: relative; }
 .pinned::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 1px; background: color-mix(in srgb, currentColor 10%, transparent); }
 .slabel { padding: 4px 8px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; opacity: .45; }
-.fr { font-size: 11px; opacity: .5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.fr { font-size: 11px; opacity: .5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.set-row.na { opacity: .4; }
+.set-row.na .tog, .set-row.na .asel { pointer-events: none; }
 
 /* menus, tooltips, toasts, dialogs */
 .amenu { position: fixed; z-index: 80; min-width: 190px; padding: 2px; border-radius: 6px; background: #242424; box-shadow: var(--elev); color: #fafafa; font: 400 13px var(--sans); }
@@ -285,6 +287,28 @@ footer img { display: block; height: 20px; }
 .sw .grp { padding: 6px 8px 2px; font-size: 11px; color: var(--mut); }
 .sw .row { min-height: 26px; padding: 3px 8px; }
 .sw .dis { opacity: .4; }
+
+/* settings demo */
+.setwin { height: 640px; }
+.set-side { width: 300px; flex: none; border-right: 1px solid var(--bd); background: #141414; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
+.set { flex: 1; min-width: 0; overflow: auto; padding: 22px 28px 28px; }
+.set-h { display: flex; align-items: center; gap: 8px; font: 600 16px var(--sans); margin-bottom: 20px; }
+.set-h .ic { width: 16px; height: 16px; }
+.set-sec-t { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; font-size: 12.5px; font-weight: 500; color: var(--mut); }
+.set-card { border: 1px solid var(--bd); border-radius: 10px; background: rgba(255,255,255,.02); }
+.set-row { display: flex; align-items: center; gap: 18px; padding: 12px 14px; }
+.set-row + .set-row { border-top: 1px solid var(--bd); }
+.set-row .lab { flex: 1; min-width: 0; }
+.set-row .lab b { display: block; font-weight: 500; font-size: 13px; }
+.set-row .lab span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--mut); }
+.tog { width: 30px; height: 18px; border-radius: 9px; flex: none; position: relative; background: rgba(255,255,255,.16); transition: background .15s; cursor: pointer !important; }
+.tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fafafa; transition: transform .15s, background .15s; }
+.tog[aria-checked="true"] { background: #fafafa; }
+.tog[aria-checked="true"]::after { transform: translateX(12px); background: #161616; }
+.asel { appearance: none; -webkit-appearance: none; flex: none; max-width: 220px; height: 28px; padding: 0 28px 0 10px; border-radius: 6px; border: 1px solid var(--bd); color: var(--tx); font: 400 13px var(--sans); cursor: pointer;
+  background: rgba(255,255,255,.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6.5 8 9.5l3.5-3' fill='none' stroke='%23aeaeae' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 8px center / 14px no-repeat; }
+.asel:hover { background-color: rgba(255,255,255,.1); }
+.asel option { background: #242424; color: #fafafa; }
 
 /* changes panel */
 .cp { position: relative; display: flex; flex-direction: column; min-height: 0; }
@@ -473,6 +497,7 @@ footer img { display: block; height: 20px; }
   .cols4 > div:nth-child(3) { padding-left: 0; border-left: 0; }
   .cols4 > div:nth-child(n+3) { padding-top: 24px; }
   .pr-side { width: 60%; }
+  .set-side { width: 260px; }
   .mini3 > div + div { border-left: 0; border-top: 1px solid var(--g5); }
   .cols3 > div + div { padding-left: 0; border-left: 0; }
   .cp-tree { width: 230px; }
@@ -491,6 +516,11 @@ footer img { display: block; height: 20px; }
   .cols4 { grid-template-columns: 1fr; }
   .cols4 > div + div { padding-left: 0; border-left: 0; }
   .prwin { height: auto; }
+  .setwin { height: auto; }
+  .setwin .wbody { flex-direction: column; }
+  .set-side { width: 100%; height: 380px; border-right: 0; border-bottom: 1px solid var(--bd); }
+  .set { padding: 18px 14px; }
+  .set-row { flex-wrap: wrap; gap: 8px 14px; }
   .prwin .wbody { flex-direction: column; }
   .prwin .pr-side { width: 100%; border-left: 0; max-height: 540px; }
   .prwin .w-main { display: flex; order: 2; height: 300px; flex: none; border-top: 1px solid var(--bd); }
@@ -559,10 +589,11 @@ footer img { display: block; height: 20px; }
     </a>
     <nav class="nav-links" aria-label="Sections">
       <a href="#sidebar"><span>[1]</span> Sidebar</a>
-      <a href="#changes"><span>[2]</span> Changes</a>
-      <a href="#prs"><span>[3]</span> Pull requests</a>
-      <a href="#keyboard"><span>[4]</span> Keyboard</a>
-      <a href="#install"><span>[6]</span> Install</a>
+      <a href="#settings"><span>[2]</span> Settings</a>
+      <a href="#changes"><span>[3]</span> Changes</a>
+      <a href="#prs"><span>[4]</span> Pull requests</a>
+      <a href="#keyboard"><span>[5]</span> Keyboard</a>
+      <a href="#install"><span>[7]</span> Install</a>
     </nav>
     <a class="nav-gh" href="https://github.com/koskokos2/opencode-loom" aria-label="Loom on GitHub"><svg class="ic"><use href="#i-github"/></svg></a>
   </header>
@@ -662,11 +693,59 @@ footer img { display: block; height: 20px; }
   </div>
 </section>
 
-<!-- ============ 02 CHANGES ============ -->
+<!-- ============ 02 SETTINGS ============ -->
+<section class="sec" id="settings">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="sec-num"><b>[02]</b> Settings</div>
+      <div>
+        <h2>Shape the list around how you work.</h2>
+        <p class="lede">The display options in <strong>Settings › Loom</strong> apply as soon as you change them. Keep every detail on a few busy branches, or strip it down to one list of sessions.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:56px">
+      <p class="try">Change a setting and watch the sidebar update</p>
+      <div class="stage">
+        <div class="app win setwin">
+          <div class="tbar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <span class="crumb">Settings / <b>Loom</b></span>
+          </div>
+          <div class="wbody">
+            <aside class="set-side" id="set-tree" aria-label="Sidebar preview"></aside>
+            <div class="set" id="set-panel">
+              <div class="set-h"><svg class="ic"><use href="#i-sessions"/></svg>Loom</div>
+              <div class="set-sec-t"><span>Left sidebar</span><button type="button" class="gbtn" data-set-reset>Reset to defaults</button></div>
+              <div class="set-card">
+                <div class="set-row"><div class="lab"><b id="l-layout">Session list</b><span>Group sessions under their folders, or list every session in one list, most recent first, with its folder name at the end of the row.</span></div>
+                  <select class="asel" data-set="layout" aria-labelledby="l-layout"><option value="folders">Grouped by folder</option><option value="sessions">All sessions, most recent first</option></select></div>
+                <div class="set-row"><div class="lab"><b id="l-branch">Show branch under folders</b><span>The folder's current git branch, under its name.</span></div>
+                  <button type="button" class="tog" role="switch" data-set="branch" aria-labelledby="l-branch"></button></div>
+                <div class="set-row"><div class="lab"><b id="l-counts">Show git counts under folders</b><span>Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch.</span></div>
+                  <button type="button" class="tog" role="switch" data-set="counts" aria-labelledby="l-counts"></button></div>
+                <div class="set-row"><div class="lab"><b id="l-time">Show last activity time</b><span>How long ago each session last ran. Running timers, waiting marks and unread dots stay visible.</span></div>
+                  <button type="button" class="tog" role="switch" data-set="time" aria-labelledby="l-time"></button></div>
+                <div class="set-row"><div class="lab"><b id="l-size">Folder name size</b><span>Text size for folder names.</span></div>
+                  <select class="asel" data-set="size" aria-labelledby="l-size"></select></div>
+                <div class="set-row"><div class="lab"><b id="l-order">Folder order</b><span>Most recent puts the folder whose session last worked first.</span></div>
+                  <select class="asel" data-set="order" aria-labelledby="l-order"><option value="name">Alphabetical</option><option value="recent">Most recent activity first</option></select></div>
+                <div class="set-row"><div class="lab"><b id="l-per">Sessions per folder</b><span>How many sessions each folder lists before Show more.</span></div>
+                  <select class="asel" data-set="per" aria-labelledby="l-per"><option>3</option><option>5</option><option>10</option><option>20</option></select></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 CHANGES ============ -->
 <section class="sec" id="changes">
   <div class="wrap">
     <div class="sec-head">
-      <div class="sec-num"><b>[02]</b> Git changes</div>
+      <div class="sec-num"><b>[03]</b> Git changes</div>
       <div>
         <h2>Review what the agent changed, file by file.</h2>
         <p class="lede">The Git changes panel opens beside the conversation and is laid out like Cursor's Changes view. Every changed file is in one scrolling list, with a file tree to stage from.</p>
@@ -694,11 +773,11 @@ footer img { display: block; height: 20px; }
   </div>
 </section>
 
-<!-- ============ 03 PULL REQUESTS ============ -->
+<!-- ============ 04 PULL REQUESTS ============ -->
 <section class="sec" id="prs">
   <div class="wrap">
     <div class="sec-head">
-      <div class="sec-num"><b>[03]</b> Pull requests</div>
+      <div class="sec-num"><b>[04]</b> Pull requests</div>
       <div>
         <h2>Review comments go straight to your agent.</h2>
         <p class="lede">Open a pull request from the pop-up's PRs tab. Its unresolved threads appear in a side panel on a session in the PR's worktree. While the panel is on screen, Loom checks GitHub every 30 seconds and marks what's new.</p>
@@ -742,11 +821,11 @@ footer img { display: block; height: 20px; }
   </div>
 </section>
 
-<!-- ============ 04 KEYBOARD ============ -->
+<!-- ============ 05 KEYBOARD ============ -->
 <section class="sec" id="keyboard">
   <div class="wrap">
     <div class="sec-head">
-      <div class="sec-num"><b>[04]</b> Keyboard</div>
+      <div class="sec-num"><b>[05]</b> Keyboard</div>
       <div>
         <h2>One shortcut to reach any session.</h2>
         <p class="lede"><kbd data-keys="mod shift E">⌘⇧E</kbd> opens the Sessions pop-up from anywhere, and <kbd data-keys="shift Tab">⇧⇥</kbd> opens it from the message box. Its four tabs show every session, the ones that need you, folders to start a new session in, and your pull requests.</p>
@@ -779,11 +858,11 @@ footer img { display: block; height: 20px; }
   </div>
 </section>
 
-<!-- ============ 05 DETAILS ============ -->
+<!-- ============ 06 DETAILS ============ -->
 <section class="sec" id="details">
   <div class="wrap">
     <div class="sec-head">
-      <div class="sec-num"><b>[05]</b> Details</div>
+      <div class="sec-num"><b>[06]</b> Details</div>
       <div>
         <h2>Small things that add up over a day.</h2>
       </div>
@@ -793,8 +872,8 @@ footer img { display: block; height: 20px; }
       <div><span class="tag">Sessions</span><h3>Fork from any prompt</h3><p>The new session keeps the history before that prompt and puts its text back in the message box.</p></div>
       <div><span class="tag">Sessions</span><h3>Archive with Undo</h3><p>Archiving the open session takes you back to the one you had open before, even when you archive with OpenCode's own shortcut.</p></div>
       <div><span class="tag">Layout</span><h3>Hide folders you don't use</h3><p>A hidden folder leaves the tree and the git checks. Bring it back from <strong>Settings › Loom</strong>.</p></div>
-      <div><span class="tag">Layout</span><h3>One list, if you prefer</h3><p>Switch to every session in one list, most recent first, each with its folder name. Pins stay on top.</p></div>
-      <div><span class="tag">Layout</span><h3>Tune it in Settings</h3><p>Choose folder order, sessions per folder, folder name size, and whether to show branches, git counts and times.</p></div>
+      <div><span class="tag">Layout</span><h3>Long names stay readable</h3><p>Long folder and branch names are shortened in the middle, keeping the start and the end. Hover a cut-off name and it scrolls to show the rest.</p></div>
+      <div><span class="tag">Pop-up</span><h3>Opens where you want</h3><p>The pop-up opens on the tab you used last, always on All, or on Active whenever a session is running, waiting or unread.</p></div>
       <div><span class="tag">Git</span><h3>Counts that stay current</h3><p>Each repo is fetched every three minutes while OpenCode is focused, the way VS Code's autofetch works. Worktrees of a repo share one fetch. Loom never pulls, pushes or prunes on its own.</p></div>
       <div><span class="tag">Git</span><h3>Never blocks your git</h3><p>Status is read without taking git's lock. Turn on git's file watcher and folders refresh every ten seconds instead of every minute.</p></div>
       <div><span class="tag">Safety</span><h3>Falls back cleanly</h3><p>If an OpenCode update changes the sidebar markup, the built-in list comes back with a notice, and <kbd data-keys="mod shift E">⌘⇧E</kbd> keeps working.</p></div>
@@ -806,7 +885,7 @@ footer img { display: block; height: 20px; }
 <section class="sec" id="install">
   <div class="wrap">
     <div class="sec-head">
-      <div class="sec-num"><b>[06]</b> Install</div>
+      <div class="sec-num"><b>[07]</b> Install</div>
       <div>
         <h2>Install in two steps.</h2>
         <p class="lede">Loom loads from a local folder. The built plugin is committed, so there's nothing to compile.</p>
@@ -1010,12 +1089,28 @@ function chips(f) {
   if (f.changed) h += `<button type="button" class="chip" data-act="changes" data-tip="${f.changed} changed files · Changes…">${ic('changes')}${f.changed}</button>`
   return h
 }
+const AGO_UNIT = { m: 1, h: 60, d: 1440 }
+function ago(s) {
+  if (s.status === 'running') return s.elapsed / 60
+  if (s.ago != null) return s.ago
+  const m = /^(\d+)([mhd])$/.exec(s.time || '')
+  return m ? +m[1] * AGO_UNIT[m[2]] : 0
+}
+function midTrunc(name, max = 20) {
+  if (name.length <= max) return name
+  const head = Math.ceil((max - 1) / 2), tail = Math.floor((max - 1) / 2)
+  return name.slice(0, head) + '…' + name.slice(-tail)
+}
+function folderAgo(f) { return f.sessions.length ? Math.min(...f.sessions.map(ago)) : Infinity }
 function sortedSessions(f) {
   return f.sessions.map((s, i) => [s, i]).sort((a, b) => (b[0].pinned ? 1 : 0) - (a[0].pinned ? 1 : 0))
 }
 function renderTree(m, opt = {}) {
   const nav = opt.nav ? ' data-nav' : ''
   const q = (opt.q || '').trim().toLowerCase()
+  const c = { layout: 'folders', branch: true, counts: true, time: true, size: 14, order: 'name', per: LIMIT, ...opt.cfg }
+  const timeOr = (s, key, arch) => (!c.time && !s.status) ? '' : statusHTML(s, key, arch)
+  const fsVars = `--fs:${c.size}px;--flh:${Math.max(16, Math.round(c.size * 1.25))}px;--ftr:${(-0.005 * (c.size - 13)).toFixed(4)}em`
   let h = ''
   if (opt.search) h += `<div class="asearch">${ic('search')}<span>Search sessions</span></div>`
   if (m.pinned.length && !q) {
@@ -1025,7 +1120,17 @@ function renderTree(m, opt = {}) {
     })
     h += `</div>`
   }
-  m.folders.forEach((f, fi) => {
+  if (c.layout === 'sessions' && !q) {
+    const all = []
+    m.folders.forEach((f, fi) => { if (!f.hidden) f.sessions.forEach((s, si) => all.push({ s, f, fi, si })) })
+    all.sort((a, b) => ago(a.s) - ago(b.s)).forEach(({ s, f, fi, si }) => {
+      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}><span class="ttl">${esc(s.title)}</span><span class="fr" data-tip="${esc(f.name)} · ${esc(f.branch)}">${esc(midTrunc(f.name))}</span>${timeOr(s, fi + ':' + si, true)}</div>`
+    })
+    return `<div class="tree" style="${fsVars}">${h}</div>`
+  }
+  const order = m.folders.map((f, fi) => [f, fi])
+  if (c.order === 'recent') order.sort((a, b) => folderAgo(a[0]) - folderAgo(b[0]))
+  order.forEach(([f, fi]) => {
     if (f.hidden) return
     let list = sortedSessions(f)
     if (q) {
@@ -1041,20 +1146,20 @@ function renderTree(m, opt = {}) {
       <span class="ficon">${ic(collapsed || empty ? 'folder' : 'folder-open')}</span>
       <div class="fstack">
         <div class="fline"><span class="fname">${esc(f.name)}</span>${collapsed ? rollup(f) : ''}<button type="button" class="mini" data-act="new" data-tip="New session in this worktree">${ic('plus')}</button></div>
-        <div class="meta">${prIcon(f)}<span class="br">${esc(f.branch)}</span><span class="counts">${chips(f)}</span></div>
+        ${(c.branch || (c.counts && chips(f))) ? `<div class="meta">${c.branch ? `${prIcon(f)}<span class="br">${esc(f.branch)}</span>` : ''}${c.counts ? `<span class="counts">${chips(f)}</span>` : ''}</div>` : ''}
       </div></div>`
     if (!collapsed) {
-      const lim = f.limit || LIMIT
+      const lim = f.limit || c.per
       const shown = q ? list : list.filter(([s], k) => k < lim || s.active)
       shown.forEach(([s, si]) => {
-        h += `<div class="row sess ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}>${s.pinned ? `<span class="pin">${ic('pin')}</span>` : ''}<span class="ttl">${esc(s.title)}</span>${statusHTML(s, fi + ':' + si, true)}</div>`
+        h += `<div class="row sess ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}>${s.pinned ? `<span class="pin">${ic('pin')}</span>` : ''}<span class="ttl">${esc(s.title)}</span>${timeOr(s, fi + ':' + si, true)}</div>`
       })
       if (!q && list.length > lim) h += `<div class="more"><button type="button" data-act="more" data-f="${fi}"${nav}>Show more (${list.length - lim})</button></div>`
-      else if (!q && f.limit && f.limit > LIMIT) h += `<div class="more"><button type="button" data-act="less" data-f="${fi}"${nav}>Show less</button></div>`
+      else if (!q && f.limit && f.limit > c.per) h += `<div class="more"><button type="button" data-act="less" data-f="${fi}"${nav}>Show less</button></div>`
     }
     h += `</div>`
   })
-  return `<div class="tree">${h}</div>`
+  return `<div class="tree" style="${fsVars}">${h}</div>`
 }
 
 function tickModel(m) {
@@ -1114,7 +1219,7 @@ function bindTree(root, m, render, opts = {}) {
         setActive(m, fi, 0); rerender(); return
       }
       if (act === 'archive') return archive(+row.dataset.f, +row.dataset.s)
-      if (act === 'more') { f.limit = (f.limit || LIMIT) + LIMIT; return rerender() }
+      if (act === 'more') { const per = opts.per?.() || LIMIT; f.limit = (f.limit || per) + per; return rerender() }
       if (act === 'less') { f.limit = 0; return rerender() }
       return
     }
@@ -1391,6 +1496,45 @@ function makeChanges(root, opt = {}) {
   paint()
   return { S, paint }
 }
+/* ---------- settings demo ---------- */
+const SET_DEFAULT = { layout: 'folders', branch: true, counts: true, time: true, size: 14, order: 'name', per: 5 }
+const setCfg = { ...SET_DEFAULT }
+const setM = clone(BASE)
+setM.folders[2].sessions[2].status = 'waiting'
+setM.folders[2].sessions[3].status = 'unread'
+const setTree = $('#set-tree')
+const setPanel = $('#set-panel')
+const paintSet = () => { setTree.innerHTML = renderTree(setM, { search: true, cfg: setCfg }) }
+const sizeSel = $('[data-set="size"]', setPanel)
+for (let px = 13; px <= 18; px += 0.5) sizeSel.insertAdjacentHTML('beforeend', `<option value="${px}">${px}px</option>`)
+function syncSetControls() {
+  const flat = setCfg.layout === 'sessions'
+  $$('[data-set]', setPanel).forEach(el => {
+    const na = flat && ['branch', 'counts', 'size', 'order', 'per'].includes(el.dataset.set)
+    el.closest('.set-row').classList.toggle('na', na)
+    if (na) el.setAttribute('tabindex', '-1'); else el.removeAttribute('tabindex')
+    const v = setCfg[el.dataset.set]
+    if (el.matches('.tog')) el.setAttribute('aria-checked', String(v))
+    else el.value = String(v)
+  })
+}
+setPanel.addEventListener('click', e => {
+  const t = e.target.closest('.tog')
+  if (t) { setCfg[t.dataset.set] = !setCfg[t.dataset.set]; syncSetControls(); return paintSet() }
+  if (e.target.closest('[data-set-reset]')) { Object.assign(setCfg, SET_DEFAULT); setM.folders.forEach(f => f.limit = 0); syncSetControls(); paintSet() }
+})
+setPanel.addEventListener('change', e => {
+  const el = e.target.closest('select[data-set]'); if (!el) return
+  const k = el.dataset.set
+  setCfg[k] = k === 'size' || k === 'per' ? +el.value : el.value
+  if (k === 'per') setM.folders.forEach(f => f.limit = 0)
+  syncSetControls()
+  paintSet()
+})
+syncSetControls()
+paintSet()
+bindTree(setTree, setM, paintSet, { per: () => setCfg.per })
+
 makeChanges($('#demo-cp'))
 
 /* ---------- live status changes in the comparison ---------- */
@@ -1404,8 +1548,8 @@ const TIMELINE = [
 ]
 let tSec = 0
 setInterval(() => {
-  tickModel(cmpM); tickModel(popM)
-  paintTimers(cmpTree, cmpM); paintTimers($('#pop'), popM)
+  tickModel(cmpM); tickModel(setM); tickModel(popM)
+  paintTimers(cmpTree, cmpM); paintTimers(setTree, setM); paintTimers($('#pop'), popM)
   if (reduced) return
   tSec++
   TIMELINE.forEach(([t, fn]) => { if (t === tSec) fn() })
