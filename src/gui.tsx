@@ -715,6 +715,7 @@ export default Plugin.define({
 
     const server = () => ctx.servers.get(SERVER)
     const [sessions, setSessions] = createSignal<SessionRow[]>()
+    const sessionsById = createMemo(() => new Map((sessions() ?? []).map((row) => [row.id, row])))
     const [projects, setProjects] = createSignal<ProjectRow[]>([])
     const [error, setError] = createSignal<unknown>()
     const [query, setQuery] = createSignal("")
@@ -1514,7 +1515,6 @@ export default Plugin.define({
           unsubscribe()
           setResult(done)
           scheduleGit()
-          scheduleLoad()
           const summary = gitSummary(input.action, done, input.target)
           if (done.ok) {
             scheduleBranchPrs(true)
@@ -1788,91 +1788,94 @@ export default Plugin.define({
     })
 
     const SessionItem = (props: {
-      session: SessionRow
+      id: string
       folder?: boolean
       context?: boolean
       hidePin?: boolean
       onPick?: () => void
     }) => {
       const search = useContext(SearchContext)
+      const session = () => sessionsById().get(props.id)
       return (
-        <button
-          type="button"
-          class="wts-row wts-session-row"
-          classList={{
-            "wts-active": activeID() === props.session.id,
-            "wts-unread": unread(props.session),
-          }}
-          title={props.session.title}
-          onClick={() => {
-            props.onPick?.()
-            openSession(props.session.id)
-          }}
-          onContextMenu={(event) => openMenu(event, sessionMenu(props.session))}
-        >
-          <Show when={!props.hidePin && (pinnedLocally(props.session.id) || pinnedGlobally(props.session.id))}>
-            <ui.Icon name="pin" size="small" class="wts-pin" />
-          </Show>
-          <ScrollingText text={props.session.title} ellipsis="end" />
-          <span
-            class="wts-add wts-archive"
-            role="button"
-            tabIndex={0}
-            aria-label={ctx.t("archive")}
-            title={ctx.t("archive")}
-            onClick={(event) => {
-              event.stopPropagation()
-              void archive(props.session)
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== " ") return
-              event.preventDefault()
-              event.stopPropagation()
-              void archive(props.session)
-            }}
-          >
-            <ui.Icon name="archive" size="small" />
-          </span>
-          <Show when={props.context}>
-            <span class="wts-muted wts-context" title={branch(props.session.directory) ?? props.session.directory}>
-              {basename(props.session.directory)}
-            </span>
-          </Show>
-          <Switch
-            fallback={
-              <Show when={props.folder || !search.sidebar || ctx.stores.activityTime.value.shown}>
-                <span class="wts-muted">
-                  {props.folder ? basename(props.session.directory) : relativeTime(props.session.updated, now())}
+        <Show when={session()}>
+          {(row) => (
+            <button
+              type="button"
+              class="wts-row wts-session-row"
+              classList={{
+                "wts-active": activeID() === row().id,
+                "wts-unread": unread(row()),
+              }}
+              title={row().title}
+              onClick={() => {
+                props.onPick?.()
+                openSession(row().id)
+              }}
+              onContextMenu={(event) => openMenu(event, sessionMenu(row()))}
+            >
+              <Show when={!props.hidePin && (pinnedLocally(row().id) || pinnedGlobally(row().id))}>
+                <ui.Icon name="pin" size="small" class="wts-pin" />
+              </Show>
+              <ScrollingText text={row().title} ellipsis="end" />
+              <span
+                class="wts-add wts-archive"
+                role="button"
+                tabIndex={0}
+                aria-label={ctx.t("archive")}
+                title={ctx.t("archive")}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void archive(row())
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  void archive(row())
+                }}
+              >
+                <ui.Icon name="archive" size="small" />
+              </span>
+              <Show when={props.context}>
+                <span class="wts-muted wts-context" title={branch(row().directory) ?? row().directory}>
+                  {basename(row().directory)}
                 </span>
               </Show>
-            }
-          >
-            <Match when={needsAttention(props.session.id)}>
-              <span class="wts-attention" title={ctx.t("waiting")}>
-                <ui.Icon name="circle-exclamation" size="small" />
-              </span>
-            </Match>
-            <Match when={running(props.session.id)}>
-              <Show when={elapsed(props.session)}>{(time) => <span class="wts-muted wts-elapsed">{time()}</span>}</Show>
-              <span class="wts-spinner" title={ctx.t("running")} />
-            </Match>
-            <Match when={unread(props.session)}>
-              <span class="wts-dot wts-dot-unread" />
-            </Match>
-          </Switch>
-        </button>
+              <Switch
+                fallback={
+                  <Show when={props.folder || !search.sidebar || ctx.stores.activityTime.value.shown}>
+                    <span class="wts-muted">
+                      {props.folder ? basename(row().directory) : relativeTime(row().updated, now())}
+                    </span>
+                  </Show>
+                }
+              >
+                <Match when={needsAttention(row().id)}>
+                  <span class="wts-attention" title={ctx.t("waiting")}>
+                    <ui.Icon name="circle-exclamation" size="small" />
+                  </span>
+                </Match>
+                <Match when={running(row().id)}>
+                  <Show when={elapsed(row())}>{(time) => <span class="wts-muted wts-elapsed">{time()}</span>}</Show>
+                  <span class="wts-spinner" title={ctx.t("running")} />
+                </Match>
+                <Match when={unread(row())}>
+                  <span class="wts-dot wts-dot-unread" />
+                </Match>
+              </Switch>
+            </button>
+          )}
+        </Show>
       )
     }
 
     const PinnedSection = (props: { onPick?: () => void }) => {
       const search = useContext(SearchContext)
       return (
-        <Show when={search.globalPins().length > 0}>
+        <Show when={search.globalPinIds().length > 0}>
           <div class="wts-pinned">
             <div class="wts-section-label">{ctx.t("pinned")}</div>
-            <For each={search.globalPins()}>
-              {(session) => <SessionItem session={session} folder onPick={props.onPick} />}
-            </For>
+            <For each={search.globalPinIds()}>{(id) => <SessionItem id={id} folder onPick={props.onPick} />}</For>
           </div>
         </Show>
       )
@@ -1949,165 +1952,183 @@ export default Plugin.define({
     }
 
     const WorktreeNode = (props: {
-      project: ProjectGroup
-      worktree: WorktreeGroup
+      id: string
+      item: () => { project: ProjectGroup; worktree: WorktreeGroup } | undefined
       flat?: boolean
       onPick?: () => void
     }) => {
       const search = useContext(SearchContext)
-      const key = `${props.project.id}\n${props.worktree.directory}`
-      const name = () => branch(props.worktree.directory) ?? basename(props.worktree.directory)
-      const limit = () => limits[key] ?? sessionStep()
-      const sessions = () => props.worktree.sessions.filter((session) => !pinnedGlobally(session.id))
-      const pinned = () => sessions().filter((session) => pinnedLocally(session.id))
-      const rest = () => sessions().filter((session) => !pinnedLocally(session.id))
-      const shown = () => {
-        if (search.query().trim()) return [...pinned(), ...rest()]
-        const head = rest().slice(0, limit())
-        const active = rest().find((session, index) => index >= limit() && session.id === activeID())
-        return [...pinned(), ...head, ...(active ? [active] : [])]
-      }
-      const hidden = () => (search.query().trim() ? 0 : Math.max(0, rest().length - limit()))
-      const unreadCount = () => sessions().filter(unread).length
-      const anyRunning = () => sessions().some((session) => running(session.id))
-      const anyWaiting = () => sessions().some((session) => needsAttention(session.id))
+      const key = props.id
       return (
-        <div
-          class="wts-worktree"
-          classList={{ "wts-flat": props.flat, "wts-collapsed": collapsed(key) || shown().length === 0 }}
-        >
-          <div
-            class="wts-row wts-worktree-row"
-            // A collapsed folder stands in for the open session it hides.
-            classList={{ "wts-active": collapsed(key) && sessions().some((session) => session.id === activeID()) }}
-            title={props.worktree.directory}
-            onContextMenu={(event) => openMenu(event, folderMenu(props.worktree.directory))}
-          >
-            <button
-              type="button"
-              class="wts-worktree-toggle"
-              classList={{
-                "wts-empty": sessions().length === 0,
-                "wts-unread": unreadCount() > 0,
-              }}
-              onClick={() => toggleCollapsed(key)}
-            >
-              <Show when={!props.flat}>
-                <ui.Icon name={collapsed(key) ? "chevron-right" : "chevron-down"} size="small" class="wts-chevron" />
-              </Show>
-              <Show
-                when={!props.flat}
-                fallback={
-                  <>
-                    <ui.Icon
-                      name={collapsed(key) || sessions().length === 0 ? "folder" : ctx.icons.folderOpen}
-                      size="small"
-                      class="wts-folder-icon"
-                    />
-                    <span class="wts-stack">
-                      <ScrollingText text={basename(props.worktree.directory)} />
-                      <span class="wts-meta">
-                        <Show
-                          when={
-                            (ctx.stores.branchLine.value.shown || ctx.stores.gitLine.value.shown) &&
-                            branchPr(props.worktree.directory)
-                          }
-                        >
-                          {(current) => (
-                            <GitItem
-                              class={`wts-branch-pr wts-branch-pr-${current().state}`}
-                              title={`#${current().number} · ${ctx.t(
-                                current().state === "draft"
-                                  ? "prs.draft"
-                                  : current().state === "merged"
-                                    ? "pr.merged"
-                                    : "pr.open",
-                              )} · ${current().title}`}
-                              run={() => {
-                                props.onPick?.()
-                                void openFolderPr(props.worktree.directory, current())
-                              }}
-                            >
-                              <ui.Icon
-                                name={current().state === "merged" ? ctx.icons.prMerged : ctx.icons.pr}
-                                size="small"
-                                class="wts-git-icon"
-                              />
-                            </GitItem>
-                          )}
-                        </Show>
-                        <Show when={ctx.stores.branchLine.value.shown && branch(props.worktree.directory)}>
-                          {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
-                        </Show>
-                        <GitLine directory={props.worktree.directory} onPick={props.onPick} />
-                      </span>
-                    </span>
-                  </>
-                }
+        <Show when={props.item()}>
+          {(entry) => {
+            const directory = () => entry().worktree.directory
+            const name = () => branch(directory()) ?? basename(directory())
+            const limit = () => limits[key] ?? sessionStep()
+            const sessions = () => entry().worktree.sessions.filter((session) => !pinnedGlobally(session.id))
+            const pinned = () => sessions().filter((session) => pinnedLocally(session.id))
+            const rest = () => sessions().filter((session) => !pinnedLocally(session.id))
+            const shown = () => {
+              if (search.query().trim()) return [...pinned(), ...rest()]
+              const head = rest().slice(0, limit())
+              const active = rest().find((session, index) => index >= limit() && session.id === activeID())
+              return [...pinned(), ...head, ...(active ? [active] : [])]
+            }
+            const shownIds = createMemo(() => shown().map((session) => session.id))
+            const hidden = () => (search.query().trim() ? 0 : Math.max(0, rest().length - limit()))
+            const unreadCount = () => sessions().filter(unread).length
+            const anyRunning = () => sessions().some((session) => running(session.id))
+            const anyWaiting = () => sessions().some((session) => needsAttention(session.id))
+            return (
+              <div
+                class="wts-worktree"
+                classList={{ "wts-flat": props.flat, "wts-collapsed": collapsed(key) || shownIds().length === 0 }}
               >
-                <ui.Icon name="branch" size="small" />
-                <span class="wts-label">{name()}</span>
-              </Show>
-              <Show when={!props.flat}>
-                <Show when={props.worktree.directory === props.project.canonical}>
-                  <span class="wts-badge" title={ctx.t("root.description")}>
-                    {ctx.t("root")}
+                <div
+                  class="wts-row wts-worktree-row"
+                  // A collapsed folder stands in for the open session it hides.
+                  classList={{
+                    "wts-active": collapsed(key) && sessions().some((session) => session.id === activeID()),
+                  }}
+                  title={directory()}
+                  onContextMenu={(event) => openMenu(event, folderMenu(directory()))}
+                >
+                  <button
+                    type="button"
+                    class="wts-worktree-toggle"
+                    classList={{
+                      "wts-empty": sessions().length === 0,
+                      "wts-unread": unreadCount() > 0,
+                    }}
+                    onClick={() => toggleCollapsed(key)}
+                  >
+                    <Show when={!props.flat}>
+                      <ui.Icon
+                        name={collapsed(key) ? "chevron-right" : "chevron-down"}
+                        size="small"
+                        class="wts-chevron"
+                      />
+                    </Show>
+                    <Show
+                      when={!props.flat}
+                      fallback={
+                        <>
+                          <ui.Icon
+                            name={collapsed(key) || sessions().length === 0 ? "folder" : ctx.icons.folderOpen}
+                            size="small"
+                            class="wts-folder-icon"
+                          />
+                          <span class="wts-stack">
+                            <ScrollingText text={basename(directory())} />
+                            <span class="wts-meta">
+                              <Show
+                                when={
+                                  (ctx.stores.branchLine.value.shown || ctx.stores.gitLine.value.shown) &&
+                                  branchPr(directory())
+                                }
+                              >
+                                {(current) => (
+                                  <GitItem
+                                    class={`wts-branch-pr wts-branch-pr-${current().state}`}
+                                    title={`#${current().number} · ${ctx.t(
+                                      current().state === "draft"
+                                        ? "prs.draft"
+                                        : current().state === "merged"
+                                          ? "pr.merged"
+                                          : "pr.open",
+                                    )} · ${current().title}`}
+                                    run={() => {
+                                      props.onPick?.()
+                                      void openFolderPr(directory(), current())
+                                    }}
+                                  >
+                                    <ui.Icon
+                                      name={current().state === "merged" ? ctx.icons.prMerged : ctx.icons.pr}
+                                      size="small"
+                                      class="wts-git-icon"
+                                    />
+                                  </GitItem>
+                                )}
+                              </Show>
+                              <Show when={ctx.stores.branchLine.value.shown && branch(directory())}>
+                                {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
+                              </Show>
+                              <GitLine directory={directory()} onPick={props.onPick} />
+                            </span>
+                          </span>
+                        </>
+                      }
+                    >
+                      <ui.Icon name="branch" size="small" />
+                      <span class="wts-label">{name()}</span>
+                    </Show>
+                    <Show when={!props.flat}>
+                      <Show when={directory() === entry().project.canonical}>
+                        <span class="wts-badge" title={ctx.t("root.description")}>
+                          {ctx.t("root")}
+                        </span>
+                      </Show>
+                      <span class="wts-muted">{basename(directory())}</span>
+                    </Show>
+                  </button>
+                  <span class="wts-actions">
+                    <button
+                      type="button"
+                      class="wts-add"
+                      aria-label={ctx.t("newSession")}
+                      title={ctx.t("newSession")}
+                      onClick={() => {
+                        pickFolder(directory(), props.onPick)
+                      }}
+                    >
+                      <ui.Icon name="plus" size="small" />
+                    </button>
                   </span>
-                </Show>
-                <span class="wts-muted">{basename(props.worktree.directory)}</span>
-              </Show>
-            </button>
-            <span class="wts-actions">
-              <button
-                type="button"
-                class="wts-add"
-                aria-label={ctx.t("newSession")}
-                title={ctx.t("newSession")}
-                onClick={() => {
-                  pickFolder(props.worktree.directory, props.onPick)
-                }}
-              >
-                <ui.Icon name="plus" size="small" />
-              </button>
-            </span>
-            <span class="wts-folder-status">
-              <Show when={collapsed(key)}>
-                <Switch>
-                  <Match when={anyWaiting()}>
-                    <span class="wts-attention" title={ctx.t("waiting")}>
-                      <ui.Icon name="circle-exclamation" size="small" />
-                    </span>
-                  </Match>
-                  <Match when={anyRunning()}>
-                    <span class="wts-spinner" title={ctx.t("running")} />
-                  </Match>
-                  <Match when={unreadCount() > 0}>
-                    <span class="wts-unread-count" title={ctx.t("unreadCount", { count: unreadCount() })}>
-                      <span class="wts-dot wts-dot-unread" />
-                    </span>
-                  </Match>
-                </Switch>
-              </Show>
-            </span>
-          </div>
-          <Show when={!collapsed(key)}>
-            <For each={shown()}>{(session) => <SessionItem session={session} onPick={props.onPick} />}</For>
-            <Show when={hidden() > 0 || limit() > sessionStep()}>
-              <div class="wts-more">
-                <Show when={hidden() > 0}>
-                  <button type="button" class="wts-more-button" onClick={() => setLimits(key, limit() + sessionStep())}>
-                    {ctx.t("showMore", { count: hidden() })}
-                  </button>
-                </Show>
-                <Show when={limit() > sessionStep()}>
-                  <button type="button" class="wts-more-button" onClick={() => setLimits(key, sessionStep())}>
-                    {ctx.t("showLess")}
-                  </button>
+                  <span class="wts-folder-status">
+                    <Show when={collapsed(key)}>
+                      <Switch>
+                        <Match when={anyWaiting()}>
+                          <span class="wts-attention" title={ctx.t("waiting")}>
+                            <ui.Icon name="circle-exclamation" size="small" />
+                          </span>
+                        </Match>
+                        <Match when={anyRunning()}>
+                          <span class="wts-spinner" title={ctx.t("running")} />
+                        </Match>
+                        <Match when={unreadCount() > 0}>
+                          <span class="wts-unread-count" title={ctx.t("unreadCount", { count: unreadCount() })}>
+                            <span class="wts-dot wts-dot-unread" />
+                          </span>
+                        </Match>
+                      </Switch>
+                    </Show>
+                  </span>
+                </div>
+                <Show when={!collapsed(key)}>
+                  <For each={shownIds()}>{(id) => <SessionItem id={id} onPick={props.onPick} />}</For>
+                  <Show when={hidden() > 0 || limit() > sessionStep()}>
+                    <div class="wts-more">
+                      <Show when={hidden() > 0}>
+                        <button
+                          type="button"
+                          class="wts-more-button"
+                          onClick={() => setLimits(key, limit() + sessionStep())}
+                        >
+                          {ctx.t("showMore", { count: hidden() })}
+                        </button>
+                      </Show>
+                      <Show when={limit() > sessionStep()}>
+                        <button type="button" class="wts-more-button" onClick={() => setLimits(key, sessionStep())}>
+                          {ctx.t("showLess")}
+                        </button>
+                      </Show>
+                    </div>
+                  </Show>
                 </Show>
               </div>
-            </Show>
-          </Show>
-        </div>
+            )
+          }}
+        </Show>
       )
     }
 
@@ -2115,7 +2136,9 @@ export default Plugin.define({
     const flatOf = (list: ProjectGroup[] | undefined) => {
       const recent = ctx.stores.folderOrder.value.by === "recent"
       return (list ?? [])
-        .flatMap((project) => project.worktrees.map((worktree) => ({ project, worktree })))
+        .flatMap((project) =>
+          project.worktrees.map((worktree) => ({ key: `${project.id}\n${worktree.directory}`, project, worktree })),
+        )
         .sort(
           (a, b) =>
             (recent ? b.worktree.updated - a.worktree.updated : 0) ||
@@ -2128,23 +2151,29 @@ export default Plugin.define({
     }
 
     // The left sidebar and the pop-up each keep their own search; components read theirs from SearchContext.
+    // Lists expose stable string keys alongside lookup maps so reloads update rows in place without remounting DOM.
     const makeSearch = (query: () => string, set: (value: string) => void, sidebar: boolean) => {
       const needle = createMemo(() => query().trim().toLowerCase())
       const groups = createMemo(() => groupsFor(needle()))
+      const flatWorktrees = createMemo(() => flatOf(groups()))
+      const recentSessions = createMemo(() =>
+        (groups() ?? [])
+          .flatMap((project) => project.worktrees.flatMap((worktree) => worktree.sessions))
+          .filter((session) => !pinnedGlobally(session.id))
+          .sort((a, b) => b.updated - a.updated),
+      )
+      const globalPins = createMemo(() => pinsFor(needle()))
       return {
         sidebar,
         query,
         set,
         groups,
-        flatWorktrees: createMemo(() => flatOf(groups())),
-        // Every listed session outside the Pinned section, newest activity first, for the flat layout.
-        recentSessions: createMemo(() =>
-          (groups() ?? [])
-            .flatMap((project) => project.worktrees.flatMap((worktree) => worktree.sessions))
-            .filter((session) => !pinnedGlobally(session.id))
-            .sort((a, b) => b.updated - a.updated),
-        ),
-        globalPins: createMemo(() => pinsFor(needle())),
+        projectIds: createMemo(() => (groups() ?? []).map((project) => project.id)),
+        projectById: createMemo(() => new Map((groups() ?? []).map((project) => [project.id, project]))),
+        flatWorktreeKeys: createMemo(() => flatWorktrees().map((item) => item.key)),
+        flatWorktreeByKey: createMemo(() => new Map(flatWorktrees().map((item) => [item.key, item]))),
+        recentSessionIds: createMemo(() => recentSessions().map((session) => session.id)),
+        globalPinIds: createMemo(() => globalPins().map((session) => session.id)),
       }
     }
     const sidebarSearch = makeSearch(query, setQuery, true)
@@ -2224,25 +2253,42 @@ export default Plugin.define({
                   <Show
                     when={props.flat}
                     fallback={
-                      <For each={list()}>
-                        {(project) => (
-                          <div class="wts-project">
-                            <button
-                              type="button"
-                              class="wts-row wts-project-row"
-                              onClick={() => toggleCollapsed(project.id)}
-                            >
-                              <ui.Icon name={collapsed(project.id) ? "chevron-right" : "chevron-down"} size="small" />
-                              <span class="wts-label">{project.name}</span>
-                            </button>
-                            <Show when={!collapsed(project.id)}>
-                              <For each={project.worktrees}>
-                                {(worktree) => (
-                                  <WorktreeNode project={project} worktree={worktree} onPick={props.onPick} />
-                                )}
-                              </For>
-                            </Show>
-                          </div>
+                      <For each={search.projectIds()}>
+                        {(projectID) => (
+                          <Show when={search.projectById().get(projectID)}>
+                            {(project) => (
+                              <div class="wts-project">
+                                <button
+                                  type="button"
+                                  class="wts-row wts-project-row"
+                                  onClick={() => toggleCollapsed(projectID)}
+                                >
+                                  <ui.Icon
+                                    name={collapsed(projectID) ? "chevron-right" : "chevron-down"}
+                                    size="small"
+                                  />
+                                  <span class="wts-label">{project().name}</span>
+                                </button>
+                                <Show when={!collapsed(projectID)}>
+                                  <For each={project().worktrees.map((worktree) => worktree.directory)}>
+                                    {(directory) => (
+                                      <WorktreeNode
+                                        id={`${projectID}\n${directory}`}
+                                        item={() => {
+                                          const current = project()
+                                          const worktree = current.worktrees.find(
+                                            (item) => item.directory === directory,
+                                          )
+                                          return worktree ? { project: current, worktree } : undefined
+                                        }}
+                                        onPick={props.onPick}
+                                      />
+                                    )}
+                                  </For>
+                                </Show>
+                              </div>
+                            )}
+                          </Show>
                         )}
                       </For>
                     }
@@ -2250,16 +2296,21 @@ export default Plugin.define({
                     <Show
                       when={ctx.stores.layout.value.by === "sessions"}
                       fallback={
-                        <For each={search.flatWorktrees()}>
-                          {(item) => (
-                            <WorktreeNode project={item.project} worktree={item.worktree} flat onPick={props.onPick} />
+                        <For each={search.flatWorktreeKeys()}>
+                          {(key) => (
+                            <WorktreeNode
+                              id={key}
+                              item={() => search.flatWorktreeByKey().get(key)}
+                              flat
+                              onPick={props.onPick}
+                            />
                           )}
                         </For>
                       }
                     >
                       <div class="wts-recent">
-                        <For each={search.recentSessions()}>
-                          {(session) => <SessionItem session={session} context onPick={props.onPick} />}
+                        <For each={search.recentSessionIds()}>
+                          {(id) => <SessionItem id={id} context onPick={props.onPick} />}
                         </For>
                       </div>
                     </Show>
@@ -2368,6 +2419,8 @@ export default Plugin.define({
         .sort((a, b) => rank(a) - rank(b) || b.updated - a.updated)
     })
 
+    const activeSessionIds = createMemo(() => activeSessions().map((session) => session.id))
+
     const ActiveList = (props: { onPick?: () => void }) => (
       <div class="wts">
         <div class="wts-search">
@@ -2379,11 +2432,9 @@ export default Plugin.define({
             onInput={setDialogQuery}
           />
         </div>
-        <Show when={activeSessions().length > 0} fallback={<div class="wts-status">{ctx.t("dialog.noActive")}</div>}>
+        <Show when={activeSessionIds().length > 0} fallback={<div class="wts-status">{ctx.t("dialog.noActive")}</div>}>
           <div class="wts-list wts-active-list">
-            <For each={activeSessions()}>
-              {(session) => <SessionItem session={session} context hidePin onPick={props.onPick} />}
-            </For>
+            <For each={activeSessionIds()}>{(id) => <SessionItem id={id} context hidePin onPick={props.onPick} />}</For>
           </div>
         </Show>
       </div>
