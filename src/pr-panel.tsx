@@ -33,10 +33,14 @@ const threadText = (thread: ReviewThread) =>
   ].join("\n\n")
 
 /** A side-panel tab with one pull request: its state and unresolved review threads. */
+export type PrTarget = { repo: string; number: number }
+
 export function createPrPanel(
   ctx: Context,
   deps: {
     rpc: () => Rpc | undefined
+    /** The pull request shown for each session, kept across reloads. */
+    targetOf: (sessionID: string) => PrTarget | undefined
     /** The folder's checked-out branch, if known. */
     branchOf: (directory: string) => string | undefined
     switchBranch: (directory: string) => void
@@ -44,9 +48,9 @@ export function createPrPanel(
 ) {
   const ui = ctx.ui
   const panelKey = `${ctx.id}:pr`
-  const [target, setTarget] = createSignal<{ repo: string; number: number }>()
 
-  function View(props: { directory: string }): JSX.Element {
+  function View(props: { sessionID: string; directory: string }): JSX.Element {
+    const target = () => deps.targetOf(props.sessionID)
     const [result, setResult] = createSignal<PullRequestDetails>()
     const [loading, setLoading] = createSignal(false)
     let root: HTMLDivElement | undefined
@@ -76,7 +80,8 @@ export function createPrPanel(
       }
     }
     createEffect(() => {
-      void target()
+      void target()?.number
+      void target()?.repo
       seen = undefined
       setFresh(new Set<string>())
       setResult(undefined)
@@ -185,8 +190,27 @@ export function createPrPanel(
                   </a>
                 </h2>
                 <div class="wpr-badges">
-                  <span class="wpr-badge" data-kind={pr().draft ? "draft" : "open"}>
-                    {ctx.t(pr().draft ? "prs.draft" : "pr.open")}
+                  <span
+                    class="wpr-badge"
+                    data-kind={
+                      pr().state === "MERGED"
+                        ? "merged"
+                        : pr().state === "CLOSED"
+                          ? "closed"
+                          : pr().draft
+                            ? "draft"
+                            : "open"
+                    }
+                  >
+                    {ctx.t(
+                      pr().state === "MERGED"
+                        ? "pr.merged"
+                        : pr().state === "CLOSED"
+                          ? "pr.closed"
+                          : pr().draft
+                            ? "prs.draft"
+                            : "pr.open",
+                    )}
                   </span>
                   <Show when={reviewLabel(pr())}>
                     {(label) => (
@@ -351,5 +375,5 @@ export function createPrPanel(
     )
   }
 
-  return { View, panelKey, setTarget, target }
+  return { View, panelKey }
 }

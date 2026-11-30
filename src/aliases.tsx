@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js"
 import type { Data } from "@opencode/client/solid"
 import type { Context } from "@opencode/plugin/gui"
 
@@ -384,8 +384,12 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
     const [search, setSearch] = createSignal("")
     const matches = (text: string) => !search().trim() || text.toLowerCase().includes(search().trim().toLowerCase())
     const aliases = () => deps.list().filter((alias) => matches(`${alias.name} ${describe(alias)}`))
+    // The step replaces the focused folder row, and the dialog then moves focus to its first button (Back), so the
+    // search box takes focus once that has settled.
+    let root: HTMLDivElement | undefined
+    onMount(() => requestAnimationFrame(() => root?.querySelector<HTMLInputElement>(".wts-search input")?.focus()))
     return (
-      <div class="wts">
+      <div class="wts" ref={root}>
         <div class="wla-step-head">
           <ui.IconButton
             icon="chevron-left"

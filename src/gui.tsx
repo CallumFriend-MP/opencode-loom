@@ -33,12 +33,24 @@ import { type AliasChoice, createAliases } from "./aliases"
 import { createChangesPanel } from "./changes-panel"
 import { createPrPanel } from "./pr-panel"
 import { LeftSidebarTree } from "./left-sidebar"
-import { type GitBranch, type GitResult, type GitState, Loom, type PullRequest, type PullRequests } from "./rpc"
+import {
+  type BranchPullRequest,
+  type BranchPullRequests,
+  type GitBranch,
+  type GitResult,
+  type GitState,
+  Loom,
+  type PullRequest,
+  type PullRequests,
+} from "./rpc"
 import changes from "./icons/changes.svg?raw"
 import collapseH from "./icons/collapse-h.svg?raw"
 import commit from "./icons/commit.svg?raw"
 import expandH from "./icons/expand-h.svg?raw"
 import folderOpen from "./icons/folder-open.svg?raw"
+import keyboard from "./icons/keyboard.svg?raw"
+import pr from "./icons/pr.svg?raw"
+import prMerged from "./icons/pr-merged.svg?raw"
 import changesCss from "./changes.css?inline"
 import css from "./tree.css?inline"
 
@@ -116,23 +128,85 @@ const MARQUEE_END_PAUSE_MS = 2_000
 // text slides to its end, waits, slides back, waits at the start and repeats; the first slide starts sooner.
 // Set from the plugin's settings; when off, a cut-off name shows its full text as a tooltip instead of scrolling.
 const [marqueeEnabled, setMarqueeEnabled] = createSignal(true)
+const FOLDER_SIZES = [13, 13.5, 14, 14.5, 15, 15.5, 16, 16.5, 17, 17.5, 18] as const
+const [folderFontSize, setFolderFontSize] = createSignal(14)
 const TOOLTIP_DELAY_MS = 500
 
-function ScrollingText(props: { text: string; class?: string }) {
+let measureCtx: CanvasRenderingContext2D | null | undefined
+
+const textWidth = (text: string, font: string, letterSpacing: number) => {
+  if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d")
+  if (!measureCtx) return 0
+  measureCtx.font = font
+  const width = measureCtx.measureText(text).width
+  return letterSpacing && text.length > 1 ? width + letterSpacing * (text.length - 1) : width
+}
+
+const fontOf = (style: CSSStyleDeclaration) =>
+  style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+
+// Character-accurate middle ellipsis so letters are never sliced in half and spaces never hug the ellipsis.
+const middleEllipsis = (text: string, maxWidth: number, font: string, letterSpacing: number) => {
+  if (!text || maxWidth <= 0) return text
+  if (textWidth(text, font, letterSpacing) <= maxWidth) return text
+  const format = (chars: number) => {
+    const left = Math.ceil(chars / 2)
+    const right = Math.floor(chars / 2)
+    const head = text.slice(0, left).trimEnd()
+    const tail = right > 0 ? text.slice(text.length - right).trimStart() : ""
+    return `${head}…${tail}`
+  }
+  let lo = 1
+  let hi = text.length - 1
+  let best = "…"
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const candidate = format(mid)
+    if (textWidth(candidate, font, letterSpacing) <= maxWidth) {
+      best = candidate
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return best
+}
+
+function ScrollingText(props: { text: string; class?: string; ellipsis?: "middle" | "end" }) {
   let outer!: HTMLSpanElement
   let inner!: HTMLSpanElement
-  let head!: HTMLSpanElement
-  let tail!: HTMLSpanElement
   let animation: Animation | undefined
   // The window doesn't show native title tooltips, so a cut-off name that doesn't scroll draws its own.
   let tipTimer: ReturnType<typeof setTimeout> | undefined
   const [tip, setTip] = createSignal<{ x: number; y: number }>()
-  const split = () => Math.ceil(props.text.length / 2)
+  const [display, setDisplay] = createSignal(props.text)
   const scrolls = () => marqueeEnabled() && !matchMedia("(prefers-reduced-motion: reduce)").matches
-  const cutOff = () => head.scrollWidth + tail.scrollWidth > outer.clientWidth
+  const update = () => {
+    if (props.ellipsis === "end") {
+      setDisplay(props.text)
+      return
+    }
+    if (!outer) return
+    const style = getComputedStyle(outer)
+    const room = outer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 1
+    if (room <= 0) {
+      setDisplay(props.text)
+      return
+    }
+    const spacing = parseFloat(style.letterSpacing)
+    setDisplay(middleEllipsis(props.text, room, fontOf(style), Number.isFinite(spacing) ? spacing : 0))
+  }
+  const cutOff = () => (props.ellipsis === "end" ? outer.scrollWidth > outer.clientWidth : display() !== props.text)
+  createEffect(() => {
+    props.text
+    props.ellipsis
+    folderFontSize()
+    update()
+  })
   const showTip = () => {
-    if (scrolls() || !cutOff()) return
+    if (scrolls()) return
     tipTimer = setTimeout(() => {
+      if (scrolls() || !cutOff()) return
       const rect = outer.getBoundingClientRect()
       setTip({ x: rect.left, y: rect.bottom + 4 })
     }, TOOLTIP_DELAY_MS)
@@ -142,14 +216,18 @@ function ScrollingText(props: { text: string; class?: string }) {
     setTip(undefined)
   }
   const start = () => {
+    if (!scrolls()) return
     const style = getComputedStyle(outer)
     const room = outer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-    const distance = head.scrollWidth + tail.scrollWidth - room
-    if (distance <= 0 || !scrolls()) return
+    outer.dataset.scrolling = ""
+    const distance = inner.scrollWidth - room
+    if (distance <= 0) {
+      delete outer.dataset.scrolling
+      return
+    }
     const move = (distance / MARQUEE_PX_PER_SECOND) * 1000
     const total = MARQUEE_START_PAUSE_MS + move * 2 + MARQUEE_END_PAUSE_MS
     const at = (ms: number) => ms / total
-    outer.dataset.scrolling = ""
     animation = inner.animate(
       [
         { transform: "translateX(0)", offset: 0 },
@@ -180,6 +258,17 @@ function ScrollingText(props: { text: string; class?: string }) {
   }
   onMount(() => {
     const row = outer.closest(".wts-row") ?? outer
+    let resize: ResizeObserver | undefined
+    let classes: MutationObserver | undefined
+    if (props.ellipsis !== "end") {
+      resize = new ResizeObserver(update)
+      resize.observe(outer)
+      // Re-measure if unread/active toggles change font-weight without changing box width.
+      classes = new MutationObserver(update)
+      classes.observe(row, { attributes: true, attributeFilter: ["class"] })
+      void document.fonts?.ready.then(update)
+      update()
+    }
     row.addEventListener("mouseenter", start)
     row.addEventListener("mouseleave", stop)
     outer.addEventListener("mouseenter", showTip)
@@ -187,6 +276,8 @@ function ScrollingText(props: { text: string; class?: string }) {
     onCleanup(() => {
       stop()
       hideTip()
+      resize?.disconnect()
+      classes?.disconnect()
       row.removeEventListener("mouseenter", start)
       row.removeEventListener("mouseleave", stop)
       outer.removeEventListener("mouseenter", showTip)
@@ -195,12 +286,7 @@ function ScrollingText(props: { text: string; class?: string }) {
   })
   return (
     <span ref={outer} class={`${props.class ?? "wts-label"} wts-marquee`}>
-      <span ref={head} class="wts-mid-head">
-        {props.text.slice(0, split())}
-      </span>
-      <span class="wts-mid-tail">
-        <span ref={tail}>{props.text.slice(split())}</span>
-      </span>
+      <span class="wts-mid-display">{display()}</span>
       <span ref={inner} class="wts-marquee-text">
         {props.text}
       </span>
@@ -234,6 +320,7 @@ const basename = (path: string) =>
 // The two largest units, e.g. "45s", "1m 05s", "1h 23m", "1d 2h".
 const RUN_GRACE_MS = 2_000
 const RECENT_MODELS = 5
+const PR_TABS_KEPT = 50
 const PRS_STALE_MS = 60_000
 const PRS_REFRESH_MS = 180_000
 // How recently the view may have left a session for its archive event to still count as archiving the open session.
@@ -261,7 +348,7 @@ const relativeTime = (time: number, now: number) => {
 }
 
 export default Plugin.define({
-  icons: { folderOpen, changes, expandH, collapseH, commit },
+  icons: { folderOpen, changes, expandH, collapseH, commit, keyboard, pr, prMerged },
   stores: {
     tree: Store.global(Schema.Struct({ collapsed: Schema.Array(Schema.String) }), { collapsed: [] }),
     left: Store.global(Schema.Struct({ mode: Schema.Literals(["replace", "above", "off"]) }), { mode: "replace" }),
@@ -288,10 +375,19 @@ export default Plugin.define({
       }),
       { list: [] },
     ),
+    // The pull request each session's PR tab shows; the most recent PR_TABS_KEPT sessions are remembered.
+    prTabs: Store.global(
+      Schema.Struct({
+        list: Schema.Array(Schema.Struct({ session: Schema.String, repo: Schema.String, number: Schema.Number })),
+      }),
+      { list: [] },
+    ),
     marquee: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
     layout: Store.global(Schema.Struct({ by: Schema.Literals(["folders", "sessions"]) }), { by: "folders" }),
     branchLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     gitLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    activityTime: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
     folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
     afterArchive: Store.global(Schema.Struct({ go: Schema.Literals(["previous", "next", "stay"]) }), {
       go: "previous",
@@ -386,6 +482,8 @@ export default Plugin.define({
       "pr.markSeen": "Mark as seen",
       "pr.none": "Pick a pull request in the Sessions pop-up's PRs tab.",
       "pr.open": "Open",
+      "pr.merged": "Merged",
+      "pr.closed": "Closed",
       "pr.conflicts": "Conflicts",
       "pr.author": "Author",
       "pr.branches": "Branch",
@@ -446,6 +544,11 @@ export default Plugin.define({
       "settings.gitLine": "Show git counts under folders",
       "settings.gitLineDescription":
         "Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull…, Push… or Changes….",
+      "settings.activityTime": "Show last activity time",
+      "settings.activityTimeDescription":
+        "How long ago each session last ran, in the left sidebar. Always shown in the pop-up.",
+      "settings.folderSize": "Folder name size",
+      "settings.folderSizeDescription": "Text size for folder names in the left sidebar and the pop-up's All tab.",
       "settings.folderOrder": "Folder order",
       "settings.folderOrderDescription":
         "How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the folder whose session last worked first.",
@@ -802,6 +905,65 @@ export default Plugin.define({
       return data.location.vcs.info({ directory })?.branch.current
     }
 
+    const [branchPrs, setBranchPrs] = createSignal<Record<string, BranchPullRequest>>({})
+    let branchPrsDisabled = false
+    let branchPrsGen = 0
+    const branchPairs = createMemo(() =>
+      gitDirectories().flatMap((directory) => {
+        const current = branch(directory)
+        return current ? [{ directory, branch: current }] : []
+      }),
+    )
+    const loadBranchPrs = async (force = false) => {
+      const ref = server()
+      const folders = branchPairs()
+      if (!ref || folders.length === 0) return
+      if (branchPrsDisabled && !force) return
+      const current = ++branchPrsGen
+      try {
+        const result = (await ref.client.rpc(Loom).githubBranchPullRequests({ folders })) as BranchPullRequests
+        if (current !== branchPrsGen) return
+        if (result.status === "missing" || result.status === "logged-out") {
+          branchPrsDisabled = true
+          setBranchPrs({})
+          return
+        }
+        if (result.status === "ok") {
+          branchPrsDisabled = false
+          setBranchPrs(result.prs)
+        }
+      } catch {
+        // The server part may still be loading; the next refresh retries.
+      }
+    }
+    let branchPrTimer: ReturnType<typeof setTimeout> | undefined
+    const scheduleBranchPrs = (force = false) => {
+      clearTimeout(branchPrTimer)
+      branchPrTimer = setTimeout(() => void loadBranchPrs(force), GIT_DEBOUNCE_MS)
+    }
+    createKeyed(
+      () =>
+        branchPairs()
+          .map((item) => `${item.directory}\0${item.branch}`)
+          .join("\n"),
+      () => scheduleBranchPrs(),
+    )
+    const branchPrInterval = setInterval(() => {
+      if (!document.hidden && document.hasFocus()) void loadBranchPrs()
+    }, PRS_REFRESH_MS)
+    onCleanup(() => {
+      clearTimeout(branchPrTimer)
+      clearInterval(branchPrInterval)
+    })
+    const branchPr = (directory: string) => {
+      const current = branchPrs()[directory]
+      return current && current.branch === branch(directory) ? current : undefined
+    }
+
+    const folderMatches = (directory: string, needle: string) =>
+      basename(directory).toLowerCase().includes(needle) ||
+      (ctx.stores.branchLine.value.shown && (branch(directory) ?? "").toLowerCase().includes(needle))
+
     const groupsFor = (needle: string): ProjectGroup[] | undefined => {
       const rows = sessions()
       if (!rows) return undefined
@@ -828,7 +990,7 @@ export default Plugin.define({
       }
 
       for (const row of rows) {
-        if (needle && !row.title.toLowerCase().includes(needle) && !row.directory.toLowerCase().includes(needle)) {
+        if (needle && !row.title.toLowerCase().includes(needle) && !folderMatches(row.directory, needle)) {
           continue
         }
         let project = groups.get(row.projectID)
@@ -859,7 +1021,7 @@ export default Plugin.define({
       if (needle) {
         for (const project of list) {
           project.worktrees = project.worktrees.filter(
-            (worktree) => worktree.sessions.length > 0 || worktree.directory.toLowerCase().includes(needle),
+            (worktree) => worktree.sessions.length > 0 || folderMatches(worktree.directory, needle),
           )
         }
         list = list.filter((project) => project.worktrees.length > 0 || project.name.toLowerCase().includes(needle))
@@ -884,6 +1046,16 @@ export default Plugin.define({
         else draft.collapsed.splice(index, 1)
         return undefined
       })
+    const expandDirectory = (directory: string) => {
+      const suffix = `\n${directory}`
+      if (!ctx.stores.tree.value.collapsed.some((key) => key.endsWith(suffix))) return
+      ctx.stores.tree.update((draft) => {
+        for (let index = draft.collapsed.length - 1; index >= 0; index--) {
+          if (draft.collapsed[index].endsWith(suffix)) draft.collapsed.splice(index, 1)
+        }
+        return undefined
+      })
+    }
 
     // A session counts as running while it or any of its subagents runs, or it has queued prompts, as in the app's own
     // sidebar. Handoffs between a parent and its subagents leave short gaps with nothing running, so a run is only over
@@ -1100,7 +1272,7 @@ export default Plugin.define({
     const leave = (session: SessionRow, plan: ReturnType<typeof leaveTarget>, wasOpen = activeID() === session.id) => {
       if (!wasOpen || plan.stay) return
       if (plan.target) openSession(plan.target)
-      else void newSession(session.directory, session.id)
+      else void newSession(session.directory, { skip: session.id })
     }
 
     // Archives started here move on themselves; others (the app's ⌘⇧S, another window) are caught by the event.
@@ -1190,7 +1362,9 @@ export default Plugin.define({
         .filter((session) => pinnedGlobally(session.id))
         .filter(
           (session) =>
-            !needle || session.title.toLowerCase().includes(needle) || session.directory.toLowerCase().includes(needle),
+            !needle ||
+            session.title.toLowerCase().includes(needle) ||
+            basename(session.directory).toLowerCase().includes(needle),
         )
         .sort((a, b) => b.updated - a.updated)
 
@@ -1343,6 +1517,7 @@ export default Plugin.define({
           scheduleLoad()
           const summary = gitSummary(input.action, done, input.target)
           if (done.ok) {
+            scheduleBranchPrs(true)
             handle?.close()
             ctx.toast.show({ variant: "success", title: summary, description })
             return
@@ -1507,33 +1682,65 @@ export default Plugin.define({
       )
     }
     const openSession = (id: string) => ctx.tabs.open({ server: SERVER, id }, { focus: true })
+    // Tracks sessions created solely to open the Git changes panel, so their collapsed folders stay collapsed.
+    const changesCreating = new Map<string, number>()
+    const changesSessions = new Set<string>()
+    createKeyed(
+      () => server()?.data,
+      (data) => {
+        onCleanup(
+          data.on("session.created", (event) => {
+            if (event.data.parentID) return
+            const directory = event.data.location.directory
+            if (!directory) return
+            if (changesSessions.has(event.data.sessionID) || (changesCreating.get(directory) ?? 0) > 0) return
+            expandDirectory(directory)
+          }),
+        )
+      },
+    )
+
     // A draft from ctx.layout.draft runs in the app's default workspace (usually the main checkout), not the
     // directory it was opened from, so the session is created up front in the folder itself. An unused session
     // already in the folder is reopened instead, so repeated clicks don't pile up empty sessions.
-    const newSession = async (directory: string, skip?: string) => {
+    const newSession = async (directory: string, options?: { skip?: string; keepCollapsed?: boolean }) => {
       const ref = server()
       if (!ref) return
       const unused = (sessions() ?? [])
-        .filter((session) => session.directory === directory && session.empty && session.id !== skip)
+        .filter((session) => session.directory === directory && session.empty && session.id !== options?.skip)
         .sort((a, b) => b.updated - a.updated)[0]
       if (unused) {
+        if (!options?.keepCollapsed) expandDirectory(directory)
         ctx.tabs.open({ server: SERVER, id: unused.id }, { focus: true })
         return unused.id
       }
+      if (options?.keepCollapsed) changesCreating.set(directory, (changesCreating.get(directory) ?? 0) + 1)
       try {
         const created = await ref.client.session.create({
           location: { directory },
         })
+        if (options?.keepCollapsed) {
+          changesSessions.add(created.id)
+          setTimeout(() => changesSessions.delete(created.id), 5000)
+        } else {
+          expandDirectory(directory)
+        }
         ctx.tabs.open({ server: SERVER, id: created.id }, { focus: true })
         scheduleLoad()
         return created.id
       } catch {
         ctx.toast.show({ variant: "error", title: ctx.t("newSession.failed") })
+      } finally {
+        if (options?.keepCollapsed) {
+          const left = (changesCreating.get(directory) ?? 1) - 1
+          if (left > 0) changesCreating.set(directory, left)
+          else changesCreating.delete(directory)
+        }
       }
     }
 
     // The Changes panel belongs to the routed session, so this routes to a session first: the given one, or for a
-    // folder an unused session there, else a new one.
+    // folder the current session when it belongs to that folder, else an unused or new session there.
     const gitChanges = createChangesPanel(ctx, {
       rpc: gitRpc,
       switchBranch: (directory) => void switchBranch(directory),
@@ -1551,7 +1758,13 @@ export default Plugin.define({
       },
     })
     const showChanges = async (target: { sessionID: string } | { directory: string }) => {
-      const sessionID = "sessionID" in target ? target.sessionID : await newSession(target.directory)
+      const current = ctx.sessions.current()
+      const sessionID =
+        "sessionID" in target
+          ? target.sessionID
+          : current?.directory === target.directory
+            ? current.id
+            : await newSession(target.directory, { keepCollapsed: true })
       if (!sessionID) return
       if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
       whenRouted(sessionID, () => {
@@ -1564,6 +1777,15 @@ export default Plugin.define({
     const [limits, setLimits] = createStore<Record<string, number>>({})
     const sessionStep = () => ctx.stores.perFolder.value.count
     createEffect(() => setMarqueeEnabled(ctx.stores.marquee.value.enabled))
+    createEffect(() => {
+      const px = ctx.stores.folderSize.value.px
+      setFolderFontSize(px)
+      const style = document.documentElement.style
+      style.setProperty("--wts-folder-size", `${px}px`)
+      style.setProperty("--wts-folder-tracking", px > 13 ? `${(-0.005 * (px - 13)).toFixed(3)}em` : "0")
+      style.setProperty("--wts-folder-icon-top", `${Math.max(0.5, (px * 1.25 - 14) / 2).toFixed(1)}px`)
+      style.setProperty("--wts-folder-line-height", `${Math.max(16, Math.round(px * 1.25))}px`)
+    })
 
     const SessionItem = (props: {
       session: SessionRow
@@ -1571,71 +1793,76 @@ export default Plugin.define({
       context?: boolean
       hidePin?: boolean
       onPick?: () => void
-    }) => (
-      <button
-        type="button"
-        class="wts-row wts-session-row"
-        classList={{
-          "wts-active": activeID() === props.session.id,
-          "wts-unread": unread(props.session),
-        }}
-        title={props.session.title}
-        onClick={() => {
-          props.onPick?.()
-          openSession(props.session.id)
-        }}
-        onContextMenu={(event) => openMenu(event, sessionMenu(props.session))}
-      >
-        <Show when={!props.hidePin && (pinnedLocally(props.session.id) || pinnedGlobally(props.session.id))}>
-          <ui.Icon name="pin" size="small" class="wts-pin" />
-        </Show>
-        <ScrollingText text={props.session.title} />
-        <span
-          class="wts-add wts-archive"
-          role="button"
-          tabIndex={0}
-          aria-label={ctx.t("archive")}
-          title={ctx.t("archive")}
-          onClick={(event) => {
-            event.stopPropagation()
-            void archive(props.session)
+    }) => {
+      const search = useContext(SearchContext)
+      return (
+        <button
+          type="button"
+          class="wts-row wts-session-row"
+          classList={{
+            "wts-active": activeID() === props.session.id,
+            "wts-unread": unread(props.session),
           }}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") return
-            event.preventDefault()
-            event.stopPropagation()
-            void archive(props.session)
+          title={props.session.title}
+          onClick={() => {
+            props.onPick?.()
+            openSession(props.session.id)
           }}
+          onContextMenu={(event) => openMenu(event, sessionMenu(props.session))}
         >
-          <ui.Icon name="archive" size="small" />
-        </span>
-        <Show when={props.context}>
-          <span class="wts-muted wts-context" title={branch(props.session.directory) ?? props.session.directory}>
-            {basename(props.session.directory)}
+          <Show when={!props.hidePin && (pinnedLocally(props.session.id) || pinnedGlobally(props.session.id))}>
+            <ui.Icon name="pin" size="small" class="wts-pin" />
+          </Show>
+          <ScrollingText text={props.session.title} ellipsis="end" />
+          <span
+            class="wts-add wts-archive"
+            role="button"
+            tabIndex={0}
+            aria-label={ctx.t("archive")}
+            title={ctx.t("archive")}
+            onClick={(event) => {
+              event.stopPropagation()
+              void archive(props.session)
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return
+              event.preventDefault()
+              event.stopPropagation()
+              void archive(props.session)
+            }}
+          >
+            <ui.Icon name="archive" size="small" />
           </span>
-        </Show>
-        <Switch
-          fallback={
-            <span class="wts-muted">
-              {props.folder ? basename(props.session.directory) : relativeTime(props.session.updated, now())}
+          <Show when={props.context}>
+            <span class="wts-muted wts-context" title={branch(props.session.directory) ?? props.session.directory}>
+              {basename(props.session.directory)}
             </span>
-          }
-        >
-          <Match when={needsAttention(props.session.id)}>
-            <span class="wts-attention" title={ctx.t("waiting")}>
-              <ui.Icon name="circle-exclamation" size="small" />
-            </span>
-          </Match>
-          <Match when={running(props.session.id)}>
-            <Show when={elapsed(props.session)}>{(time) => <span class="wts-muted wts-elapsed">{time()}</span>}</Show>
-            <span class="wts-spinner" title={ctx.t("running")} />
-          </Match>
-          <Match when={unread(props.session)}>
-            <span class="wts-dot wts-dot-unread" />
-          </Match>
-        </Switch>
-      </button>
-    )
+          </Show>
+          <Switch
+            fallback={
+              <Show when={props.folder || !search.sidebar || ctx.stores.activityTime.value.shown}>
+                <span class="wts-muted">
+                  {props.folder ? basename(props.session.directory) : relativeTime(props.session.updated, now())}
+                </span>
+              </Show>
+            }
+          >
+            <Match when={needsAttention(props.session.id)}>
+              <span class="wts-attention" title={ctx.t("waiting")}>
+                <ui.Icon name="circle-exclamation" size="small" />
+              </span>
+            </Match>
+            <Match when={running(props.session.id)}>
+              <Show when={elapsed(props.session)}>{(time) => <span class="wts-muted wts-elapsed">{time()}</span>}</Show>
+              <span class="wts-spinner" title={ctx.t("running")} />
+            </Match>
+            <Match when={unread(props.session)}>
+              <span class="wts-dot wts-dot-unread" />
+            </Match>
+          </Switch>
+        </button>
+      )
+    }
 
     const PinnedSection = (props: { onPick?: () => void }) => {
       const search = useContext(SearchContext)
@@ -1652,7 +1879,7 @@ export default Plugin.define({
     }
 
     // The counts sit inside the folder's toggle button, so they are spans acting as buttons rather than nested buttons.
-    const GitItem = (props: { title: string; run: () => void; children: JSX.Element }) => {
+    const GitItem = (props: { title: string; class?: string; run: () => void; children: JSX.Element }) => {
       const activate = (event: Event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -1660,7 +1887,7 @@ export default Plugin.define({
       }
       return (
         <span
-          class="wts-git-item"
+          class={props.class ? `wts-git-item ${props.class}` : "wts-git-item"}
           role="button"
           tabIndex={0}
           title={props.title}
@@ -1745,7 +1972,10 @@ export default Plugin.define({
       const anyRunning = () => sessions().some((session) => running(session.id))
       const anyWaiting = () => sessions().some((session) => needsAttention(session.id))
       return (
-        <div class="wts-worktree" classList={{ "wts-flat": props.flat }}>
+        <div
+          class="wts-worktree"
+          classList={{ "wts-flat": props.flat, "wts-collapsed": collapsed(key) || shown().length === 0 }}
+        >
           <div
             class="wts-row wts-worktree-row"
             // A collapsed folder stands in for the open session it hides.
@@ -1777,6 +2007,35 @@ export default Plugin.define({
                     <span class="wts-stack">
                       <ScrollingText text={basename(props.worktree.directory)} />
                       <span class="wts-meta">
+                        <Show
+                          when={
+                            (ctx.stores.branchLine.value.shown || ctx.stores.gitLine.value.shown) &&
+                            branchPr(props.worktree.directory)
+                          }
+                        >
+                          {(current) => (
+                            <GitItem
+                              class={`wts-branch-pr wts-branch-pr-${current().state}`}
+                              title={`#${current().number} · ${ctx.t(
+                                current().state === "draft"
+                                  ? "prs.draft"
+                                  : current().state === "merged"
+                                    ? "pr.merged"
+                                    : "pr.open",
+                              )} · ${current().title}`}
+                              run={() => {
+                                props.onPick?.()
+                                void openFolderPr(props.worktree.directory, current())
+                              }}
+                            >
+                              <ui.Icon
+                                name={current().state === "merged" ? ctx.icons.prMerged : ctx.icons.pr}
+                                size="small"
+                                class="wts-git-icon"
+                              />
+                            </GitItem>
+                          )}
+                        </Show>
                         <Show when={ctx.stores.branchLine.value.shown && branch(props.worktree.directory)}>
                           {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
                         </Show>
@@ -1869,10 +2128,11 @@ export default Plugin.define({
     }
 
     // The left sidebar and the pop-up each keep their own search; components read theirs from SearchContext.
-    const makeSearch = (query: () => string, set: (value: string) => void) => {
+    const makeSearch = (query: () => string, set: (value: string) => void, sidebar: boolean) => {
       const needle = createMemo(() => query().trim().toLowerCase())
       const groups = createMemo(() => groupsFor(needle()))
       return {
+        sidebar,
         query,
         set,
         groups,
@@ -1887,12 +2147,45 @@ export default Plugin.define({
         globalPins: createMemo(() => pinsFor(needle())),
       }
     }
-    const sidebarSearch = makeSearch(query, setQuery)
-    const dialogSearch = makeSearch(dialogQuery, setDialogQuery)
+    const sidebarSearch = makeSearch(query, setQuery, true)
+    const dialogSearch = makeSearch(dialogQuery, setDialogQuery, false)
     const SearchContext = createContext(sidebarSearch)
 
     const Tree = (props: { flat?: boolean; onPick?: () => void }) => {
       const search = useContext(SearchContext)
+      let scrollTimer: ReturnType<typeof setTimeout> | undefined
+      onCleanup(() => clearTimeout(scrollTimer))
+      const syncFade = (element: HTMLElement) => {
+        element.toggleAttribute("data-fade-top", element.scrollTop > 2)
+        element.toggleAttribute("data-fade-bottom", element.scrollTop + element.clientHeight < element.scrollHeight - 2)
+      }
+      const bindList = (element: HTMLDivElement) => {
+        let frame = 0
+        const schedule = () => {
+          if (frame) return
+          frame = requestAnimationFrame(() => {
+            frame = 0
+            syncFade(element)
+          })
+        }
+        const resize = new ResizeObserver(schedule)
+        resize.observe(element)
+        const mutations = new MutationObserver(schedule)
+        mutations.observe(element, { childList: true, subtree: true })
+        schedule()
+        onCleanup(() => {
+          cancelAnimationFrame(frame)
+          resize.disconnect()
+          mutations.disconnect()
+        })
+      }
+      const onScroll = (event: Event) => {
+        const element = event.currentTarget as HTMLElement
+        syncFade(element)
+        element.dataset.scrolling = ""
+        clearTimeout(scrollTimer)
+        scrollTimer = setTimeout(() => delete element.dataset.scrolling, 700)
+      }
       return (
         <div class="wts">
           <div class="wts-search">
@@ -1926,7 +2219,7 @@ export default Plugin.define({
           >
             {(list) => (
               <Show when={list().length > 0} fallback={<div class="wts-status">{ctx.t("empty")}</div>}>
-                <div class="wts-list">
+                <div class="wts-list" ref={bindList} onScroll={onScroll}>
                   <PinnedSection onPick={props.onPick} />
                   <Show
                     when={props.flat}
@@ -1992,24 +2285,30 @@ export default Plugin.define({
       list: (input) => (input.open.includes("changes") ? [changesTab] : []),
       render: (props) => <gitChanges.View directory={props.session.directory} />,
     })
+    const setPrTarget = (session: string, target: { repo: string; number: number }) =>
+      ctx.stores.prTabs.update((draft) => {
+        const index = draft.list.findIndex((item) => item.session === session)
+        if (index !== -1) draft.list.splice(index, 1)
+        draft.list.push({ session, ...target })
+        if (draft.list.length > PR_TABS_KEPT) draft.list.splice(0, draft.list.length - PR_TABS_KEPT)
+        return undefined
+      })
+    const prTargetOf = (sessionID: string) => ctx.stores.prTabs.value.list.find((item) => item.session === sessionID)
     const prPanel = createPrPanel(ctx, {
       rpc: gitRpc,
+      targetOf: prTargetOf,
       branchOf: (directory) => branch(directory),
       switchBranch: (directory) => void switchBranch(directory),
     })
-    const prTab: PanelTab = {
-      id: "pr",
-      get title() {
-        const pr = prPanel.target()
-        return pr ? `#${pr.number}` : ctx.t("pr.title")
-      },
-      closable: "compact",
-    }
     ctx.add(Panel, {
       id: "pr",
       region: "side",
-      list: (input) => (input.open.includes("pr") ? [prTab] : []),
-      render: (props) => <prPanel.View directory={props.session.directory} />,
+      list: (input) => {
+        if (!input.open.includes("pr")) return []
+        const pr = prTargetOf(input.session.id)
+        return [{ id: "pr", title: pr ? `#${pr.number}` : ctx.t("pr.title"), closable: "compact" } satisfies PanelTab]
+      },
+      render: (props) => <prPanel.View sessionID={props.session.id} directory={props.session.directory} />,
     })
 
     ctx.add(MenuItem, (): MenuItem => {
@@ -2062,7 +2361,9 @@ export default Plugin.define({
         .filter((session) => rank(session) < 3)
         .filter(
           (session) =>
-            !needle || session.title.toLowerCase().includes(needle) || session.directory.toLowerCase().includes(needle),
+            !needle ||
+            session.title.toLowerCase().includes(needle) ||
+            basename(session.directory).toLowerCase().includes(needle),
         )
         .sort((a, b) => rank(a) - rank(b) || b.updated - a.updated)
     })
@@ -2095,12 +2396,7 @@ export default Plugin.define({
       for (const row of sessions() ?? [])
         latest.set(row.directory, Math.max(latest.get(row.directory) ?? 0, row.updated))
       return gitDirectories()
-        .filter(
-          (directory) =>
-            !needle ||
-            directory.toLowerCase().includes(needle) ||
-            (branch(directory) ?? "").toLowerCase().includes(needle),
-        )
+        .filter((directory) => !needle || folderMatches(directory, needle))
         .sort(
           (a, b) =>
             (latest.get(b) ?? 0) - (latest.get(a) ?? 0) ||
@@ -2223,6 +2519,7 @@ export default Plugin.define({
       try {
         setPrs((await rpc.githubPullRequests({ directories: gitDirectories() })) as PullRequests)
         setPrsLoadedAt(Date.now())
+        scheduleBranchPrs(true)
       } catch (cause) {
         setPrs({ status: "error", message: String(cause), repos: [], folders: {}, prs: [] })
       } finally {
@@ -2249,13 +2546,27 @@ export default Plugin.define({
     // Like Changes…, the PR opens in a new (or unused) session in its folder: the one checked out on the PR's branch,
     // else the repo's root folder. Without a local folder, it falls back to the open session.
     const openPr = async (pr: PullRequest) => {
-      prPanel.setTarget({ repo: pr.repo, number: pr.number })
       dialog?.close()
       const folders = prs()?.folders[pr.repo] ?? []
       const root = projects().find((project) => folders.includes(project.canonical))?.canonical
       const folder = folders.find((item) => gitStates()[item]?.branch === pr.branch) ?? root ?? folders[0]
       const sessionID = folder ? await newSession(folder) : ctx.sessions.current()?.id
       if (!sessionID) return
+      setPrTarget(sessionID, { repo: pr.repo, number: pr.number })
+      if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
+      whenRouted(sessionID, () => {
+        const session = ctx.sessions.current()
+        if (session) ctx.layout.open(prPanel.panelKey, session)
+      })
+    }
+
+    // Clicking a folder's PR icon opens the PR panel on the current session when it belongs to that folder,
+    // otherwise starts (or reuses an empty) session in that folder.
+    const openFolderPr = async (directory: string, pr: BranchPullRequest) => {
+      const current = ctx.sessions.current()
+      const sessionID = current?.directory === directory ? current.id : await newSession(directory)
+      if (!sessionID) return
+      setPrTarget(sessionID, { repo: pr.repo, number: pr.number })
       if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
       whenRouted(sessionID, () => {
         const session = ctx.sessions.current()
@@ -2324,7 +2635,7 @@ export default Plugin.define({
                     onClick={() => void openPr(pr)}
                   >
                     <span class="wts-stack">
-                      <ScrollingText text={pr.title} />
+                      <ScrollingText text={pr.title} ellipsis="end" />
                       <span class="wts-subtext wts-pr-line">
                         <span>
                           {pr.repo.split("/").pop()} #{pr.number}
@@ -2397,7 +2708,7 @@ export default Plugin.define({
           </div>
         }
       >
-        <ui.IconButton icon="keyboard" size="small" variant="ghost-muted" label={ctx.t("hints.title")} />
+        <ui.IconButton icon={ctx.icons.keyboard} size="small" variant="ghost-muted" label={ctx.t("hints.title")} />
       </ui.Tooltip>
     )
 
@@ -2615,6 +2926,18 @@ export default Plugin.define({
           keywords: "git counts pull push changes ahead behind folder loom",
         },
         {
+          id: "activity-time",
+          title: ctx.t("settings.activityTime"),
+          description: ctx.t("settings.activityTimeDescription"),
+          keywords: "last activity time age updated timestamp sidebar show hide loom",
+        },
+        {
+          id: "folder-size",
+          title: ctx.t("settings.folderSize"),
+          description: ctx.t("settings.folderSizeDescription"),
+          keywords: "folder name font size text larger smaller sidebar loom",
+        },
+        {
           id: "folder-order",
           title: ctx.t("settings.folderOrder"),
           description: ctx.t("settings.folderOrderDescription"),
@@ -2715,6 +3038,33 @@ export default Plugin.define({
                 hideLabel
                 checked={ctx.stores.gitLine.value.shown}
                 onChange={(shown) => ctx.stores.gitLine.set({ shown })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="activity-time"
+              title={ctx.t("settings.activityTime")}
+              description={ctx.t("settings.activityTimeDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.activityTime")}
+                hideLabel
+                checked={ctx.stores.activityTime.value.shown}
+                onChange={(shown) => ctx.stores.activityTime.set({ shown })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="folder-size"
+              title={ctx.t("settings.folderSize")}
+              description={ctx.t("settings.folderSizeDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.folderSize")}
+                options={FOLDER_SIZES.map((px) => ({
+                  value: String(px),
+                  label: `${px}px`,
+                }))}
+                value={String(ctx.stores.folderSize.value.px)}
+                onChange={(value) => ctx.stores.folderSize.set({ px: Number(value) })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow

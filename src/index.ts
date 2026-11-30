@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import { isAbsolute } from "node:path"
 import { Plugin } from "@opencode/plugin"
-import { pullRequestDetails, pullRequests } from "./github"
+import { branchPullRequests, pullRequestDetails, pullRequests } from "./github"
 import { branchCommits, fileDiff, listChanges, rangeFiles, revert, stage, unstage } from "./changes"
 import { type DiffMode, type GitBranch, type GitResult, type GitState, Loom } from "./rpc"
 
@@ -73,7 +73,8 @@ const FETCH_PERIOD_MS = 180_000
 const MIN_FETCH_PERIOD_MS = 60_000
 const FETCH_TIMEOUT_MS = 60_000
 // Fetch failures that mean credentials, not the network; fetching that repo stops until a manual pull or push succeeds.
-const AUTH_FAILURE = /permission denied|authentication failed|could not read (username|password)|host key verification failed|terminal prompts disabled/i
+const AUTH_FAILURE =
+  /permission denied|authentication failed|could not read (username|password)|host key verification failed|terminal prompts disabled/i
 
 const commonDirs = new Map<string, string>()
 const commonDir = async (directory: string) => {
@@ -108,7 +109,10 @@ export default Plugin.define({
     const queues = new Map<string, Promise<unknown>>()
     const queued = <T>(directory: string, task: () => Promise<T>): Promise<T> => {
       const next = (queues.get(directory) ?? Promise.resolve()).then(task, task)
-      queues.set(directory, next.catch(() => undefined))
+      queues.set(
+        directory,
+        next.catch(() => undefined),
+      )
       return next
     }
     const mutate = (directory: string, task: () => Promise<GitResult>) =>
@@ -148,7 +152,11 @@ export default Plugin.define({
             ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%00%(worktreepath)", "refs/heads"],
             context.signal,
           ),
-          capture(directory, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"], context.signal),
+          capture(
+            directory,
+            ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"],
+            context.signal,
+          ),
         ])
         const branches: GitBranch[] = []
         for (const line of (locals ?? "").split("\n")) {
@@ -234,6 +242,11 @@ export default Plugin.define({
       githubPullRequests: (input) => {
         const { directories } = input as { directories: string[] }
         return pullRequests(directories.filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES))
+      },
+
+      githubBranchPullRequests: (input) => {
+        const { folders } = input as { folders: { directory: string; branch: string }[] }
+        return branchPullRequests(folders.filter((item) => isAbsolute(item.directory)).slice(0, MAX_DIRECTORIES))
       },
 
       // Fetches the repositories behind these folders that are due; returns the folders whose repo fetched.

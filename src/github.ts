@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import type { PullRequest, PullRequestDetails, PullRequests } from "./rpc"
+import type { BranchPullRequest, BranchPullRequests, PullRequest, PullRequestDetails, PullRequests } from "./rpc"
 
 const TIMEOUT_MS = 30_000
 const MAX_PRS = 50
@@ -215,4 +215,107 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       threads,
     },
   }
+}
+
+type BranchPrNode = {
+  number: number
+  title: string
+  url: string
+  state: "OPEN" | "MERGED" | "CLOSED"
+  isDraft: boolean
+  updatedAt: string
+}
+
+/**
+ * Open, draft or merged pull requests matching each folder's checked-out branch, batched into one GraphQL call.
+ * Default branches and closed PRs are ignored; an open PR takes precedence over an older merged PR on the same branch.
+ */
+export async function branchPullRequests(
+  folders: readonly { directory: string; branch: string }[],
+): Promise<BranchPullRequests> {
+  const byRepo = new Map<string, Map<string, string[]>>()
+  for (const item of folders) {
+    if (!item.branch) continue
+    const repo = await repoOf(item.directory)
+    if (!repo) continue
+    let branches = byRepo.get(repo)
+    if (!branches) {
+      branches = new Map()
+      byRepo.set(repo, branches)
+    }
+    const dirs = branches.get(item.branch)
+    if (dirs) dirs.push(item.directory)
+    else branches.set(item.branch, [item.directory])
+  }
+  if (byRepo.size === 0) return { status: "ok", prs: {} }
+
+  const repoEntries = [...byRepo.entries()]
+  const blocks: string[] = []
+  const meta: {
+    alias: string
+    repo: string
+    branches: { alias: string; branch: string; directories: string[] }[]
+  }[] = []
+
+  for (let i = 0; i < repoEntries.length; i++) {
+    const [repo, branchMap] = repoEntries[i]
+    const [owner, name] = repo.split("/")
+    if (!owner || !name) continue
+    const alias = `r${i}`
+    const branchEntries: { alias: string; branch: string; directories: string[] }[] = []
+    const fields: string[] = ["defaultBranchRef { name }"]
+    let j = 0
+    for (const [branch, directories] of branchMap) {
+      const bAlias = `b${j++}`
+      branchEntries.push({ alias: bAlias, branch, directories })
+      fields.push(
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { number title url state isDraft updatedAt } }`,
+      )
+    }
+    blocks.push(
+      `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields.join(" ")} }`,
+    )
+    meta.push({ alias, repo, branches: branchEntries })
+  }
+  if (blocks.length === 0) return { status: "ok", prs: {} }
+
+  const query = `query { ${blocks.join(" ")} }`
+  const output = await run("gh", ["api", "graphql", "-f", `query=${query}`])
+  if (output.code === "ENOENT") return { status: "missing", prs: {} }
+  if (output.code !== 0) {
+    const message = `${output.stderr}\n${output.stdout}`.trim()
+    const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
+    return { status: loggedOut ? "logged-out" : "error", prs: {} }
+  }
+
+  const data = (JSON.parse(output.stdout) as { data?: Record<string, Record<string, any> | null> }).data ?? {}
+  const prs: Record<string, BranchPullRequest> = {}
+  for (const entry of meta) {
+    const repoData = data[entry.alias]
+    if (!repoData) continue
+    const defaultBranch = repoData.defaultBranchRef?.name as string | undefined
+    for (const item of entry.branches) {
+      if (defaultBranch && item.branch === defaultBranch) continue
+      const nodes = ((repoData[item.alias]?.nodes ?? []) as Partial<BranchPrNode>[]).filter(
+        (node): node is BranchPrNode =>
+          typeof node?.number === "number" && (node.state === "OPEN" || node.state === "MERGED"),
+      )
+      if (nodes.length === 0) continue
+      nodes.sort((a, b) => {
+        const rank = (node: BranchPrNode) => (node.state === "OPEN" ? 0 : 1)
+        return rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+      })
+      const best = nodes[0]
+      const pr: BranchPullRequest = {
+        repo: entry.repo,
+        branch: item.branch,
+        number: best.number,
+        title: best.title,
+        url: best.url,
+        state: best.state === "MERGED" ? "merged" : best.isDraft ? "draft" : "open",
+      }
+      for (const directory of item.directories) prs[directory] = pr
+    }
+  }
+  return { status: "ok", prs }
 }

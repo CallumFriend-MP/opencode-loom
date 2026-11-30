@@ -42,8 +42,56 @@
   padding: 0 0 10px;
 }
 
+/* Pull the sidebar scrollbar flush to the right inset (3px), show its thumb only while scrolling, and softly fade overflowing edges. */
 .wts-left .wts-list {
-  padding: 0 0 12px;
+  --wts-fade-top: 0px;
+  --wts-fade-bottom: 0px;
+  margin-right: -3px;
+  padding: 0 1px 12px 0;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--wts-fade-top),
+    #000 calc(100% - var(--wts-fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--wts-fade-top),
+    #000 calc(100% - var(--wts-fade-bottom)),
+    transparent 100%
+  );
+}
+
+.wts-left .wts-list[data-fade-top] {
+  --wts-fade-top: 20px;
+}
+
+.wts-left .wts-list[data-fade-bottom] {
+  --wts-fade-bottom: 32px;
+}
+
+.wts-left .wts-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.wts-left .wts-list::-webkit-scrollbar-thumb,
+.wts-left .wts-list:hover::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+}
+
+.wts-left .wts-list[data-scrolling]::-webkit-scrollbar-thumb,
+.wts-left .wts-list[data-scrolling]:hover::-webkit-scrollbar-thumb,
+.wts-left .wts-list::-webkit-scrollbar-thumb:active {
+  background-color: var(--v2-border-border-muted, color-mix(in srgb, currentColor 28%, transparent));
+}
+
+.wts-left .wts-list[data-scrolling]::-webkit-scrollbar-thumb:hover {
+  background-color: var(--v2-border-border-strong, color-mix(in srgb, currentColor 45%, transparent));
 }
 
 .wts-git-run {
@@ -273,7 +321,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 500;
+  font-weight: 580;
   text-align: left;
   cursor: pointer;
 }
@@ -287,7 +335,20 @@
 }
 
 .wts-session-row {
-  padding-left: 42px;
+  min-height: 26px;
+  padding: 2px 8px 2px 42px;
+}
+
+.wts-session-row .wts-label {
+  opacity: 0.72;
+}
+
+.wts-session-row:hover .wts-label,
+.wts-session-row:focus-within .wts-label,
+.wts-session-row[data-wts-highlight] .wts-label,
+.wts-session-row.wts-active .wts-label,
+.wts-session-row.wts-unread .wts-label {
+  opacity: 1;
 }
 
 /* The folder icon and the spinner or dot line up with the folder name; branch and git lines sit below it. */
@@ -296,12 +357,23 @@
   align-items: flex-start;
 }
 
+.wts-flat .wts-worktree-row .wts-stack > :first-child {
+  font-size: var(--wts-folder-size, 14px);
+  letter-spacing: var(--wts-folder-tracking, -0.005em);
+}
+
 .wts-flat .wts-folder-icon {
-  margin-top: 0.5px;
+  margin-top: var(--wts-folder-icon-top, 1.8px);
+  opacity: 0.6;
+}
+
+.wts-flat .wts-worktree-row:hover .wts-folder-icon,
+.wts-flat .wts-worktree-row:focus-within .wts-folder-icon {
+  opacity: 0.85;
 }
 
 .wts-flat .wts-folder-status {
-  height: 16px;
+  height: var(--wts-folder-line-height, 18px);
   align-items: center;
 }
 
@@ -309,13 +381,14 @@
    branch and git line keep their full width. While it shows, only the name line makes room for it. */
 .wts-flat .wts-worktree-row {
   position: relative;
+  padding: 5px 8px;
 }
 
 .wts-flat .wts-actions {
   position: absolute;
-  top: 4px;
+  top: 5px;
   right: 8px;
-  height: 16px;
+  height: var(--wts-folder-line-height, 18px);
   margin-right: 0;
 }
 
@@ -328,28 +401,70 @@
 .wts-flat .wts-folder-status,
 .wts-flat .wts-folder-status:not(:empty) {
   position: absolute;
-  top: 4px;
+  top: 5px;
   right: 8px;
-  height: 16px;
+  height: var(--wts-folder-line-height, 18px);
   margin-right: 0;
+}
+
+/* When a folder has neither branch nor git counts, center its single line vertically. */
+.wts-flat .wts-worktree-row:has(.wts-meta:empty),
+.wts-flat .wts-worktree-row:has(.wts-meta:empty) .wts-worktree-toggle {
+  align-items: center;
+}
+
+.wts-flat .wts-worktree-row:has(.wts-meta:empty) .wts-folder-icon {
+  margin-top: 0;
+}
+
+/* Without git counts on the second line, center + and the status marker vertically and clear the branch line too. */
+.wts-flat .wts-worktree-row:not(:has(.wts-git)) .wts-actions,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)) .wts-folder-status {
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)) .wts-stack > :first-child,
 .wts-flat .wts-worktree-row:hover .wts-stack > :first-child,
-.wts-flat .wts-worktree-row:focus-within .wts-stack > :first-child {
+.wts-flat .wts-worktree-row:focus-within .wts-stack > :first-child,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)):has(.wts-folder-status:not(:empty)) .wts-meta,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)):hover .wts-meta,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)):focus-within .wts-meta {
   margin-right: 20px;
 }
 
-.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)):is(:hover, :focus-within) .wts-stack > :first-child {
+.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)):is(:hover, :focus-within) .wts-stack > :first-child,
+.wts-flat
+  .wts-worktree-row:not(:has(.wts-git)):has(.wts-folder-status:not(:empty)):is(:hover, :focus-within)
+  .wts-meta {
   margin-right: 40px;
 }
 
+.wts-worktree.wts-flat + .wts-worktree.wts-flat {
+  margin-top: 10px;
+}
+
+.wts-worktree.wts-flat.wts-collapsed + .wts-worktree.wts-flat {
+  margin-top: 3px;
+}
+
+/* Align folder names, branches, sessions, and Show more on a single 28px text rail (8px padding + 14px icon + 6px gap). */
 .wts-flat .wts-session-row {
-  padding-left: 30px;
+  position: relative;
+  padding-left: 28px;
+}
+
+/* Keep folder-pinned titles aligned with unpinned titles by placing a 12px pin directly under the folder icon. */
+.wts-flat .wts-session-row .wts-pin {
+  position: absolute;
+  left: 9px;
+  width: 12px;
+  height: 12px;
+  opacity: 0.42;
 }
 
 .wts-flat .wts-more {
-  padding-left: 22px;
+  padding-left: 20px;
 }
 
 .wts-more {
@@ -365,8 +480,8 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
-  opacity: 0.55;
+  font-size: 11.5px;
+  opacity: 0.45;
   cursor: pointer;
 }
 
@@ -385,6 +500,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  row-gap: 2px;
   min-width: 0;
   line-height: 1.25;
 }
@@ -398,10 +514,10 @@
   opacity: 0.5;
 }
 
-/* The git counts stay on the branch's line while both fit; otherwise the counts wrap below as one group. */
+/* Keep git counts flush right on the branch line so they align under +, truncating the branch when narrow. */
 .wts-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   column-gap: 8px;
   min-width: 0;
@@ -416,15 +532,24 @@
   max-width: 100%;
 }
 
+.wts-meta .wts-branch {
+  flex: 1;
+}
+
 .wts-meta .wts-git {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.wts-branch + .wts-git {
+  margin-left: auto;
 }
 
 .wts-git {
   display: flex;
   align-items: center;
   gap: 8px;
+  overflow: visible;
   font-variant-numeric: tabular-nums;
 }
 
@@ -457,6 +582,34 @@
   margin-right: -1px;
 }
 
+.wts-branch-pr {
+  flex-shrink: 0;
+  margin: -2px -8px -2px -3px;
+  padding: 1px 2px;
+}
+
+.wts-branch-pr .wts-git-icon {
+  margin-right: 0;
+}
+
+.wts-branch-pr-draft {
+  color: var(--v2-text-text-muted, currentColor);
+  opacity: 0.65;
+}
+
+.wts-branch-pr-draft:hover,
+.wts-branch-pr-draft:focus-visible {
+  opacity: 1;
+}
+
+.wts-branch-pr-open {
+  color: var(--v2-state-fg-success, var(--syntax-diff-add, #3fb950));
+}
+
+.wts-branch-pr-merged {
+  color: #a371f7;
+}
+
 .wts-git-down {
   transform: rotate(180deg);
 }
@@ -469,32 +622,16 @@
   white-space: nowrap;
 }
 
-/* Middle ellipsis: the first half ends in an ellipsis and the second half is clipped from its start, so both ends of
-   the text stay visible. Both halves shrink together once the text overflows. */
 .wts-marquee {
-  display: flex;
+  display: block;
+}
+
+.wts-marquee[data-scrolling] {
   text-overflow: clip;
 }
 
-.wts-mid-head {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.wts-mid-display {
   white-space: pre;
-}
-
-.wts-mid-tail {
-  display: flex;
-  flex: 0 1 auto;
-  justify-content: flex-end;
-  min-width: 0;
-  overflow: hidden;
-  white-space: pre;
-}
-
-.wts-mid-tail > span {
-  flex-shrink: 0;
 }
 
 .wts-marquee-text {
@@ -502,8 +639,7 @@
   white-space: pre;
 }
 
-.wts-marquee[data-scrolling] .wts-mid-head,
-.wts-marquee[data-scrolling] .wts-mid-tail {
+.wts-marquee[data-scrolling] .wts-mid-display {
   display: none;
 }
 
@@ -600,14 +736,28 @@
 }
 
 .wts-pinned {
+  position: relative;
   margin-bottom: 10px;
+  padding-bottom: 10px;
+}
+
+.wts-pinned::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 1px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .wts-section-label {
-  padding: 4px 8px;
-  font-size: 12px;
+  padding: 4px 8px 3px;
+  font-size: 10.5px;
   font-weight: 600;
-  opacity: 0.65;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.45;
 }
 
 .wts-recent .wts-session-row,
@@ -819,7 +969,6 @@
   flex: 1;
 }
 
-
 .wla-models {
   display: flex;
   flex: 1;
@@ -930,7 +1079,6 @@
 .wla-model[aria-selected="true"] {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
-
 
 .wla-note {
   padding: 12px 8px;
@@ -1133,6 +1281,11 @@
   background: color-mix(in srgb, #3fb950 22%, transparent);
 }
 
+.wpr-badge[data-kind="merged"] {
+  background: color-mix(in srgb, #a371f7 24%, transparent);
+}
+
+.wpr-badge[data-kind="closed"],
 .wpr-badge[data-review="CHANGES_REQUESTED"],
 .wpr-badge[data-checks="FAILURE"],
 .wpr-badge[data-checks="ERROR"],

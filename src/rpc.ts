@@ -73,6 +73,21 @@ export type PullRequests = {
   prs: PullRequest[]
 }
 
+/** The open, draft or merged pull request for a folder's checked-out branch (closed PRs are ignored). */
+export type BranchPullRequest = {
+  repo: string
+  branch: string
+  number: number
+  title: string
+  url: string
+  state: "draft" | "open" | "merged"
+}
+
+export type BranchPullRequests = {
+  status: "ok" | "missing" | "logged-out" | "error"
+  prs: Record<string, BranchPullRequest>
+}
+
 export type ReviewThread = {
   /** GraphQL node id, for resolving the thread. */
   id: string
@@ -284,7 +299,12 @@ export const Loom = Rpc.define({
         required: ["directory", "from", "to"],
         additionalProperties: false,
       },
-      output: { type: "object", properties: { files: CHANGED_FILES }, required: ["files"], additionalProperties: false },
+      output: {
+        type: "object",
+        properties: { files: CHANGED_FILES },
+        required: ["files"],
+        additionalProperties: false,
+      },
     },
     githubPullRequest: {
       input: {
@@ -356,6 +376,48 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
     },
+    githubBranchPullRequests: {
+      input: {
+        type: "object",
+        properties: {
+          folders: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { directory, branch: { type: "string" } },
+              required: ["directory", "branch"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["folders"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "missing", "logged-out", "error"] },
+          prs: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              properties: {
+                repo: { type: "string" },
+                branch: { type: "string" },
+                number: { type: "number" },
+                title: { type: "string" },
+                url: { type: "string" },
+                state: { type: "string", enum: ["draft", "open", "merged"] },
+              },
+              required: ["repo", "branch", "number", "title", "url", "state"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["status", "prs"],
+        additionalProperties: false,
+      },
+    },
     gitFetch: {
       input: {
         type: "object",
@@ -402,11 +464,21 @@ export const Loom = Rpc.define({
       output: result,
     },
     gitPull: {
-      input: { type: "object", properties: { directory, runID }, required: ["directory", "runID"], additionalProperties: false },
+      input: {
+        type: "object",
+        properties: { directory, runID },
+        required: ["directory", "runID"],
+        additionalProperties: false,
+      },
       output: result,
     },
     gitPush: {
-      input: { type: "object", properties: { directory, runID }, required: ["directory", "runID"], additionalProperties: false },
+      input: {
+        type: "object",
+        properties: { directory, runID },
+        required: ["directory", "runID"],
+        additionalProperties: false,
+      },
       output: result,
     },
     gitSwitch: {
