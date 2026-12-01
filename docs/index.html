@@ -1632,8 +1632,8 @@ setInterval(() => {
 const PR = {
   notice: true, seenAll: false, busy: false,
   threads: [
-    { id: 1, loc: 'src/refunds/limits.ts:42', isNew: true, comments: [
-      { who: 'maya', age: '2m', body: 'Should the cap come from the merchant’s settings instead of <code>DEFAULT_CAP</code>? Enterprise merchants negotiate their own limits.' },
+    { id: 1, loc: 'src/refunds/limits.ts:42', later: true, comments: [
+      { who: 'maya', age: 'now', isNew: true, body: 'Should the cap come from the merchant’s settings instead of <code>DEFAULT_CAP</code>? Enterprise merchants negotiate their own limits.' },
     ] },
     { id: 2, loc: 'src/refunds/api.ts:17', outdated: true, comments: [
       { who: 'dev-lee', age: '1h', body: '<code>POST /refunds</code> needs an <code>Idempotency-Key</code>. A retried request shouldn’t create a second refund.' },
@@ -1646,9 +1646,11 @@ const PR = {
 }
 const prPanel = $('#pr-panel')
 const prConvo = $('#pr-convo')
-function prNewCount() { return PR.threads.filter(t => !t.done).reduce((n, t) => n + (t.isNew ? 1 : 0) + t.comments.filter(c => c.isNew).length, 0) }
+const prVisible = () => PR.threads.filter(t => !t.later)
+const threadNew = t => t.comments.every(c => c.isNew)
+function prNewCount() { return prVisible().filter(t => !t.done).reduce((n, t) => n + t.comments.filter(c => c.isNew).length, 0) }
 function paintPR() {
-  const open = PR.threads.filter(t => !t.done)
+  const open = prVisible().filter(t => !t.done)
   const nn = prNewCount()
   let h = `<div class="repo">acme/checkout-api #481<button type="button" class="ibtn" data-pr-refresh data-tip="Refresh">${ic('refresh')}</button></div>
     <h4><a href="#prs" data-tip="Open on GitHub" style="text-decoration:none">feat(refunds): support partial refunds</a></h4>
@@ -1658,9 +1660,9 @@ function paintPR() {
     <div class="psec"><div class="psec-h">Unresolved comments <span class="cnt">${open.length}</span>${nn ? `<span class="cnt b">${nn} new</span>` : ''}
       <span class="end">${nn ? `<button type="button" class="gbtn" data-pr-seen>Mark as seen</button>` : ''}${open.length > 1 ? `<button type="button" class="gbtn" data-pr-fix="all" data-tip="Ask the agent to fix every unresolved thread, push, reply on each and resolve them" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix all</button><button type="button" class="gbtn" data-pr-ask="all" data-tip="Send every unresolved thread to the agent and ask it to assess each and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent about all</button>` : ''}</span></div>`
   if (!open.length) h += `<div class="used" style="padding:8px 0">No unresolved review threads.</div>`
-  PR.threads.forEach(t => {
+  prVisible().forEach(t => {
     if (t.done && !t.fading) return
-    h += `<div class="thr ${t.isNew ? 'new' : ''} ${t.fading ? 'done' : ''}"><div class="thr-h"><span class="loc">${t.loc}</span>${t.isNew ? '<span class="pb b">New thread</span>' : ''}${t.outdated ? '<span class="pb">Outdated</span>' : ''}
+    h += `<div class="thr ${threadNew(t) ? 'new' : ''} ${t.fading ? 'done' : ''}"><div class="thr-h"><span class="loc">${t.loc}</span>${threadNew(t) ? '<span class="pb b">New thread</span>' : ''}${t.outdated ? '<span class="pb">Outdated</span>' : ''}
       <button type="button" class="gbtn" data-pr-fix="${t.id}" data-tip="Ask the agent to fix this, push, reply on the thread and resolve it" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix</button><button type="button" class="gbtn" data-pr-ask="${t.id}" data-tip="Send this thread to the agent and ask it to assess the comment and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent</button></div>`
     t.comments.forEach(c => { h += `<div class="cmt-b ${c.isNew ? 'nr' : ''}"><span class="who">${c.who}</span><span class="age">${c.age}</span>${c.isNew ? ' <span class="pb b">New</span>' : ''}<p>${c.body}</p></div>` })
     h += `</div>`
@@ -1721,22 +1723,22 @@ async function runFix(ids) {
 }
 prPanel.addEventListener('click', e => {
   const q = s => e.target.closest(s)
-  const open = PR.threads.filter(t => !t.done).map(t => t.id)
+  const open = prVisible().filter(t => !t.done).map(t => t.id)
   if (q('[data-pr-switch]')) { if (PR.busy) return; PR.notice = false; paintPR(); return toast('Switched to feat/partial-refunds') }
-  if (q('[data-pr-seen]')) { PR.threads.forEach(t => { t.isNew = false; t.comments.forEach(c => c.isNew = false) }); return paintPR() }
+  if (q('[data-pr-seen]')) { PR.threads.forEach(t => t.comments.forEach(c => c.isNew = false)); return paintPR() }
   if (q('[data-pr-refresh]')) return toast('Checked GitHub. Nothing new.')
   const f = q('[data-pr-fix]'); if (f && !PR.busy) return runFix(f.dataset.prFix === 'all' ? open : [+f.dataset.prFix])
   const a = q('[data-pr-ask]'); if (a && !PR.busy) return runAsk(a.dataset.prAsk === 'all' ? open : [+a.dataset.prAsk])
 })
-// A reply arrives while the panel is on screen, the way the 30-second check would find it.
+// Nothing is new when the PR opens; a later check brings a new thread and a new reply, as the 30-second poll would.
 let replyQueued = false
 new IntersectionObserver((es, ob) => {
   if (!es.some(x => x.isIntersecting) || replyQueued) return
   replyQueued = true; ob.disconnect()
   setTimeout(() => {
+    PR.threads.find(x => x.id === 1).later = false
     const t = PR.threads.find(x => x.id === 2)
-    if (t.done) return
-    t.comments.push({ who: 'dev-lee', age: 'now', isNew: true, body: 'Thanks. Can a reused key with a different body return <code>409</code>?' })
+    if (!t.done) t.comments.push({ who: 'dev-lee', age: 'now', isNew: true, body: 'Thanks. Can a reused key with a different body return <code>409</code>?' })
     paintPR()
   }, reduced ? 1500 : 6000)
 }, { threshold: .4 }).observe(prPanel)
