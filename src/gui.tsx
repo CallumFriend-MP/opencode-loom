@@ -730,6 +730,9 @@ export default Plugin.define({
       "changes.expandDown": "Show more lines below",
       "changes.expandUp": "Show more lines above",
       "changes.revert": "Discard changes",
+      "changes.explain": "Explain",
+      "changes.explainPrompt":
+        "Explain the changes in this file: what changed, why it matters, and any edge cases or risks to watch for. Don't make any code changes.",
       "changes.revertAll": "Discard all changes",
       "changes.revertFolder": "Discard changes in this folder",
       "changes.revertOne": "Discard changes in {{file}}?",
@@ -2426,7 +2429,7 @@ export default Plugin.define({
       id: "changes",
       region: "side",
       list: (input) => (input.open.includes("changes") ? [changesTab] : []),
-      render: (props) => <gitChanges.View directory={props.session.directory} />,
+      render: (props) => <gitChanges.View sessionID={props.session.id} directory={props.session.directory} />,
     })
     const setPrTarget = (session: string, target: { repo: string; number: number }) =>
       ctx.stores.prTabs.update((draft) => {

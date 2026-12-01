@@ -18,25 +18,106 @@ type WorkMode = (typeof MODES)[number]
 type CommitView = "all" | string
 const MODE_ICONS = { unstaged: "file-document", staged: "checklist", all: "sessions-stack" } as const
 const EXPAND_STEP = 20
-const EXTENSION_BADGES: Record<string, { label: string; color: string }> = {
-  ts: { label: "TS", color: "#3178c6" },
-  tsx: { label: "TS", color: "#3178c6" },
-  js: { label: "JS", color: "#d6b500" },
-  jsx: { label: "JS", color: "#d6b500" },
-  mjs: { label: "JS", color: "#d6b500" },
-  json: { label: "{}", color: "#d6a100" },
-  md: { label: "M↓", color: "#7aa2f7" },
-  css: { label: "#", color: "#5e8bde" },
-  scss: { label: "#", color: "#cd6799" },
-  yml: { label: "Y", color: "#cb4b16" },
-  yaml: { label: "Y", color: "#cb4b16" },
-  sh: { label: "$", color: "#89a35c" },
-  sql: { label: "Q", color: "#e38c00" },
-  tsp: { label: "TP", color: "#6c8ebf" },
+type FileBadge = { label: string; color: string }
+
+const TEST_COLOR = "#e37933"
+
+// Follows VS Code / Cursor's Seti palette, with orange for test files and dedicated colors for common configs/languages.
+const EXTENSION_BADGES: Record<string, FileBadge> = {
+  ts: { label: "TS", color: "#519aba" },
+  mts: { label: "TS", color: "#519aba" },
+  cts: { label: "TS", color: "#519aba" },
+  tsx: { label: "TS", color: "#519aba" },
+  js: { label: "JS", color: "#cbcb41" },
+  mjs: { label: "JS", color: "#cbcb41" },
+  cjs: { label: "JS", color: "#cbcb41" },
+  jsx: { label: "JS", color: "#519aba" },
+  json: { label: "{}", color: "#cbcb41" },
+  jsonc: { label: "{}", color: "#cbcb41" },
+  json5: { label: "{}", color: "#cbcb41" },
+  md: { label: "M↓", color: "#519aba" },
+  mdx: { label: "M↓", color: "#519aba" },
+  html: { label: "<>", color: "#e37933" },
+  htm: { label: "<>", color: "#e37933" },
+  xml: { label: "<>", color: "#e37933" },
+  css: { label: "#", color: "#519aba" },
+  scss: { label: "#", color: "#f55385" },
+  sass: { label: "#", color: "#f55385" },
+  less: { label: "#", color: "#519aba" },
+  svg: { label: "SV", color: "#a074c4" },
+  png: { label: "IM", color: "#a074c4" },
+  jpg: { label: "IM", color: "#a074c4" },
+  jpeg: { label: "IM", color: "#a074c4" },
+  gif: { label: "IM", color: "#a074c4" },
+  webp: { label: "IM", color: "#a074c4" },
+  ico: { label: "IM", color: "#a074c4" },
+  yml: { label: "Y", color: "#a074c4" },
+  yaml: { label: "Y", color: "#a074c4" },
+  toml: { label: "CF", color: "#6d8086" },
+  ini: { label: "CF", color: "#6d8086" },
+  env: { label: "EN", color: "#cbcb41" },
+  sh: { label: "$", color: "#8dc149" },
+  bash: { label: "$", color: "#8dc149" },
+  zsh: { label: "$", color: "#8dc149" },
+  fish: { label: "$", color: "#8dc149" },
+  sql: { label: "Q", color: "#f55385" },
+  prisma: { label: "PR", color: "#519aba" },
+  graphql: { label: "GQ", color: "#f55385" },
+  gql: { label: "GQ", color: "#f55385" },
+  tsp: { label: "TP", color: "#519aba" },
+  py: { label: "PY", color: "#519aba" },
+  go: { label: "GO", color: "#519aba" },
+  rs: { label: "RS", color: "#e37933" },
+  rb: { label: "RB", color: "#cc3e44" },
+  java: { label: "JV", color: "#cc3e44" },
+  kt: { label: "KT", color: "#e37933" },
+  kts: { label: "KT", color: "#e37933" },
+  swift: { label: "SW", color: "#e37933" },
+  php: { label: "PH", color: "#a074c4" },
+  c: { label: "C", color: "#519aba" },
+  h: { label: "H", color: "#a074c4" },
+  cpp: { label: "C+", color: "#519aba" },
+  cc: { label: "C+", color: "#519aba" },
+  cxx: { label: "C+", color: "#519aba" },
+  hpp: { label: "H+", color: "#a074c4" },
+  cs: { label: "C#", color: "#8dc149" },
+  vue: { label: "VU", color: "#8dc149" },
+  svelte: { label: "SV", color: "#cc3e44" },
+  tf: { label: "TF", color: "#a074c4" },
+  tfvars: { label: "TF", color: "#a074c4" },
+  proto: { label: "PB", color: "#519aba" },
+  dockerfile: { label: "DK", color: "#519aba" },
+  lock: { label: "LK", color: "#6d8086" },
+  lockb: { label: "LK", color: "#6d8086" },
 }
 
-const badgeOf = (path: string) =>
-  EXTENSION_BADGES[path.split(".").pop()?.toLowerCase() ?? ""] ?? { label: "·", color: "currentColor" }
+const isTestFile = (name: string) =>
+  /\.(test|spec)\.[cm]?[jt]sx?$/.test(name) ||
+  /_test\.(go|py|rs)$/.test(name) ||
+  /^test_.*\.py$/.test(name) ||
+  /_spec\.rb$/.test(name) ||
+  /(?:test|spec)\.(java|kt|swift)$/.test(name)
+
+const badgeOf = (path: string): FileBadge => {
+  const name = (path.split("/").pop() ?? path).toLowerCase()
+  if (name === "dockerfile" || name.startsWith("dockerfile.")) return { label: "DK", color: "#519aba" }
+  if (name === "makefile" || name === "gnumakefile") return { label: "MK", color: "#e37933" }
+  if (name === "package.json") return { label: "{}", color: "#8dc149" }
+  if (name === "package-lock.json" || name === "pnpm-lock.yaml" || name === "yarn.lock")
+    return { label: "LK", color: "#6d8086" }
+  if (name === "tsconfig.json" || (name.startsWith("tsconfig.") && name.endsWith(".json")))
+    return { label: "{}", color: "#519aba" }
+  if (name === ".gitignore" || name === ".gitattributes" || name === ".gitmodules")
+    return { label: "G", color: "#6d8086" }
+  if (name === ".env" || name.startsWith(".env.")) return { label: "EN", color: "#cbcb41" }
+  if (name === "license" || name.startsWith("license.") || name === "copying") return { label: "LC", color: "#cbcb41" }
+
+  const ext = name.includes(".") ? (name.split(".").pop() ?? "") : ""
+  const base = EXTENSION_BADGES[ext] ?? { label: "·", color: "currentColor" }
+  if (isTestFile(name)) return { label: base.label, color: TEST_COLOR }
+  if (/\.stories\.[cm]?[jt]sx?$/.test(name)) return { label: base.label, color: "#f55385" }
+  return base
+}
 
 const basename = (path: string) => path.split("/").pop() ?? path
 
@@ -150,24 +231,41 @@ export type ChangesPanelDeps = {
 
 export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
   const ui = ctx.ui
-  const [expanded, setExpanded] = createSignal(false)
-  let restoreWidth: number | undefined
-
   const panelKey = `${ctx.id}:changes`
 
-  // Hides the conversation through the app's markup (see tree.css); without that markup, widens the panel instead.
-  const toggleExpanded = () => {
-    const next = !expanded()
-    setExpanded(next)
-    const supported = !!document.querySelector('[data-pane-row] > [data-slot="session-chat-panel"]')
-    if (supported) return
-    if (next) {
+  function View(props: { sessionID: string; directory: string }): JSX.Element {
+    const [expanded, setExpanded] = createSignal(false)
+    let restoreWidth: number | undefined
+    const visible = () => {
+      const current = ctx.sessions.current()
+      return !!current && current.id === props.sessionID && ctx.layout.state(panelKey, current) === "visible"
+    }
+    const collapse = () => {
+      if (!expanded()) return
+      setExpanded(false)
+      if (restoreWidth !== undefined) {
+        ctx.layout.side.resize(panelKey, restoreWidth)
+        restoreWidth = undefined
+      }
+    }
+    // Hides the conversation through the app's markup (see changes.css); without that markup, widens the panel instead.
+    const toggleExpanded = () => {
+      if (expanded()) {
+        collapse()
+        return
+      }
+      setExpanded(true)
+      const supported = !!document.querySelector('[data-pane-row] > [data-slot="session-chat-panel"]')
+      if (supported) return
       restoreWidth = ctx.layout.side.width(panelKey)
       ctx.layout.side.resize(panelKey, 4_000)
-    } else if (restoreWidth !== undefined) ctx.layout.side.resize(panelKey, restoreWidth)
-  }
+    }
+    // Never leave the conversation hidden after switching sessions, switching side-panel tabs, or closing the panel.
+    createEffect(() => {
+      if (!visible()) collapse()
+    })
+    onCleanup(collapse)
 
-  function View(props: { directory: string }): JSX.Element {
     const [workMode, setWorkMode] = createSignal<WorkMode>("unstaged")
     const [commitView, setCommitView] = createSignal<CommitView>()
     const mode = (): DiffMode => (commitView() ? "range" : workMode())
@@ -260,7 +358,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       void loadCommits()
     })
     const poll = setInterval(() => {
-      if (!document.hidden) void load()
+      if (!document.hidden && visible()) void load()
     }, POLL_MS)
     onCleanup(() => clearInterval(poll))
     createEffect(() => {
@@ -275,8 +373,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const files = () => (commitView() ? rangeFiles.files : changes.files)
     const visibleFiles = createMemo(() => {
+      const currentMode = mode()
       const needle = query().trim().toLowerCase()
-      return files().filter((file) => !needle || file.path.toLowerCase().includes(needle))
+      return files().filter(
+        (file) => inMode(file, currentMode) && (!needle || file.path.toLowerCase().includes(needle)),
+      )
     })
     // Rebuilt only when the set of listed paths changes; counts and staging update in place.
     const tree = createMemo(() => buildTree(visibleFiles()), undefined, {
@@ -293,7 +394,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           { added: 0, deleted: 0 },
         )
 
-    const listed = createMemo(() => filesUnder(tree()).filter((file) => inMode(file, mode())))
+    const listed = createMemo(() => filesUnder(tree()))
     const [collapsedFiles, setCollapsedFiles] = createStore<Record<string, boolean>>({})
     // Below NARROW_WIDTH the file list is dropped so the diffs keep the full width.
     const [narrow, setNarrow] = createSignal(false)
@@ -455,6 +556,37 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       setMenuOpen(false)
     }
 
+    const composer = () => ctx.screen.current()?.composer
+    const canExplain = () => !!composer()?.delivery() && !!composer()?.quotable()
+    const explainScope = (file: ChangedFile) => {
+      const currentRange = range()
+      if (currentRange) {
+        const commit = viewedCommit()
+        const label = commit ? `Commit ${commit.sha.slice(0, 8)} (${commit.subject})` : "Branch commits"
+        return `${label} · ${file.path} (git diff ${currentRange.from}..${currentRange.to} -- ${file.path})`
+      }
+      const currentMode = workMode()
+      if (currentMode === "staged") return `Staged changes · ${file.path} (git diff --cached -- ${file.path})`
+      if (currentMode === "all") return `Uncommitted changes · ${file.path} (git diff HEAD -- ${file.path})`
+      return file.unstaged === "?"
+        ? `New untracked file · ${file.path}`
+        : `Unstaged changes · ${file.path} (git diff -- ${file.path})`
+    }
+    const explain = (file: ChangedFile) => {
+      const target = composer()
+      if (!target) return
+      collapse()
+      const commentID = `${ctx.id}:explain-${Date.now()}`
+      target.attach({
+        type: "quote",
+        commentID,
+        text: explainScope(file),
+        comment: ctx.t("changes.explainPrompt"),
+        source: { label: basename(file.path), icon: "file-document", subject: file.path },
+      })
+      target.send(commentID)
+    }
+
     function TreeRows(rowProps: { node: TreeNode; depth: number }) {
       return (
         <>
@@ -506,7 +638,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               return (
                 <div
                   class="wcp-row wcp-file"
-                  classList={{ "wcp-selected": selected() === file.path, "wcp-dim": !inMode(file, mode()) }}
+                  classList={{ "wcp-selected": selected() === file.path }}
                   style={{ "padding-left": `${8 + rowProps.depth * 12 + 14}px` }}
                   title={file.path}
                   onClick={() => reveal(file.path)}
@@ -554,7 +686,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         ref={observeWidth}
         class="wcp"
         classList={{ "wcp-busy": busy() }}
-        data-expanded={expanded() ? "" : undefined}
+        data-expanded={expanded() && visible() ? "" : undefined}
       >
         <div class="wcp-bar">
           <div class="wcp-mode">
@@ -773,8 +905,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                               <span class="wcp-deleted">−{counts().deleted}</span>
                             </Show>
                             <span class="wcp-spacer" />
-                            <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
-                              <span onClick={(event) => event.stopPropagation()}>
+                            <span class="wcp-head-actions" onClick={(event) => event.stopPropagation()}>
+                              <ui.Button
+                                size="small"
+                                variant="ghost"
+                                disabled={!canExplain()}
+                                onClick={() => explain(file)}
+                              >
+                                {ctx.t("changes.explain")}
+                              </ui.Button>
+                              <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
                                 <ui.Tooltip value={ctx.t("changes.revert")}>
                                   <ui.IconButton
                                     icon="arrow-undo-down"
@@ -784,8 +924,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                     onClick={() => void revert([file])}
                                   />
                                 </ui.Tooltip>
-                              </span>
-                            </Show>
+                              </Show>
+                            </span>
                           </div>
                           <Show when={!collapsedFiles[file.path]}>
                             <DiffBody
@@ -1044,5 +1184,5 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     )
   }
 
-  return { View, expanded, panelKey }
+  return { View, panelKey }
 }

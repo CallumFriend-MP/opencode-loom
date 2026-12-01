@@ -464,6 +464,13 @@
   white-space: nowrap;
 }
 
+.wcp-head-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
 .wcp-file-body {
   overflow-x: auto;
 }
