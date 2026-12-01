@@ -229,6 +229,7 @@ footer img { display: block; height: 20px; }
 .fold.no-git.has-st:hover .meta { margin-right: 40px; }
 .meta { display: flex; align-items: center; column-gap: 8px; font-size: 11px; min-width: 0; font-weight: 400; }
 .br { flex: 1; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.meta .br, .meta .counts { opacity: .6; }
 [data-mq][data-scrolling] { text-overflow: clip; }
 .mq-in { display: inline-block; white-space: pre; }
 .prico { display: flex; flex: none; margin: -2px -8px -2px -3px; padding: 1px 2px; border: 1px solid transparent; border-radius: 4px; }
@@ -237,7 +238,7 @@ footer img { display: block; height: 20px; }
 .prico.open { color: var(--green); }
 .prico.merged { color: var(--purple); }
 .prico.draft { color: var(--mut); opacity: .65; }
-.counts { margin-left: auto; display: flex; gap: 8px; flex: none; opacity: .5; }
+.counts { margin-left: auto; display: flex; gap: 8px; flex: none; }
 .chip { display: inline-flex; align-items: center; gap: 0; margin: -1px -4px; padding: 0 3px; border: 1px solid transparent; border-radius: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .chip:hover { border-color: color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); }
 .chip:active { background: color-mix(in srgb, currentColor 22%, transparent); }
@@ -248,7 +249,7 @@ footer img { display: block; height: 20px; }
 .more button:hover { opacity: .85; background: color-mix(in srgb, currentColor 7%, transparent); }
 .pinned { margin-bottom: 10px; padding-bottom: 10px; position: relative; }
 .pinned::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 1px; background: color-mix(in srgb, currentColor 10%, transparent); }
-.slabel { padding: 4px 8px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; opacity: .45; }
+.slabel { padding: 4px 8px 3px; font-size: 11px; font-weight: 500; letter-spacing: normal; opacity: .45; }
 .fr { font-size: 11px; opacity: .5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; flex: none; }
 .fr.ctx { max-width: 35%; }
 
@@ -922,7 +923,7 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div>
         <div class="cmp-h"><b>With Loom</b><span>By worktree</span></div>
         <div class="app" id="cmp-tree" style="padding:0"></div>
-        <p class="cmp-foot">Each session sits under its worktree and branch. Important ones stay pinned, and the one waiting for you stands out.</p>
+        <p class="cmp-foot">Each session sits under its worktree and branch. Important ones stay pinned, and the one waiting for you stands out. <a href="sidebar-playground.html">Compare branch contrast and the Pinned heading in the sidebar playground</a>.</p>
       </div>
     </div>
     </div>

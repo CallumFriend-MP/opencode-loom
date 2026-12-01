@@ -10,6 +10,8 @@ Loom is a plugin for OpenCode Desktop that replaces its session list. OpenCode s
 
 ## Sidebar
 
+The [sidebar playground](https://koskokos2.github.io/opencode-loom/sidebar-playground.html) opens with Loom’s current typography: branch names and git counts are brighter than activity times, and the Pinned heading is in sentence case. Switch either detail back to its earlier style or try six other design experiments. To use it locally, open `docs/sidebar-playground.html`.
+
 - **See which agent needs you.** Each session shows its state. A collapsed folder shows its most urgent marker: waiting first, then running, then unread.
 
   | Marker | Means |
