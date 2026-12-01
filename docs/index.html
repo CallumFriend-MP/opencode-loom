@@ -306,6 +306,36 @@ footer img { display: block; height: 20px; }
 .sw .row { min-height: 26px; padding: 3px 8px; }
 .sw .dis { opacity: .4; }
 
+/* changes highlights mini3 shots */
+.ch-card { width: 100%; border-radius: 10px; border: 1px solid var(--bd); background: var(--bg); box-shadow: var(--elev); overflow: hidden; text-align: left; }
+.ch-card .fh { position: static; height: 30px; padding: 0 8px; font-size: 11.5px; box-shadow: none; }
+.ch-card .fh .expl { height: 20px; padding: 0 6px; font-size: 10.5px; }
+.ch-card .dl { font-size: 10.5px; line-height: 19px; }
+.ch-card .dl .ln { width: 28px; padding-right: 5px; }
+.ch-card .dl .sg { width: 13px; }
+.ch-card .dl code { padding-right: 6px; }
+.ch-card .fbody { border-bottom: 0; padding: 3px 0 4px; }
+.ch-card .fbody.cp-split .dl .ln { width: 22px; padding-right: 4px; }
+.ch-card .fbody.cp-split .dl .sg { width: 11px; }
+.ch-card .gap { min-height: 20px; font-size: 10px; }
+.ch-card .gap .ar { width: 22px; }
+.ch-card .gap .lbl { padding: 0 7px; }
+.ch-chat { border-top: 1px solid var(--bd); background: var(--l1); padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+.ch-chat .quote { align-self: flex-start; margin: 0; padding: 1px 6px; font-size: 10.5px; }
+.ch-chat p { margin: 0; font-size: 11.5px; line-height: 1.4; color: #dcdcdc; }
+.ch-bar { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px; border-bottom: 1px solid var(--bd); background: var(--l1); }
+.ch-bar .ibtn { width: 22px; height: 22px; }
+.ch-bar .ibtn .ic { width: 13px; height: 13px; }
+.ch-menus { display: grid; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); gap: 6px; width: 100%; align-items: start; }
+.ch-menus .cp-flt-menu, .ch-menus .cp-more-menu { position: static; min-width: 0; width: 100%; box-shadow: var(--elev); }
+.ch-menus .cp-flt-menu button, .ch-menus .cp-more-menu button { height: 24px; padding: 0 6px; gap: 6px; font-size: 11px; }
+.ch-menus .cp-flt-menu .ic, .ch-menus .cp-more-menu .ic { width: 12px; height: 12px; }
+.ch-menus .chk { width: 12px; height: 12px; }
+.ch-menus .mtog { width: 22px; height: 13px; }
+.ch-menus .mtog::after { width: 9px; height: 9px; }
+.ch-menus .mtog.on::after { transform: translateX(9px); }
+.ch-menus .mhead, .ch-menus .cp-flt-head { font-size: 9.5px; padding: 2px 6px 3px; }
+
 /* settings demo */
 .setwin { height: 640px; }
 .set-side { width: 300px; flex: none; border-right: 1px solid var(--bd); background: #141414; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
@@ -330,70 +360,183 @@ footer img { display: block; height: 20px; }
 
 /* changes panel */
 .cp { position: relative; display: flex; flex-direction: column; min-height: 0; }
-.cp-bar { height: 40px; padding: 0 8px; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--bd); flex: none; position: relative; z-index: 3; }
-.cp-mode { height: 28px; padding: 0 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cp-bar { height: 38px; padding: 0 10px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); background: var(--l1); flex: none; position: relative; z-index: 3; }
+.cp-mode { height: 26px; padding: 0 8px; border: 1px solid color-mix(in srgb, currentColor 9%, transparent); border-radius: 6px; background: color-mix(in srgb, currentColor 4%, transparent); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; }
 .cp-mode .d { opacity: .5; display: inline-flex; }
 .cp-mode .n { opacity: .5; font-variant-numeric: tabular-nums; }
-.cp-mode:hover, .cp-mode.open { background: var(--hov); }
+.cp-mode:hover, .cp-mode.open { border-color: color-mix(in srgb, currentColor 16%, transparent); background: var(--hov); }
 .cp-mode:hover .n.a, .cp-mode.open .n.a { opacity: 1; color: var(--add); }
 .cp-mode:hover .n.r, .cp-mode.open .n.r { opacity: 1; color: var(--del); }
-.cp-brb { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 6px; max-width: 40%; white-space: nowrap; overflow: hidden; }
-.cp-brb:hover { background: var(--hov); }
+.cp-brb { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid color-mix(in srgb, currentColor 9%, transparent); border-radius: 6px; background: color-mix(in srgb, currentColor 4%, transparent); max-width: 38%; white-space: nowrap; overflow: hidden; font-size: 12.5px; }
+.cp-brb:hover { border-color: color-mix(in srgb, currentColor 16%, transparent); background: var(--hov); }
 .cp-brb span { overflow: hidden; text-overflow: ellipsis; }
+.cp-sep { width: 1px; height: 16px; margin: 0 2px; background: var(--bd); flex: none; }
+.cp-ctx { display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.ibtn.act { opacity: 1; color: #4f94f4; }
+.ibtn.act:hover { color: #4f94f4; }
 .sp { flex: 1; }
-.dd { position: absolute; top: calc(100% + 4px); left: 0; min-width: 250px; padding: 2px; border-radius: 6px; background: var(--l1); box-shadow: var(--elev); z-index: 10; }
-.dd button { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px; border-radius: 4px; text-align: left; }
-.dd button:hover { background: var(--hov); }
+.dd, .cp-more-menu, .cp-flt-menu { position: absolute; top: calc(100% + 4px); display: flex; flex-direction: column; gap: 1px; padding: 4px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 8px; background: var(--l1); box-shadow: 0 6px 20px rgb(0 0 0 / .45); z-index: 12; }
+.dd { left: 0; min-width: 248px; }
+.dd button, .cp-more-menu button, .cp-flt-menu button { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border-radius: 5px; text-align: left; font-size: 12.5px; white-space: nowrap; }
+.dd button:hover, .cp-more-menu button:hover:not(:disabled), .cp-flt-menu button:hover { background: var(--hov); }
 .dd .n { font-size: 12px; font-variant-numeric: tabular-nums; }
 .dd .ck { width: 14px; display: flex; margin-left: auto; }
-.dd .sub { position: absolute; left: calc(100% + 4px); top: 0; min-width: 290px; }
+.dd .sub { position: absolute; left: calc(100% + 4px); top: -5px; min-width: 300px; }
+.dd .sha { font: 400 10.5px var(--mono); opacity: .48; flex: none; }
+.cp-more-menu { right: 0; min-width: 220px; }
+.cp-more-menu .mi { opacity: .62; flex: none; display: inline-flex; }
+.cp-more-menu .danger { color: var(--del); }
+.cp-more-menu .danger:hover { background: color-mix(in srgb, var(--del) 14%, transparent); }
+.cp-more-menu .danger .mi { opacity: .85; }
+.mhead { padding: 4px 8px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; opacity: .45; user-select: none; }
+.msep { height: 1px; margin: 4px; background: var(--bd); }
+.mtog { position: relative; flex: none; margin-left: auto; width: 26px; height: 15px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent); transition: background .14s; }
+.mtog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: color-mix(in srgb, currentColor 62%, transparent); transition: transform .14s, background .14s; }
+.mtog.on { background: var(--chk); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+.mtog.on::after { transform: translateX(11px); background: #fff; }
+.cp-flt-wrap { position: relative; flex: none; }
+.cp-flt-wrap.on::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--chk); pointer-events: none; }
+.cp-flt-menu { right: 0; min-width: 204px; }
+.cp-flt-head { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px 5px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; opacity: .55; }
+.cp-flt-head button { width: auto; height: auto; padding: 1px 5px; font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; color: #6ea8fe; }
+.cp-flt-menu .fc { margin-left: auto; font-size: 11px; opacity: .5; font-variant-numeric: tabular-nums; }
 .n.a { color: var(--add); } .n.r { color: var(--del); }
 .cp-body { display: flex; flex: 1; min-height: 0; }
-.cp-diffs { flex: 1; min-width: 0; overflow: auto; }
-.cp-tree { width: 42%; min-width: 240px; max-width: 560px; flex: none; border-left: 1px solid var(--bd); padding-bottom: 12px; overflow: auto; }
-.cp-tree .asearch { margin: 8px 8px 4px; }
-.crow { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; white-space: nowrap; }
+.cp-diffs { flex: 1; min-width: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 18%, transparent) transparent; }
+.cp-tree { width: 40%; min-width: 236px; max-width: 560px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--bd); overflow: hidden; }
+.cp-tree-list { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 18%, transparent) transparent; }
+.cp-commit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--bd); background: var(--l1); }
+.cp-commit-bar { flex: none; display: flex; align-items: center; justify-content: space-between; width: 100%; height: 34px; padding: 0 10px; border-top: 1px solid var(--bd); background: var(--l1); font-size: 12px; color: var(--mut); }
+.cp-commit-bar:hover { background: var(--hov); }
+.cp-commit-bar .ok { color: var(--add); font-weight: 500; }
+.cp-commit-h { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--mut); }
+.cp-commit-h .ok { color: var(--add); font-weight: 500; }
+.cp-clink { border: 0; background: none; color: #6ea8fe; font-size: 11px; font-weight: 500; padding: 1px 4px; border-radius: 4px; }
+.cp-clink:hover { background: var(--hov); }
+.cp-ctog { width: 20px; height: 20px; margin-left: -4px; display: grid; place-items: center; border-radius: 4px; opacity: .55; }
+.cp-ctog:hover { opacity: 1; background: var(--hov); }
+.cp-draft { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 5px; background: color-mix(in srgb, currentColor 4%, transparent); color: var(--mut); font-size: 11px; }
+.cp-draft:hover { border-color: color-mix(in srgb, var(--chk) 50%, transparent); background: color-mix(in srgb, var(--chk) 14%, transparent); color: var(--tx); }
+.cp-commit textarea { width: 100%; min-height: 62px; max-height: 140px; padding: 7px 9px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg); color: var(--tx); font: 400 12px/1.45 var(--sans); resize: vertical; }
+.cp-commit textarea:focus { outline: none; border-color: var(--chk); }
+.cp-commit-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.cp-cbtn { height: 26px; padding: 0 8px; border: 1px solid var(--bd); border-radius: 6px; background: color-mix(in srgb, currentColor 5%, transparent); color: var(--tx); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.cp-cbtn:hover:not(:disabled) { background: var(--hov); }
+.cp-cbtn.pri { border-color: transparent; background: var(--chk); color: #fff; }
+.cp-cbtn.pri:hover:not(:disabled) { filter: brightness(1.1); }
+.cp-cbtn:disabled { opacity: .4; pointer-events: none; }
+.cp-search-row { display: flex; align-items: center; gap: 4px; padding: 8px 8px 4px; }
+.cp-search-row .asearch { flex: 1; margin: 0; min-width: 0; }
+.crow { position: relative; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; white-space: nowrap; }
 .crow:hover { background: var(--hov); }
-.crow.all { padding-left: 10px; }
+.crow.all { padding-left: 10px; border-bottom: 1px solid color-mix(in srgb, currentColor 7%, transparent); color: var(--mut); font-size: 12px; }
 .crow.all:hover { background: none; }
-.crow.sel { background: color-mix(in srgb, currentColor 11%, transparent); }
+.crow.sel { background: color-mix(in srgb, var(--chk) 11%, transparent); box-shadow: inset 2px 0 0 #4f94f4; }
 .crow.out .nm, .crow.out .ft { opacity: .45; }
 .crow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.crow .cmeta { display: flex; align-items: center; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.crow .cmeta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .crow .x { display: none; }
 .crow:hover .x, .crow.file.sel .x { display: grid; }
 .crow.can-x:is(:hover, .sel) .cmeta { display: none; }
+.tguide { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, currentColor 8%, transparent); pointer-events: none; }
 .ft { width: 18px; font: 600 10px var(--mono); text-align: center; flex: none; }
-.ft.ts { color: #3178c6; } .ft.md { color: #7aa2f7; }
-.sq { width: 11px; height: 11px; border: 1px solid currentColor; border-radius: 2px; font-size: 9px; line-height: 1; display: grid; place-items: center; flex: none; }
+.ft.ts { color: #519aba; } .ft.test { color: #e37933; } .ft.md { color: #519aba; }
+.sq { position: relative; width: 11px; height: 11px; border: 1px solid currentColor; border-radius: 2px; flex: none; }
+.sq::after { position: absolute; inset: 0; content: ""; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Ccircle cx='4.5' cy='4.5' r='1.5' fill='black'/%3E%3C/svg%3E") center / 9px 9px no-repeat; }
 .sq.m { color: #f5b238; } .sq.a { color: var(--add); } .sq.d { color: var(--del); }
+.sq.a::after { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M4.5 2V7M2 4.5H7' stroke='black' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.sq.d::after { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M2 4.5H7' stroke='black' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .chk { width: 14px; height: 14px; border-radius: 3.5px; flex: none; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 9%, transparent) center / 12px no-repeat; }
 .chk.on { background-color: var(--chk); border-color: var(--chk); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.3 5 8.6 9.5 3.7' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .chk.part { background-color: var(--chk); border-color: var(--chk); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E"); }
-.fh { position: sticky; top: 0; z-index: 2; height: 36px; padding: 0 10px 0 6px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); background: var(--bg); user-select: none; }
-.fh:hover { background: color-mix(in srgb, currentColor 4%, var(--bg)); }
-.fh.sel { box-shadow: inset 2px 0 0 var(--sel); }
+.fh { position: sticky; top: 0; z-index: 2; height: 34px; padding: 0 10px 0 6px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); background: var(--l1); box-shadow: 0 3px 8px rgb(0 0 0 / .16); user-select: none; }
+.fh:hover { background: color-mix(in srgb, currentColor 7%, var(--bg)); }
+.fh.sel { box-shadow: inset 2px 0 0 #4f94f4, 0 3px 8px rgb(0 0 0 / .16); }
 .fh .tw { display: flex; opacity: .6; transition: transform .12s; }
 .fh.shut .tw { transform: rotate(-90deg); }
 .fh .path { min-width: 0; direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fh .path bdi { direction: ltr; unicode-bidi: isolate; }
+.fh .pdir { color: var(--mut); }
+.fh .pname { font-weight: 600; }
+.fh .copy-p { width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; color: var(--mut); opacity: .45; flex: none; margin-left: -2px; }
+.fh:hover .copy-p, .fh .copy-p:hover, .fh .copy-p.ok { opacity: 1; }
+.fh .copy-p:hover { background: var(--hov); color: var(--tx); }
+.fh .copy-p.ok { color: var(--add); }
 .fh .nums { display: flex; flex: none; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.fbody { border-bottom: 1px solid var(--bd); padding: 6px 0 10px; }
-.dl { display: grid; grid-template-columns: 52px minmax(0, 1fr); font: 400 12px/20px var(--mono); font-feature-settings: "calt" 0; }
-.dl .ln { text-align: right; padding-right: 12px; opacity: .45; font-variant-numeric: tabular-nums; }
-.dl code { white-space: pre; overflow: hidden; text-overflow: clip; padding-right: 10px; }
+.fh .hacts { display: flex; align-items: center; gap: 2px; flex: none; }
+.fh .expl { height: 22px; padding: 0 8px; border-radius: 5px; font-size: 11.5px; color: var(--mut); opacity: .65; white-space: nowrap; }
+.fh:hover .expl { opacity: 1; }
+.fh .expl:hover { background: var(--hov); color: var(--tx); }
+.fh .expl.on { opacity: 1; background: color-mix(in srgb, var(--chk) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chk) 48%, transparent); color: var(--tx); }
+.fbody { border-bottom: 1px solid var(--bd); padding: 4px 0 8px; }
+.fbody.cp-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
+.fbody.cp-split .gap { grid-column: 1 / -1; }
+.fbody.cp-split .cp-sel-row { grid-column: 1 / -1; }
+.dl { position: relative; display: flex; min-width: 0; font: 400 12.5px/22px var(--mono); font-feature-settings: "calt" 0; }
+.cp-hacts { position: absolute; top: 1px; right: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 1px; border-radius: 5px; background: color-mix(in srgb, var(--bg) 82%, transparent); opacity: 0; transition: opacity .11s; }
+.dl:hover .cp-hacts, .cp-hacts:hover { opacity: 1; }
+.cp-hbtn { width: 20px; height: 20px; border-radius: 4px; display: grid; place-items: center; color: var(--mut); }
+.cp-hbtn.st:hover { color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
+.cp-hbtn.dc:hover { color: var(--del); background: color-mix(in srgb, var(--del) 14%, transparent); }
+.cp-sel-row { display: flex; align-items: center; padding: 5px 12px 6px 54px; border-top: 1px solid color-mix(in srgb, var(--chk) 24%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--chk) 24%, transparent); background: color-mix(in srgb, var(--chk) 8%, var(--bg)); font-family: var(--sans); }
+.cp-sel-pill { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid color-mix(in srgb, var(--chk) 40%, var(--bd)); border-radius: 8px; background: var(--l1); box-shadow: 0 6px 20px rgb(0 0 0 / .4); }
+.cp-sel-tag { padding: 0 7px; font: 400 11px var(--mono); color: #9ec5fe; white-space: nowrap; }
+.cp-sbtn { display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 8px; border-radius: 5px; font-size: 12px; color: var(--tx); white-space: nowrap; }
+.cp-sbtn:hover { background: var(--hov); }
+.cp-sbtn.pri { background: var(--chk); color: #fff; font-weight: 500; }
+.cp-sbtn.pri:hover { filter: brightness(1.1); }
+.cp-sbtn.icb { width: 24px; padding: 0; color: var(--mut); }
+.cp-ssep { width: 1px; height: 14px; margin: 0 2px; background: var(--bd); }
+.cp-icom { display: flex; flex-direction: column; gap: 6px; width: min(440px, 100%); padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--chk) 44%, var(--bd)); border-radius: 8px; background: var(--l1); box-shadow: 0 6px 20px rgb(0 0 0 / .4); }
+.cp-icom textarea { width: 100%; min-height: 50px; padding: 6px 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg); color: var(--tx); font: 400 12px/1.4 var(--sans); resize: vertical; }
+.cp-icom textarea:focus { outline: none; border-color: var(--chk); }
+.cp-icom-acts { display: flex; align-items: center; gap: 6px; }
+.dl .ln { flex: none; width: 48px; text-align: right; padding-right: 10px; border-right: 1px solid color-mix(in srgb, currentColor 7%, transparent); color: color-mix(in srgb, currentColor 45%, transparent); font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; }
+.dl .ln:hover { color: var(--tx); }
+.dl .sg { display: none; }
+.dl code { flex: 1; min-width: 0; white-space: pre; overflow: hidden; text-overflow: clip; padding: 0 12px 0 10px; user-select: text; }
+.dl.blended { background: color-mix(in oklab, #58a6ff 10%, transparent); }
+.dl.blended .ln { background: color-mix(in oklab, #58a6ff 18%, var(--bg)); color: #58a6ff; box-shadow: inset 2.5px 0 0 #58a6ff; }
+.wd-strike { margin-right: 2px; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--del) 75%, transparent); opacity: .78; }
+.dl:hover .wd-strike { text-decoration-color: transparent; opacity: 1; }
+.cp-min { display: flex; align-items: center; gap: 10px; padding: 8px 14px; color: var(--mut); font-size: 12px; }
+.gap .gscope { font: 400 11px var(--mono); opacity: .68; margin-left: 4px; }
+.cp-dwrap { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.cp-mini { width: 10px; flex: none; display: flex; flex-direction: column; gap: 1px; padding: 4px 2px; border-left: 1px solid var(--bd); background: color-mix(in srgb, currentColor 2%, transparent); }
+.cp-mini i { flex: 1; min-height: 2px; border-radius: 1px; display: block; }
+.cp-mini i.a { background: var(--add); opacity: .8; }
+.cp-mini i.d { background: var(--del); opacity: .8; }
+.cp-mini i.b { background: #58a6ff; opacity: .85; }
+.cp-mini i.c { background: transparent; }
+.fbody.wrap .dl code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fbody.cp-split .dl .ln { width: 40px; padding-right: 6px; }
+.fbody.cp-split .dl .sg { width: 16px; }
+.fbody.cp-split .dl.sr { border-left: 1px solid var(--bd); }
+.dl.ctx code { opacity: .72; }
+.dl.empty { background: repeating-linear-gradient(-45deg, transparent, transparent 5px, color-mix(in srgb, currentColor 3.8%, transparent) 5px, color-mix(in srgb, currentColor 3.8%, transparent) 6px); }
+.dl.empty .ln { cursor: default; }
 .dl.a { background: color-mix(in srgb, var(--add) 14%, transparent); }
-.dl.a .ln { background: color-mix(in srgb, var(--add) 22%, transparent); color: var(--add); opacity: 1; }
+.dl.a .ln { background: color-mix(in srgb, var(--add) 22%, var(--bg)); color: var(--add); box-shadow: inset 2px 0 0 var(--add); }
+.dl.a .sg { color: var(--add); }
 .dl.d { background: color-mix(in srgb, var(--del) 14%, transparent); }
-.dl.d .ln { background: color-mix(in srgb, var(--del) 22%, transparent); color: var(--del); opacity: 1; }
-.gap { min-height: 28px; margin: 4px 10px; border-radius: 6px; background: color-mix(in srgb, currentColor 7%, transparent); display: flex; align-items: stretch; font-size: 12px; }
-.gap .ar { width: 32px; display: flex; flex-direction: column; justify-content: center; align-items: center; border-right: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
-.gap .ar button { display: grid; height: 14px; place-items: center; opacity: .6; }
+.dl.d .ln { background: color-mix(in srgb, var(--del) 22%, var(--bg)); color: var(--del); box-shadow: inset 2px 0 0 var(--del); }
+.dl.d .sg { color: var(--del); }
+.dl.lsel { background: color-mix(in srgb, var(--chk) 18%, transparent); }
+.dl.lsel .ln { background: color-mix(in srgb, var(--chk) 28%, var(--bg)); color: var(--tx); box-shadow: inset 2px 0 0 var(--chk); }
+.wd-a, .wd-d { color: inherit; border-radius: 2.5px; }
+.wd-a { background: color-mix(in srgb, var(--add) 28%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--add) 22%, transparent); }
+.wd-d { background: color-mix(in srgb, var(--del) 28%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--del) 22%, transparent); }
+.gap { min-height: 24px; margin: 2px 0; border-top: 1px solid color-mix(in srgb, currentColor 7%, transparent); border-bottom: 1px solid color-mix(in srgb, currentColor 7%, transparent); background: color-mix(in srgb, currentColor 3%, transparent); display: flex; align-items: stretch; font-size: 11.5px; }
+.gap .ar { width: 48px; display: flex; justify-content: center; align-items: center; gap: 2px; border-right: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
+.fbody.cp-split .gap .ar { width: 40px; }
+.gap .ar button { display: grid; width: 18px; height: 18px; place-items: center; opacity: .55; }
 .gap .ar .ic { width: 12px; height: 12px; }
-.gap .lbl { flex: 1; padding: 0 12px; opacity: .6; display: flex; align-items: center; }
+.gap .lbl { flex: 1; padding: 0 10px; opacity: .55; display: flex; align-items: center; }
 .gap .lbl:hover, .gap .ar button:hover { opacity: 1; }
-.k { color: #c678dd; } .f { color: #61afef; } .s { color: #98c379; } .nu { color: #d19a66; } .t { color: #e5c07b; } .cmt { color: #7f848e; }
-.empty-note { padding: 40px 20px; text-align: center; color: var(--mut); font-size: 13px; }
+.k { color: #c678dd; } .f { color: #61afef; } .s { color: #98c379; } .nu { color: #d19a66; } .t { color: #e5c07b; } .cmt { color: #7f848e; font-style: italic; }
+.empty-note { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 36px 20px; text-align: center; color: var(--mut); font-size: 13px; }
+.empty-act { height: 24px; padding: 0 9px; border: 1px solid var(--bd); border-radius: 6px; background: var(--l1); color: var(--tx); font-size: 11.5px; }
+.empty-act:hover { background: var(--hov); }
 
 /* conversation */
 .convo { flex: 1; min-height: 0; overflow: hidden; padding: 22px 26px 12px; display: flex; flex-direction: column; gap: 14px; font-size: 13.5px; line-height: 1.55; }
@@ -418,39 +561,74 @@ footer img { display: block; height: 20px; }
 .ptab2.on { background: var(--hov); color: var(--tx); }
 
 /* PR panel */
-.prp { padding: 12px 16px 24px; overflow: auto; flex: 1; min-height: 0; }
-.prp .repo { display: flex; align-items: center; gap: 6px; font-size: 12px; opacity: .7; }
-.prp .repo .ibtn { margin-left: auto; width: 24px; height: 24px; }
-.prp h4 { margin: 4px 0 8px; font: 600 16px/1.35 var(--sans); }
-.badges { display: flex; flex-wrap: wrap; gap: 6px; }
-.pb { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 10px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, currentColor 12%, transparent); white-space: nowrap; }
-.pb.g { background: color-mix(in srgb, #3fb950 22%, transparent); }
-.pb.r { background: color-mix(in srgb, #f85149 22%, transparent); }
-.pb.y { background: color-mix(in srgb, #e3a33b 22%, transparent); }
-.pb.b { background: color-mix(in srgb, #3b6fd1 30%, transparent); }
-.pb.p { background: color-mix(in srgb, #a371f7 24%, transparent); }
-.facts code { font-family: var(--mono); font-size: 11.5px; }
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: 12px; }
-.facts dt { opacity: .6; }
-.facts dd { margin: 0; }
-.psec { margin-top: 20px; }
-.psec-h { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-weight: 600; flex-wrap: wrap; }
-.cnt { padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 400; background: color-mix(in srgb, currentColor 14%, transparent); }
-.cnt.b { background: color-mix(in srgb, #3b6fd1 30%, transparent); }
-.psec-h .end { margin-left: auto; display: flex; gap: 2px; font-weight: 400; }
-.thr { border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 8px; margin-bottom: 12px; overflow: hidden; transition: opacity .3s, border-color .3s; }
-.thr.new { border-color: color-mix(in srgb, #3b6fd1 55%, transparent); }
-.thr.done { opacity: .45; }
-.thr-h { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; background: color-mix(in srgb, currentColor 5%, transparent); font-size: 12px; }
-.thr-h .loc { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
-.cmt-b { padding: 8px 10px; font-size: 13px; line-height: 1.45; }
+.prp { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.prp-bar { display: flex; align-items: center; gap: 2px; height: 32px; padding: 4px 10px 0 14px; font-size: 11.5px; flex: none; }
+.prp-bar .repo-id { color: var(--mut); opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prp-bar .repo-num { font-family: var(--mono); font-weight: 600; color: var(--mut); margin-left: 4px; }
+.prp-bar .end { margin-left: auto; display: flex; align-items: center; gap: 2px; opacity: .68; transition: opacity .15s; }
+.prp-bar:hover .end { opacity: 1; }
+.prp-scroll { padding: 0 0 20px; overflow: auto; flex: 1; min-height: 0; }
+.prp-head { padding: 4px 14px 8px; flex: none; }
+.prp-trow { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 5px; }
+.prp-sicon { color: #3fb950; margin-top: 2px; flex: none; display: inline-flex; }
+.prp h4 { margin: 0; font: 600 14px/1.35 var(--sans); }
+.pr-mstack { display: flex; flex-direction: column; gap: 3px; padding-left: 21px; }
+.pr-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--mut); min-width: 0; }
+.pr-meta .who { color: var(--ink); font-weight: 500; }
+.pr-meta .sep { opacity: .35; }
+.pr-meta .br { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 10.5px; }
+.pr-revs { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; flex: none; }
+.pr-rev { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--mut); }
+.pr-rev .g { color: #3fb950; font-weight: 600; }
+.pr-rev .y { opacity: .55; }
+.pr-tabs { display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); flex: none; }
+.pr-tab { display: inline-flex; align-items: center; gap: 5px; height: 32px; margin-bottom: -1px; padding: 0 6px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--mut); font: 500 12px var(--sans); cursor: pointer; }
+.pr-tab.on { color: var(--ink); border-bottom-color: #4f94f4; }
+.pr-tab .tc { font-size: 10.5px; font-weight: 400; opacity: .65; }
+.pr-tab .td { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.pr-fbar { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.pr-fbar input { flex: 1; min-width: 0; height: 25px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, currentColor 3.5%, transparent); color: var(--ink); font: 11.5px var(--sans); }
+.pr-chk { display: flex; align-items: center; gap: 7px; padding: 6px 14px; font-size: 12px; }
+.pr-chk + .pr-chk { border-top: 1px solid color-mix(in srgb, currentColor 6%, transparent); }
+.pr-chk .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-chk .dur { color: var(--mut); font-size: 11px; }
+.pr-hunk { border-bottom: 1px solid var(--line); background: color-mix(in srgb, currentColor 1.8%, transparent); font-family: var(--mono); font-size: 10.5px; line-height: 17px; padding: 3px 0; overflow-x: auto; opacity: .82; transition: opacity .15s; }
+.thr:hover .pr-hunk { opacity: 1; }
+.pr-hunk-l { display: flex; white-space: pre; padding-right: 8px; }
+.pr-hunk-l.add { background: color-mix(in srgb, #3fb950 8.5%, transparent); }
+.pr-hunk-l.del { background: color-mix(in srgb, #f85149 8.5%, transparent); }
+.pr-hunk-l .ln { width: 30px; padding-right: 6px; text-align: right; opacity: .45; flex: none; }
+.pr-hunk-l .sg { width: 13px; text-align: center; flex: none; opacity: .8; }
+.pr-hunk-l.add .sg { color: #3fb950; }
+.pr-hunk-l.del .sg { color: #f85149; }
+.pb { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 500; line-height: 17px; background: color-mix(in srgb, currentColor 9%, transparent); color: var(--mut); white-space: nowrap; }
+.pb.g { color: #3fb950; background: color-mix(in srgb, #3fb950 14%, transparent); }
+.pb.r { color: #f85149; background: color-mix(in srgb, #f85149 14%, transparent); }
+.pb.y { color: #e3a33b; background: color-mix(in srgb, #e3a33b 14%, transparent); }
+.pb.b { color: #4f94f4; background: color-mix(in srgb, #4f94f4 16%, transparent); }
+.pb.p { color: #b88cff; background: color-mix(in srgb, #a371f7 16%, transparent); }
+.thr { transition: opacity .3s; }
+.thr + .thr { border-top: 1px solid var(--line); }
+.thr.new .thr-h { box-shadow: inset 2px 0 0 #3b6fd1; }
+.thr.done { opacity: .62; }
+.thr-h { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.thr-h .sb { font-family: var(--mono); font-size: 10px; font-weight: 700; flex: none; }
+.thr-h .loc { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; overflow: hidden; direction: rtl; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.thr-h .loc bdi { direction: ltr; unicode-bidi: isolate; }
+.thr-h .loc .dir { opacity: .6; }
+.thr-h .loc .fn { font-weight: 600; }
+.cmt-b { padding: 10px 14px 8px; font-size: 12.5px; line-height: 1.5; }
 .cmt-b + .cmt-b { border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
 .cmt-b.nr { box-shadow: inset 2px 0 0 #3b6fd1; animation: tin .3s ease; }
-.cmt-h { display: flex; gap: 8px; margin-bottom: 4px; font-size: 12px; }
+.cmt-h { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11.5px; }
 .cmt-b .who { font-weight: 600; }
+.cmt-b .tag { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 10px; line-height: 15px; color: var(--mut); }
 .cmt-b .age { opacity: .6; }
 .cmt-b p { margin: 0; color: #e6e6e6; }
 .cmt-b code { font-family: var(--mono); font-size: 11.5px; background: rgba(255,255,255,.07); padding: 0 4px; border-radius: 4px; }
+.thr-f { display: flex; align-items: center; gap: 3px; padding: 0 10px 8px; opacity: .45; transition: opacity .15s; }
+.thr:hover .thr-f { opacity: 1; }
+.thr-f .end { margin-left: auto; display: flex; gap: 2px; }
 
 /* pop-up */
 .pop { width: 100%; max-width: 560px; height: 540px; border-radius: 12px; box-shadow: var(--elev), 0 24px 60px rgba(0,0,0,.4); display: flex; flex-direction: column; position: relative; outline: none; }
@@ -476,12 +654,25 @@ footer img { display: block; height: 20px; }
 .prm .cc { display: inline-flex; align-items: center; gap: 3px; opacity: .75; }
 .prm .cc .ic { width: 12px; height: 12px; }
 .prm .uo { color: #e3a33b; }
-.cdot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-.cdot.ok { background: #3fb950; } .cdot.bad { background: #f85149; }
+.cks { white-space: nowrap; opacity: .8; }
+.cks.ok { color: #3fb950; } .cks.bad { color: #f85149; opacity: 1; }
+.pfold { overflow: hidden; text-overflow: ellipsis; }
+.pseg { display: inline-flex; padding: 2px; border-radius: 7px; background: color-mix(in srgb, currentColor 6%, transparent); }
+.pseg-i { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 5px; font-size: 12px; opacity: .65; }
+.pseg-i span { font-size: 11px; opacity: .7; }
+.pseg-i.on { background: var(--hov); opacity: 1; }
+.prbar { gap: 8px; }
+.tcount.alert { background: color-mix(in srgb, #f85149 32%, transparent); }
 .newrow .nname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .newrow .br { font-size: 11px; }
-.nplus { display: flex; flex: none; margin-left: auto; opacity: 0; }
-.newrow:hover .nplus, .newrow.hl .nplus { opacity: .6; }
+.nmeta { flex: none; margin-left: auto; font-size: 12px; opacity: .5; font-variant-numeric: tabular-nums; }
+.nplus { display: none; flex: none; margin-left: auto; opacity: .6; }
+.newrow:hover .nplus, .newrow.hl .nplus { display: flex; }
+.newrow:hover .nmeta, .newrow.hl .nmeta { display: none; }
+.pop-empty-act { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
+.pop-foot { display: flex; align-items: center; gap: 12px; overflow: hidden; white-space: nowrap; padding: 7px 14px; border-top: 1px solid var(--g5); font-size: 11px; opacity: .7; flex: none; }
+.pop-foot .krow { display: inline-flex; align-items: center; gap: 4px; }
+.pop-foot [data-hidefoot] { margin-left: auto; text-decoration: underline; font-size: 11px; }
 .step-h { display: flex; align-items: center; gap: 4px; padding: 12px 44px 4px 4px; font-weight: 600; flex: none; }
 .step-h .kb { margin-left: auto; font-weight: 400; }
 .choice .desc { margin-left: auto; max-width: 60%; font-size: 11px; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -646,6 +837,15 @@ html.presenting, html.presenting body { overflow: hidden; }
   <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8"/><path d="M10.5 5.5v-3h-8v8h3"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></g></symbol>
+  <symbol id="i-split" viewBox="0 0 16 16"><rect x="2" y="2.75" width="12" height="10.5" rx="1.5" stroke-width="1.35"/><path d="M8 2.75V13.25" stroke-width="1.35"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4.25H13.5M4.5 8H11.5M6.75 11.75H9.25" stroke-width="1.35" stroke-linecap="round"/></symbol>
+  <symbol id="i-ctx-less" viewBox="0 0 16 16"><path d="M1.75 8H5.75" stroke-width="1.35" stroke-linecap="round"/><path d="M9.25 3.5H13.25M8 5.75H14.5M8 8H14.5M8 10.25H14.5M9.25 12.5H13.25" stroke-width="1.25" stroke-linecap="round"/></symbol>
+  <symbol id="i-ctx-more" viewBox="0 0 16 16"><path d="M1.75 8H5.75M3.75 6V10" stroke-width="1.35" stroke-linecap="round"/><path d="M9.25 3.5H13.25M8 5.75H14.5M8 8H14.5M8 10.25H14.5M9.25 12.5H13.25" stroke-width="1.25" stroke-linecap="round"/></symbol>
+  <symbol id="i-ctx-all" viewBox="0 0 16 16"><path d="M3.75 3.25V12.75M1.9 5.1L3.75 3.25L5.6 5.1M1.9 10.9L3.75 12.75L5.6 10.9" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.25 3.5H13.25M8 5.75H14.5M8 8H14.5M8 10.25H14.5M9.25 12.5H13.25" stroke-width="1.25" stroke-linecap="round"/></symbol>
+  <symbol id="i-wrap" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h8a2 2 0 1 1 0 4H8.5M10 10.5L8.5 12L10 13.5M2.5 11.5h3.5" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-ws" viewBox="0 0 16 16"><path d="M3 10.5v2h10v-2M5.5 6.5h5" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="6.5" r=".9" fill="currentColor" stroke="none"/><circle cx="12" cy="6.5" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-open-ext" viewBox="0 0 16 16"><path d="M9.5 3H13v3.5M13 3L7.5 8.5M12 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h2.5" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" stroke-linejoin="round"/></symbol>
   <symbol id="i-expand-screen" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -744,10 +944,10 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div>
         <div class="shot">
           <div class="amenu menu-static" role="presentation">
-            <button>Changes…</button><button>Open in Cursor</button><div class="sep"></div><button>Pull…</button><button>Push…</button><button>Switch branch…</button><div class="sep"></div><button>Hide folder</button>
+            <button>Changes</button><button>Review PR</button><button>Open in Cursor</button><div class="sep"></div><button>Pull</button><button>Push</button><button>Switch branch</button><div class="sep"></div><button>Hide folder</button>
           </div>
         </div>
-        <div><h3>Act from the folder menu</h3><p>Pull, push or switch branch on any worktree, or open it in your editor. Before a pull or a branch switch, Loom asks first if a session in that folder is running.</p></div>
+        <div><h3>Act from the folder menu</h3><p>Pull, push or switch branch on any worktree, or open it in your editor. <b>Review PR</b> searches the repo's pull requests (or takes a pasted URL), checks one out and opens it beside its commits. Before a pull or a branch switch, Loom asks first if a session in that folder is running.</p></div>
       </div>
       <div>
         <div class="shot">
@@ -842,8 +1042,87 @@ html.presenting, html.presenting body { overflow: hidden; }
       </div>
     </div>
 
+    <div class="mini3" data-present="changes-highlights">
+      <div>
+        <div class="shot">
+          <div class="app ch-card">
+            <div class="fh sel">
+              <span class="ft ts">TS</span>
+              <span class="path"><bdi><span class="pdir">src/refunds/</span><span class="pname">api.ts</span></bdi></span>
+              <span class="sp"></span>
+              <span class="expl on">Explain L16–17</span>
+            </div>
+            <div class="fbody">
+              <div class="dl ctx"><span class="ln">15</span><span class="sg"> </span><code><span class="f">post</span>(<span class="s">"/refunds"</span>, (req) <span class="k">=&gt;</span> {</code></div>
+              <div class="dl a lsel"><span class="ln">16</span><span class="sg">+</span><code>  <span class="k">const</span> key <span class="k">=</span> <span class="f">getKey</span>(req)</code></div>
+              <div class="dl d lsel"><span class="ln">17</span><span class="sg">−</span><code>  <span class="k">return</span> <span class="f"><mark class="wd-d">create</mark></span>(req.body)</code></div>
+              <div class="dl a lsel"><span class="ln">17</span><span class="sg">+</span><code>  <span class="k">return</span> <span class="f"><mark class="wd-a">createOnce</mark></span>(<mark class="wd-a">key, </mark>body)</code></div>
+            </div>
+            <div class="ch-chat">
+              <span class="quote"><svg class="ic" style="width:11px;height:11px"><use href="#i-file"/></svg>api.ts:L16–17</span>
+              <p>Requires an idempotency key so retried POSTs return the existing refund instead of charging twice.</p>
+            </div>
+          </div>
+        </div>
+        <div><h3>Ask the agent about exact lines</h3><p>Click or drag gutter line numbers to open an inline bar right below the selection: <strong>Ask agent</strong> with a question or instruction (it goes to the session, not GitHub), <strong>Comment on PR</strong> to post a review comment when you're viewing a PR's commits, <strong>Explain</strong>, <strong>Attach</strong> to chat, copy with <kbd data-keys="mod C">⌘C</kbd>, or stage/discard just those lines.</p></div>
+      </div>
+      <div>
+        <div class="shot">
+          <div class="app ch-card">
+            <div class="ch-bar">
+              <span class="ibtn"><svg class="ic"><use href="#i-ctx-less"/></svg></span>
+              <span class="ibtn"><svg class="ic"><use href="#i-ctx-more"/></svg></span>
+              <span class="ibtn"><svg class="ic"><use href="#i-ctx-all"/></svg></span>
+              <span class="sp"></span>
+              <span class="ibtn"><svg class="ic"><use href="#i-dots"/></svg></span>
+              <span class="ibtn act"><svg class="ic"><use href="#i-split"/></svg></span>
+              <span class="ibtn"><svg class="ic"><use href="#i-collapse"/></svg></span>
+              <span class="ibtn"><svg class="ic"><use href="#i-expand-h"/></svg></span>
+            </div>
+            <div class="fbody cp-split">
+              <div class="dl ctx"><span class="ln">38</span><span class="sg"> </span><code><span class="k">fn</span> <span class="f">cap</span>(m) {</code></div>
+              <div class="dl ctx sr"><span class="ln">38</span><span class="sg"> </span><code><span class="k">fn</span> <span class="f">cap</span>(m) {</code></div>
+              <div class="dl d"><span class="ln">39</span><span class="sg">−</span><code>  <span class="k">return</span> <span class="nu"><mark class="wd-d">500</mark></span></code></div>
+              <div class="dl a sr"><span class="ln">39</span><span class="sg">+</span><code>  <span class="k">return</span> <mark class="wd-a">m.cap</mark></code></div>
+              <div class="dl empty"><span class="ln"></span><span class="sg"> </span><code> </code></div>
+              <div class="dl a sr"><span class="ln">40</span><span class="sg">+</span><code>    <span class="k">??</span> <span class="nu">500</span></code></div>
+              <div class="dl ctx"><span class="ln">40</span><span class="sg"> </span><code>}</code></div>
+              <div class="dl ctx sr"><span class="ln">41</span><span class="sg"> </span><code>}</code></div>
+              <div class="gap"><span class="ar"><svg class="ic" style="width:10px;height:10px"><use href="#i-chev-down"/></svg></span><span class="lbl">14 unmodified lines</span></div>
+              <div class="dl d"><span class="ln">55</span><span class="sg">−</span><code>  <span class="k">return</span> sum</code></div>
+              <div class="dl a sr"><span class="ln">56</span><span class="sg">+</span><code>  <span class="k">return</span> <span class="f"><mark class="wd-a">min</mark></span>(sum)</code></div>
+            </div>
+          </div>
+        </div>
+        <div><h3>Split view, word diffs &amp; context</h3><p>Flip to side-by-side split view with token-level highlights and hatched empty rows. Step context lines with <code>−</code> / <code>+</code> (saved across sessions) or expand the whole file with <code>↕</code>.</p></div>
+      </div>
+      <div>
+        <div class="shot">
+          <div class="app ch-menus" style="background:none;border:0">
+            <div class="cp-flt-menu" role="presentation">
+              <div class="cp-flt-head"><span>Show</span><button type="button" tabindex="-1">Reset</button></div>
+              <button type="button" tabindex="-1"><span class="chk on"></span><span>Deleted</span><span class="fc">1</span></button>
+              <button type="button" tabindex="-1"><span class="chk"></span><span>Tests</span><span class="fc">2</span></button>
+              <button type="button" tabindex="-1"><span class="chk on"></span><span>Lock</span><span class="fc">1</span></button>
+            </div>
+            <div class="cp-more-menu" role="presentation">
+              <div class="mhead">Diff options</div>
+              <button type="button" tabindex="-1"><span class="mi"><svg class="ic"><use href="#i-wrap"/></svg></span><span>Word wrap</span><span class="mtog on"></span></button>
+              <button type="button" tabindex="-1"><span class="mi"><svg class="ic"><use href="#i-ws"/></svg></span><span>Whitespace</span><span class="mtog on"></span></button>
+              <div class="msep"></div>
+              <button type="button" tabindex="-1"><span class="mi"><svg class="ic"><use href="#i-copy"/></svg></span><span>Copy file list</span></button>
+              <button type="button" tabindex="-1"><span class="mi"><svg class="ic"><use href="#i-open-ext"/></svg></span><span>Open in Cursor</span></button>
+              <div class="msep"></div>
+              <button type="button" class="danger" tabindex="-1"><span class="mi"><svg class="ic"><use href="#i-undo"/></svg></span><span>Discard all</span></button>
+            </div>
+          </div>
+        </div>
+        <div><h3>Filter noise &amp; power options</h3><p>Hide tests, lockfiles or deletions from the file tree. Open <strong>…</strong> for Word wrap, Ignore whitespace, Copy file list, Open in your editor and safe unstaged discard.</p></div>
+      </div>
+    </div>
+
     <div style="margin-top:56px">
-      <p class="try">Pick a view, tick the checkboxes, collapse a file, expand the unmodified lines</p>
+      <p class="try">Toggle Split view or context lines, open the … and filter menus, drag line numbers for Explain, or Draft and Commit staged changes</p>
       <div class="stage" data-present="changes">
         <div class="app win" style="height:560px">
           <div class="ptabs">
@@ -855,10 +1134,11 @@ html.presenting, html.presenting body { overflow: hidden; }
       </div>
     </div>
 
-    <div class="cols3">
-      <div><h3>Four views</h3><p><strong>Unstaged</strong>, <strong>Staged</strong>, <strong>Uncommitted</strong>, or <strong>Commits</strong>. Commits holds every commit since the branch left its base, or one commit at a time, read-only.</p></div>
-      <div><h3>Discard only what's unstaged</h3><p>Discard asks first and uses <code>git restore --worktree</code> or <code>git clean -f</code> on the listed paths only. Staged work and ignored files are never touched.</p></div>
-      <div><h3>Room to read</h3><p>Expand hides the conversation so the diff gets the full width. Drag to resize the file list. The panel refreshes every five seconds while it's on screen.</p></div>
+    <div class="cols4">
+      <div><h3>Readable diffs, unified or split</h3><p>Clean bars-only gutters, blended 1-line edits, moved-code jump pills, function scopes in gaps and a sticky scope breadcrumb, identifier highlights on hover, and lockfiles or deleted files tucked into one-line summaries.</p></div>
+      <div><h3>Ask, explain &amp; stage lines</h3><p>Drag gutter line numbers for an inline bar right below the selection: <strong>Ask agent</strong>, <strong>Explain</strong>, <strong>Attach</strong>, <kbd data-keys="mod C">⌘C</kbd> copy, or stage/discard just those lines—and hover any hunk for subtle stage/discard icons with <strong>Undo</strong>.</p></div>
+      <div><h3>Stage, filter &amp; commit</h3><p>Filter out tests, deletions and lockfiles, then use the collapsible commit footer with a quick <strong>Stage all</strong> link, AI <strong>Draft</strong>, <strong>Commit</strong> and <strong>Commit &amp; Push</strong>. In a narrow panel the toolbar folds into <strong>…</strong>, a files menu replaces the file list and the commit box docks under the diffs.</p></div>
+      <div><h3>Four views &amp; safe discard</h3><p><strong>Unstaged</strong>, <strong>Staged</strong>, <strong>Uncommitted</strong> or <strong>Commits</strong> (with short SHAs, compared with the PR's base branch when there is one), remembered per session across reloads. Discard touches unstaged work only; Expand gives the diff full width.</p></div>
     </div>
   </div>
 </section>
@@ -870,13 +1150,13 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div class="sec-num"><b>[04]</b> Pull requests</div>
       <div>
         <h2>Review comments go straight to your agent.</h2>
-        <p class="lede">Open a pull request from the pop-up's PRs tab. Its unresolved threads appear in a side panel on a session in the PR's worktree. While the panel is on screen, Loom checks GitHub every 30 seconds and marks what's new.</p>
+        <p class="lede">Open a pull request from the pop-up's PRs tab or a folder's PR icon. Checks, reviewers, inline diff hunks, review threads, and general conversation sit beside your session—updated every 30 seconds while open. To review a teammate's PR, pick <b>Review PR</b> from a folder's menu: search or paste a URL, and Loom checks it out and opens it with its commits in Changes.</p>
       </div>
     </div>
 
     <div style="margin-top:56px">
       <div>
-        <p class="try">Press Ask agent or Fix on a thread</p>
+        <p class="try">Switch between Threads, Checks, and Conversation, or press Ask or Fix on a thread</p>
         <div class="stage" data-present="prs">
           <div class="app win prwin">
             <div class="tbar">
@@ -886,7 +1166,7 @@ html.presenting, html.presenting body { overflow: hidden; }
             <div class="wbody">
               <div class="w-main">
                 <div class="convo" id="pr-convo">
-                  <div class="used" id="pr-convo-empty" style="margin:auto;text-align:center">New session in checkout-api-partial-refunds<br><span style="opacity:.6">Threads you send with Ask agent or Fix appear here</span></div>
+                  <div class="used" id="pr-convo-empty" style="margin:auto;text-align:center">New session in checkout-api-partial-refunds<br><span style="opacity:.6">Threads you send with Ask or Fix appear here</span></div>
                 </div>
                 <div class="composer">
                   <div class="ph">Ask anything, / for commands, @ for context…</div>
@@ -903,10 +1183,10 @@ html.presenting, html.presenting body { overflow: hidden; }
       </div>
     </div>
     <div class="cols4">
-      <div><h3>Ask agent</h3><p>Sends the thread to the agent as a quote with the PR, file, line and every comment. The agent explains each comment, judges whether it's valid and suggests options, without changing code.</p></div>
-      <div><h3>Fix</h3><p>The agent makes the smallest fix on the PR's branch, runs the checks, commits and pushes, then replies as you and resolves the thread. If it disagrees with a comment, it explains instead.</p></div>
-      <div><h3>New is marked new</h3><p>Threads and replies that arrive after you opened the PR get a blue <strong>New</strong> badge, with a count by the heading and <strong>Mark as seen</strong> to clear them.</p></div>
-      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so, with a <strong>Switch branch…</strong> button next to it.</p></div>
+      <div><h3>Calm, tabbed layout</h3><p>A borderless eyebrow bar flows into the PR icon, title, and two quiet metadata rows above <strong>Threads</strong>, <strong>Checks</strong>, and <strong>Conversation</strong> tabs—silent when healthy, with color only for exceptions.</p></div>
+      <div><h3>Code context &amp; filters</h3><p>Full-bleed, file-grouped threads mirror the Changes diff list: single-line left-truncating paths, Seti badges, clickable filenames, quiet 3-line hunks, a filter popover, and a right-side file index when expanded wide.</p></div>
+      <div><h3>Ask, Fix, or reply directly</h3><p><strong>Ask</strong> assesses a thread without editing code; <strong>Fix</strong> patches, runs checks, pushes, replies, and resolves. Or use <strong>Reply</strong>, <strong>Reply &amp; resolve</strong>, <strong>Resolve</strong>, and top-level <strong>Comment</strong> right in the panel, and <strong>Approve</strong> someone else's PR after a confirmation. The prompts behind Ask, Fix, Fix CI, Explain and Draft can be rewritten in <strong>Settings › Loom › Agent prompts</strong>.</p></div>
+      <div><h3>One blocker strip</h3><p>Wrong branch (<strong>Checkout</strong>), merge conflicts (<strong>Fix conflicts</strong>), failing CI (<strong>Fix CI</strong>), and draft status (<strong>Mark ready</strong>) group into one compact strip only when action is needed.</p></div>
     </div>
   </div>
 </section>
@@ -926,16 +1206,18 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div>
         <ul class="points">
           <li><h3>Active</h3><p>Only sessions that are waiting for you, running or unread, in that order, with a count on the tab.</p></li>
-          <li><h3>New</h3><p>Every folder, most recently active first. Pick one to start a session there. Loom reuses an empty session if the folder already has one.</p></li>
+          <li><h3>New</h3><p>Every folder, most recently active first, with its session count and last activity. Pick one to start a session there. Loom reuses an empty session if the folder already has one.</p></li>
           <li><h3>Model aliases</h3><p>Name the setups you use, such as <strong>Review</strong> or <strong>Coding</strong>, each with a model and a reasoning level. A new session can start by asking which alias to use.</p></li>
-          <li><h3>PRs</h3><p>Your open and draft pull requests across the GitHub repos behind your folders, with review state, unresolved threads and checks.</p></li>
+          <li><h3>PRs</h3><p><strong>Mine</strong> lists your open and draft pull requests; <strong>Review requested</strong> lists the ones waiting on you. Each row shows review state, unresolved threads, checks and the folder that has its branch checked out. Opening a review request that isn't checked out yet runs <strong>Review PR</strong>. A red count on the tab flags failing checks or requested changes.</p></li>
         </ul>
         <div class="keylist" data-present="keys" aria-label="Pop-up shortcuts">
           <div><span>Switch tab</span><span class="keys"><kbd>⇥</kbd></span></div>
+          <div><span>Jump to a tab</span><span class="keys"><kbd data-keys="mod 1">⌘1</kbd>–<kbd>4</kbd></span></div>
           <div><span>Move</span><span class="keys"><kbd>↑</kbd><kbd>↓</kbd></span></div>
           <div><span>Open, or start a session</span><span class="keys"><kbd>↵</kbd></span></div>
+          <div><span>Row actions</span><span class="keys"><kbd data-keys="mod .">⌘.</kbd></span></div>
           <div><span>Search</span><span class="keys"><kbd data-keys="mod F">⌘F</kbd></span></div>
-          <div><span>Back, or close</span><span class="keys"><kbd>esc</kbd></span></div>
+          <div><span>Clear search, back, or close</span><span class="keys"><kbd>esc</kbd></span></div>
         </div>
       </div>
       <div>
@@ -963,7 +1245,7 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div><span class="tag">Sessions</span><h3>Archive with Undo</h3><p>Archiving the open session takes you back to the one you had open before, even when you archive with OpenCode's own shortcut.</p></div>
       <div><span class="tag">Layout</span><h3>Hide folders you don't use</h3><p>A hidden folder leaves the tree and the git checks. Bring it back from <strong>Settings › Loom</strong>.</p></div>
       <div><span class="tag">Layout</span><h3>Long names stay readable</h3><p>Long folder and branch names are shortened in the middle, keeping the start and the end. Hover a cut-off name and it scrolls to show the rest.</p></div>
-      <div><span class="tag">Pop-up</span><h3>Opens where you want</h3><p>The pop-up opens on the tab you used last, always on All, or on Active whenever a session is running, waiting or unread.</p></div>
+      <div><span class="tag">Pop-up</span><h3>Opens where you want</h3><p>The pop-up opens on the tab you used last, even after a restart, always on All, or on Active whenever a session is running, waiting or unread. Every search starts empty.</p></div>
       <div><span class="tag">Git</span><h3>Counts that stay current</h3><p>Each repo is fetched every three minutes while OpenCode is focused, the way VS Code's autofetch works. Worktrees of a repo share one fetch. Loom never pulls, pushes or prunes on its own.</p></div>
       <div><span class="tag">Git</span><h3>Never blocks your git</h3><p>Status is read without taking git's lock. Turn on git's file watcher and folders refresh every ten seconds instead of every minute.</p></div>
       <div><span class="tag">Safety</span><h3>Falls back cleanly</h3><p>If an OpenCode update changes the sidebar markup, the built-in list comes back with a notice, and <kbd data-keys="mod shift E">⌘⇧E</kbd> keeps working.</p></div>
@@ -1058,6 +1340,8 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 /* ---------- platform keys ---------- */
 const keyName = { mod: isMac ? '⌘' : 'Ctrl', shift: isMac ? '⇧' : 'Shift', alt: isMac ? '⌥' : 'Alt', Tab: isMac ? '⇥' : 'Tab' }
 $$('[data-keys]').forEach(el => { el.textContent = el.dataset.keys.split(' ').map(k => keyName[k] || k).join(isMac ? '' : '+') })
+const POP_HINTS = `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>1–4</kbd>jump to tab</div><div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>close</div>`
+const POP_FOOT = `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div>`
 
 /* ---------- tooltip ---------- */
 const tip = document.createElement('div')
@@ -1082,7 +1366,7 @@ document.addEventListener('mouseover', e => {
 })
 addEventListener('scroll', () => { tip.classList.remove('on'); tipFor = null; closeMenu() }, { passive: true })
 const KEY_TIPS = {
-  main: `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>close</div>`,
+  main: POP_HINTS,
   alias: `<div class="krow"><kbd>↑↓</kbd>move</div><div class="krow"><kbd>↵</kbd>create</div><div class="krow"><kbd>esc</kbd>back</div>`,
 }
 
@@ -1113,6 +1397,12 @@ function openMenu(x, y, items) {
   menuEl.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return
     const fn = items[+b.dataset.i][1]; closeMenu(); fn && fn()
+  })
+  const back = document.activeElement
+  menuEl.addEventListener('keydown', e => {
+    const bs = $$('button', menuEl), i = bs.indexOf(document.activeElement)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus() }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenu(); back?.focus?.({ preventScroll: true }) }
   })
   menuEl.querySelector('button')?.focus({ preventScroll: true })
 }
@@ -1390,6 +1680,7 @@ function bindTree(root, m, render, opts = {}) {
   function gitAction(f, kind) {
     if (kind === 'changes') return showSection('changes')
     if (kind === 'switch') return toast(`Switch branch in ${esc(f.name)}: local branches first, then remote ones`)
+    if (kind === 'review') return toast(`Review PR in ${esc(f.name)}: search open PRs or paste a PR URL, then Loom checks it out and opens the PR beside its commits`)
     const t = toast(kind === 'pull' ? `Pulling… <span style="opacity:.6">${esc(f.name)} · ${esc(f.branch)}</span>` : `Pushing… <span style="opacity:.6">${esc(f.name)} · ${esc(f.branch)}</span>`, null, null, 1200)
     setTimeout(() => {
       if (kind === 'pull') { toast(f.down ? `Updated: ${f.down + 2} files changed` : 'Already up to date'); f.down = 0 }
@@ -1439,9 +1730,10 @@ function bindTree(root, m, render, opts = {}) {
       const fi = +row.dataset.f, f = m.folders[fi]
       const app = openInApp()
       return openMenu(e.clientX, e.clientY, [
-        ['Changes…', () => gitAction(f, 'changes')],
+        ['Changes', () => gitAction(f, 'changes')],
+        ['Review PR', () => gitAction(f, 'review')],
         ...(app ? [[`Open in ${app[1]}`, () => toast(`Opens ~/dev/${esc(f.name)} in ${esc(app[1])}`)]] : []), '-',
-        ['Pull…', () => gitAction(f, 'pull')], ['Push…', () => gitAction(f, 'push')], ['Switch branch…', () => gitAction(f, 'switch')], '-',
+        ['Pull', () => gitAction(f, 'pull')], ['Push', () => gitAction(f, 'push')], ['Switch branch', () => gitAction(f, 'switch')], '-',
         ['Hide folder', () => { f.hidden = true; rerender(); toast(`Hid ${esc(f.name)}. Show it again under Settings › Loom › Hidden folders.`) }],
       ])
     }
@@ -1492,18 +1784,18 @@ const FILES0 = [
     { lines: [
       L(' ', 15, `router.<span class="f">post</span>(<span class="s">"/refunds"</span>, <span class="k">async</span> (req) <span class="k">=></span> {`),
       L('a', 16, `  <span class="k">const</span> key <span class="k">=</span> <span class="f">requireIdempotencyKey</span>(req)`),
-      L('d', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">create</span>(req.body)`),
-      L('a', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">createOnce</span>(key, req.body)`),
+      L('d', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f"><mark class="wd-d">create</mark></span>(req.body)`),
+      L('a', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f"><mark class="wd-a">createOnce</mark></span>(<mark class="wd-a">key, </mark>req.body)`),
       L(' ', 18, `  <span class="k">return</span> <span class="f">json</span>(refund, <span class="nu">201</span>)`),
     ] },
-    { gap: 22, extra: [
+    { gap: 22, scope: 'router.get("/refunds/:id", async (req) =>', extra: [
       L(' ', 19, `})`),
       L(' ', 20, ``),
     ] },
     { lines: [
       L(' ', 41, `router.<span class="f">get</span>(<span class="s">"/refunds/:id"</span>, <span class="k">async</span> (req) <span class="k">=></span> {`),
-      L('d', 42, `  <span class="k">return</span> <span class="f">json</span>(<span class="k">await</span> refunds.<span class="f">get</span>(req.params.id))`),
-      L('a', 42, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">get</span>(req.params.id)`),
+      L('d', 42, `  <span class="k"><mark class="wd-d">return</mark></span> <span class="f"><mark class="wd-d">json</mark></span><mark class="wd-d">(</mark><span class="k">await</span> refunds.<span class="f">get</span>(req.params.id)<mark class="wd-d">)</mark>`),
+      L('a', 42, `  <span class="k"><mark class="wd-a">const</mark></span><mark class="wd-a"> refund </mark><span class="k"><mark class="wd-a">=</mark></span> <span class="k">await</span> refunds.<span class="f">get</span>(req.params.id)`),
       L('a', 43, `  <span class="k">return</span> refund <span class="k">?</span> <span class="f">json</span>(refund) <span class="k">:</span> <span class="f">notFound</span>()`),
       L(' ', 44, `})`),
     ] },
@@ -1529,22 +1821,29 @@ const FILES0 = [
     { lines: [
       L(' ', 38, `<span class="k">export function</span> <span class="f">refundCap</span>(merchant: <span class="t">Merchant</span>): <span class="t">Money</span> {`),
       L('d', 39, `  <span class="k">return</span> DEFAULT_CAP`),
-      L('a', 39, `  <span class="k">return</span> merchant.refundCap <span class="k">??</span> DEFAULT_CAP`),
+      L('a', 39, `  <span class="k">return</span> <mark class="wd-a">merchant.refundCap </mark><span class="k"><mark class="wd-a">??</mark></span><mark class="wd-a"> </mark>DEFAULT_CAP`),
       L(' ', 40, `}`),
     ] },
-    { gap: 24, extra: [
+    { gap: 24, scope: 'export function remainingRefundable(charge: Charge)', extra: [
       L(' ', 41, ``),
       L(' ', 42, `<span class="cmt">// Refunds never exceed what is left on the charge.</span>`),
     ] },
     { lines: [
       L(' ', 65, `<span class="k">export function</span> <span class="f">remainingRefundable</span>(charge: <span class="t">Charge</span>) {`),
-      L('d', 66, `  <span class="k">return</span> charge.amount`),
-      L('a', 66, `  <span class="k">const</span> left <span class="k">=</span> charge.amount <span class="k">-</span> charge.refunded`),
+      L('d', 66, `  <span class="k"><mark class="wd-d">return</mark></span> charge.amount`),
+      L('a', 66, `  <span class="k"><mark class="wd-a">const</mark></span><mark class="wd-a"> left </mark><span class="k"><mark class="wd-a">=</mark></span> charge.amount <span class="k"><mark class="wd-a">-</mark></span><mark class="wd-a"> charge.refunded</mark>`),
       L('a', 67, `  <span class="k">return</span> Math.<span class="f">max</span>(<span class="nu">0</span>, Math.<span class="f">min</span>(left, <span class="f">refundCap</span>(charge.merchant)))`),
       L(' ', 68, `}`),
     ] },
   ] },
 ]
+FILES0.push({ dir: '', name: 'bun.lock', ft: '{}', st: 'M', add: 36, del: 12, stage: 'none', commits: ['84d0b11'], segs: [
+  { lines: [
+    L(' ', 210, `    <span class="s">"hono"</span>: [<span class="s">"hono@4.6.3"</span>, <span class="s">""</span>, {}, <span class="s">"sha512-…"</span>],`),
+    L('d', 211, `    <span class="s">"zod"</span>: [<span class="s">"zod@3.23.8"</span>, <span class="s">""</span>, {}, <span class="s">"sha512-…"</span>],`),
+    L('a', 211, `    <span class="s">"zod"</span>: [<span class="s">"zod@3.24.1"</span>, <span class="s">""</span>, {}, <span class="s">"sha512-…"</span>],`),
+  ] },
+] })
 const COMMITS = [
   { id: 'a1c9e2f', subj: 'Read refund cap from merchant settings', add: 25, del: 11 },
   { id: '84d0b11', subj: 'Require Idempotency-Key on refunds', add: 37, del: 3 },
@@ -1557,19 +1856,75 @@ const VIEWS = {
 }
 
 function makeChanges(root, opt = {}) {
-  const S = { view: 'unstaged', commit: null, files: clone(FILES0), shut: new Set(), extra: new Set(), tree: !opt.compact, sel: 0, menu: false }
+  const CTX_STEPS = [0, 1, 3, 6, 12]
+  const S = {
+    view: 'unstaged',
+    commit: null,
+    files: clone(FILES0),
+    shut: new Set(),
+    extra: new Set(),
+    showMin: new Set(),
+    tree: !opt.compact,
+    sel: 1,
+    menu: false,
+    more: false,
+    fltOpen: false,
+    filters: { deleted: true, tests: true, generated: true },
+    split: false,
+    wrap: false,
+    ignoreWs: false,
+    ctxIdx: 2,
+    showAll: false,
+    lsel: opt.compact ? null : { file: 1, anchor: 1, focus: 3 },
+    commentOpen: false,
+    commentText: '',
+    copied: null,
+    commitMsg: '',
+    commitOpen: true,
+  }
+  let dragFile = null
+  let copyTimer = null
+  const isTest = f => /\.(test|spec)\.[jt]sx?$/.test(f.name)
+  const isGen = f => f.name.endsWith('.lock') || f.name.endsWith('lock.json')
+  const hasFilter = () => !S.filters.deleted || !S.filters.tests || !S.filters.generated
   const readOnly = () => S.view === 'commits'
   const canDiscard = () => !readOnly() && S.view !== 'staged'
-  const inView = f => S.view === 'commits' ? (S.commit ? f.commits.includes(S.commit) : true) : VIEWS[S.view].has(f)
-  const totals = () => S.files.filter(inView).reduce((a, f) => [a[0] + f.add, a[1] + f.del], [0, 0])
+  const inMode = f => S.view === 'commits' ? (S.commit ? f.commits.includes(S.commit) : true) : VIEWS[S.view].has(f)
+  const inView = f => {
+    if (!inMode(f)) return false
+    if (!S.filters.deleted && f.st === 'D') return false
+    if (!S.filters.tests && isTest(f)) return false
+    if (!S.filters.generated && isGen(f)) return false
+    return true
+  }
+  const totals = () => S.files.filter(inMode).reduce((a, f) => [a[0] + f.add, a[1] + f.del], [0, 0])
   const label = () => S.view === 'commits'
     ? (S.commit ? COMMITS.find(c => c.id === S.commit).subj : 'All commits')
     : VIEWS[S.view].label
   const viewIcon = () => S.view === 'commits' ? 'commit' : VIEWS[S.view].icon
   const aggr = list => list.every(f => f.stage === 'on') ? 'on' : list.every(f => f.stage === 'none') ? '' : 'part'
   const nums = f => `${f.add ? `<span class="n a">+${f.add}</span>` : ''}${f.del ? `<span class="n r">−${f.del}</span>` : ''}`
-  const sq = f => `<span class="sq ${f.st.toLowerCase()}" data-tip="${{ M: 'Modified', A: 'Added', D: 'Deleted' }[f.st]}">${{ M: '•', A: '+', D: '−' }[f.st]}</span>`
-  const ft = f => `<span class="ft ${f.ft === 'TS' ? 'ts' : 'md'}">${f.ft}</span>`
+  const sq = f => `<span class="sq ${f.st.toLowerCase()}" data-tip="${{ M: 'Modified', A: 'Added', D: 'Deleted' }[f.st]}"></span>`
+  const ft = f => `<span class="ft ${isTest(f) ? 'test' : f.ft === 'TS' ? 'ts' : 'md'}">${f.ft}</span>`
+  const fileLines = i => {
+    const out = []
+    S.files[i].segs.forEach((sg, si) => {
+      if (sg.gap) { if (S.showAll || S.extra.has(i + ':' + si)) out.push(...sg.extra) }
+      else out.push(...sg.lines)
+    })
+    return out
+  }
+  const selInfo = i => {
+    if (!S.lsel || S.lsel.file !== i) return null
+    const all = fileLines(i)
+    const from = Math.max(0, Math.min(S.lsel.anchor, S.lsel.focus))
+    const to = Math.min(all.length - 1, Math.max(S.lsel.anchor, S.lsel.focus))
+    if (to < from) return null
+    const picked = all.slice(from, to + 1)
+    const a = picked[0].n, b = picked[picked.length - 1].n
+    return { from, to, picked, label: a === b ? `L${a}` : `L${a}–${b}` }
+  }
+  const plainText = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
   function menuHTML() {
     if (!S.menu) return ''
@@ -1578,33 +1933,110 @@ function makeChanges(root, opt = {}) {
     let h = `<div class="dd" role="menu">` + row('unstaged', 'file', 'Unstaged', t('unstaged')) + row('staged', 'checklist', 'Staged', t('staged')) + row('uncommitted', 'sessions', 'Uncommitted', t('uncommitted'))
     h += `<div style="position:relative">${row('commits', 'commit', 'Commits', null, true)}`
     if (S.menu === 'commits') {
-      h += `<div class="dd sub">` + `<button type="button" data-commit="">All commits<span class="n a" style="margin-left:auto">+68</span><span class="n r">−15</span><span class="ck">${S.view === 'commits' && !S.commit ? ic('check') : ''}</span></button>`
-      h += COMMITS.map(c => `<button type="button" data-commit="${c.id}" data-tip="${c.id}… ${esc(c.subj)}"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.subj)}</span><span class="n a">+${c.add}</span><span class="n r">−${c.del}</span><span class="ck">${S.commit === c.id ? ic('check') : ''}</span></button>`).join('')
+      h += `<div class="dd sub"><button type="button" data-commit=""><span style="font-weight:500">All commits</span><span class="n a" style="margin-left:auto">+68</span><span class="n r">−15</span><span class="ck">${S.view === 'commits' && !S.commit ? ic('check') : ''}</span></button><div class="msep"></div>`
+      h += COMMITS.map(c => `<button type="button" data-commit="${c.id}" data-tip="${c.id} ${esc(c.subj)}"><span class="sha">${c.id}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.subj)}</span><span class="n a">+${c.add}</span><span class="n r">−${c.del}</span><span class="ck">${S.commit === c.id ? ic('check') : ''}</span></button>`).join('')
       h += `</div>`
     }
     return h + `</div></div>`
   }
+  function moreHTML() {
+    if (!S.more) return ''
+    return `<div class="cp-more-menu" role="menu">
+      <div class="mhead">Diff options</div>
+      <button type="button" data-more-wrap><span class="mi">${ic('wrap')}</span><span>Word wrap</span><span class="mtog ${S.wrap ? 'on' : ''}"></span></button>
+      <button type="button" data-more-ws><span class="mi">${ic('ws')}</span><span>Ignore whitespace</span><span class="mtog ${S.ignoreWs ? 'on' : ''}"></span></button>
+      <div class="msep"></div>
+      <div class="mhead">Actions</div>
+      <button type="button" data-more-refresh><span class="mi">${ic('refresh')}</span><span>Refresh</span></button>
+      <button type="button" data-more-copy><span class="mi">${ic('copy')}</span><span>Copy file list</span></button>
+      <button type="button" data-more-open><span class="mi">${ic('open-ext')}</span><span>Open in Cursor</span></button>
+      ${canDiscard() ? `<div class="msep"></div><button type="button" class="danger" data-discard="all"><span class="mi">${ic('undo')}</span><span>Discard all changes</span></button>` : ''}
+    </div>`
+  }
+  function pairSplit(lines, startIdx) {
+    const rows = []
+    let k = 0
+    while (k < lines.length) {
+      if (lines[k].k === ' ') { rows.push([{ l: lines[k], i: startIdx + k }, { l: lines[k], i: startIdx + k }]); k++; continue }
+      const dels = [], adds = []
+      while (k < lines.length && lines[k].k !== ' ') {
+        if (lines[k].k === 'd') dels.push({ l: lines[k], i: startIdx + k })
+        else adds.push({ l: lines[k], i: startIdx + k })
+        k++
+      }
+      const n = Math.max(dels.length, adds.length)
+      for (let m = 0; m < n; m++) rows.push([dels[m] || null, adds[m] || null])
+    }
+    return rows
+  }
   function diffsHTML() {
     const list = S.files.map((f, i) => [f, i]).filter(([f]) => inView(f))
-    if (!list.length) return `<div class="empty-note">No changes in this view.</div>`
+    if (!list.length) return `<div class="empty-note"><span>No changes in this view.</span>${hasFilter() ? `<button type="button" class="empty-act" data-flt-reset>Reset filters</button>` : ''}</div>`
     return list.map(([f, i]) => {
       const shut = S.shut.has(i)
+      const info = selInfo(i)
+      const path = f.dir + f.name
+      const copied = S.copied === path
       let h = `<div class="fh ${shut ? 'shut' : ''} ${S.sel === i ? 'sel' : ''}" data-fh="${i}">
         <span class="tw">${ic('chev-down')}</span>
         ${readOnly() ? '' : `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="Stage ${esc(f.name)}"></button>`}
-        ${ft(f)}<span class="path"><bdi>${f.dir}${f.name}</bdi></span>
+        ${ft(f)}<span class="path"><bdi><span class="pdir">${f.dir}</span><span class="pname">${f.name}</span></bdi></span>
+        <button type="button" class="copy-p ${copied ? 'ok' : ''}" data-copy-path="${esc(path)}" data-tip="${copied ? 'Copied' : 'Copy path'}" aria-label="Copy path">${ic(copied ? 'check' : 'copy')}</button>
         <span class="nums">${nums(f)}</span><span class="sp"></span>
-        ${canDiscard() && f.stage !== 'on' ? `<button type="button" class="ibtn" style="width:24px;height:24px" data-discard="${i}" data-tip="Discard changes">${ic('undo')}</button>` : ''}
+        <span class="hacts">
+          <button type="button" class="expl ${info ? 'on' : ''}" data-explain="${i}">${info ? `Explain ${info.label}` : 'Explain'}</button>
+          ${canDiscard() && f.stage !== 'on' ? `<button type="button" class="ibtn" style="width:24px;height:24px" data-discard="${i}" data-tip="Discard changes">${ic('undo')}</button>` : ''}
+        </span>
       </div>`
-      if (!shut) {
-        h += `<div class="fbody">`
+      if (!shut && (isGen(f) || f.st === 'D') && !S.showMin.has(i)) {
+        h += `<div class="cp-min"><span>${f.st === 'D' ? `Deleted file · ${f.del} lines removed` : `Lockfile · +${f.add} −${f.del}`}</span>${f.segs.length ? `<button type="button" class="empty-act" data-show-min="${i}">Show diff</button>` : ''}</div>`
+      } else if (!shut) {
+        h += `<div class="fbody ${S.split ? 'cp-split' : ''} ${S.wrap ? 'wrap' : ''}">`
+        let li = 0
+        const signOf = k => k === 'a' ? '+' : k === 'd' ? '−' : ' '
+        const selBarHTML = () => {
+          if (!info) return ''
+          const target = `${f.name}:${info.label}`
+          if (S.commentOpen) {
+            return `<div class="cp-sel-row"><div class="cp-icom"><textarea rows="2" data-icom-ta placeholder="Ask the agent about ${esc(target)}">${esc(S.commentText)}</textarea><div class="cp-icom-acts"><span class="cp-sel-tag">${esc(target)}</span><span class="sp"></span><button type="button" class="cp-sbtn" data-icom-cancel>Cancel</button><button type="button" class="cp-sbtn pri" data-icom-send="${i}">Send to agent</button></div></div></div>`
+          }
+          const lineActs = !readOnly() ? `<span class="cp-ssep"></span><button type="button" class="cp-sbtn icb cp-hbtn st" data-stage-lines="${i}" data-tip="Stage selected lines">${ic('plus')}</button>${canDiscard() ? `<button type="button" class="cp-sbtn icb cp-hbtn dc" data-discard-lines="${i}" data-tip="Discard selected lines">${ic('undo')}</button>` : ''}` : ''
+          return `<div class="cp-sel-row"><div class="cp-sel-pill"><span class="cp-sel-tag">${esc(target)}</span><button type="button" class="cp-sbtn pri" data-icom-open>Ask agent</button><button type="button" class="cp-sbtn" data-explain="${i}">Explain</button><button type="button" class="cp-sbtn" data-attach="${i}">Attach</button><button type="button" class="cp-sbtn" data-copy-sel>Copy</button>${lineActs}</div></div>`
+        }
+        const hunkActs = () => !readOnly() ? `<span class="cp-hacts"><button type="button" class="cp-hbtn st" data-stage-hunk="${i}" data-tip="${S.view === 'staged' ? 'Unstage hunk' : 'Stage hunk'}">${ic(S.view === 'staged' ? 'x' : 'plus')}</button>${canDiscard() ? `<button type="button" class="cp-hbtn dc" data-discard-hunk="${i}" data-tip="Discard hunk">${ic('undo')}</button>` : ''}</span>` : ''
+        const renderRun = lines => {
+          const start = li
+          li += lines.length
+          let hunkShown = false
+          if (!S.split) {
+            return lines.map((l, off) => {
+              const idx = start + off
+              const on = info && idx >= info.from && idx <= info.to
+              const firstChanged = l.k !== ' ' && !hunkShown
+              if (firstChanged) hunkShown = true
+              return `<div class="dl ${l.k === ' ' ? 'ctx' : l.k} ${on ? 'lsel' : ''}" data-dl="${i}:${idx}"><span class="ln" data-ln="${i}:${idx}">${l.n}</span><span class="sg">${signOf(l.k)}</span><code>${l.code || ' '}</code>${firstChanged ? hunkActs() : ''}</div>${info && idx === info.to ? selBarHTML() : ''}`
+            }).join('')
+          }
+          const cell = (item, right, showHunk) => {
+            const sideCls = right ? 'sr' : ''
+            if (!item) return `<div class="dl empty ${sideCls}"><span class="ln"></span><span class="sg"> </span><code> </code>${showHunk ? hunkActs() : ''}</div>`
+            const on = info && item.i >= info.from && item.i <= info.to
+            return `<div class="dl ${item.l.k === ' ' ? 'ctx' : item.l.k} ${sideCls} ${on ? 'lsel' : ''}" data-dl="${i}:${item.i}"><span class="ln" data-ln="${i}:${item.i}">${item.l.n}</span><span class="sg">${signOf(item.l.k)}</span><code>${item.l.code || ' '}</code>${showHunk ? hunkActs() : ''}</div>`
+          }
+          return pairSplit(lines, start).map(([l, r]) => {
+            const firstChanged = ((l && l.l.k !== ' ') || (r && r.l.k !== ' ')) && !hunkShown
+            if (firstChanged) hunkShown = true
+            const hitEnd = info && ((l && l.i === info.to) || (r && r.i === info.to))
+            return cell(l, false, false) + cell(r, true, firstChanged) + (hitEnd ? selBarHTML() : '')
+          }).join('')
+        }
         f.segs.forEach((sg, si) => {
           if (sg.gap) {
             const key = i + ':' + si
-            if (S.extra.has(key)) h += sg.extra.map(l => `<div class="dl"><span class="ln">${l.n}</span><code>${l.code || ' '}</code></div>`).join('')
-            else h += `<div class="gap"><span class="ar"><button type="button" data-gap="${key}" data-tip="Show more lines below">${ic('chev-down')}</button><button type="button" data-gap="${key}" data-tip="Show more lines above">${ic('chev-up')}</button></span><button type="button" class="lbl" data-gap="${key}">${sg.gap} unmodified lines</button></div>`
+            if (S.showAll || S.extra.has(key)) h += renderRun(sg.extra)
+            else h += `<div class="gap"><span class="ar"><button type="button" data-gap="${key}" data-tip="Show more lines below">${ic('chev-down')}</button><button type="button" data-gap="${key}" data-tip="Show more lines above">${ic('chev-up')}</button></span><button type="button" class="lbl" data-gap="${key}">${sg.gap} unmodified lines${sg.scope ? `<span class="gscope"> · ${esc(sg.scope)}</span>` : ''}</button></div>`
           } else {
-            h += sg.lines.map(l => `<div class="dl ${l.k === ' ' ? '' : l.k}"><span class="ln">${l.n}</span><code>${l.code}</code></div>`).join('')
+            h += renderRun(sg.lines)
           }
         })
         h += `</div>`
@@ -1614,39 +2046,80 @@ function makeChanges(root, opt = {}) {
   }
   function treeHTML() {
     const groups = {}
-    S.files.forEach((f, i) => (groups[f.dir] ||= []).push([f, i]))
+    S.files.forEach((f, i) => { if (inView(f)) (groups[f.dir] ||= []).push([f, i]) })
     const listed = S.files.filter(inView)
+    const modeList = S.files.filter(inMode)
+    const testCount = modeList.filter(isTest).length
+    const delCount = modeList.filter(f => f.st === 'D').length
+    const genCount = modeList.filter(isGen).length
     const xBtn = (key, tip) => `<button type="button" class="ibtn x" style="width:22px;height:22px" data-discard="${key}" data-tip="${tip}">${ic('undo')}</button>`
     const canX = list => canDiscard() && list.some(f => f.stage !== 'on')
-    let h = `<div class="asearch">${ic('search')}<span>Search files</span></div>`
-    h += `<div class="crow all">${readOnly() ? '' : `<button type="button" class="chk ${aggr(listed.length ? listed : S.files)}" data-chk="all" aria-label="Stage all"></button>`}<span class="nm">${listed.length} ${listed.length === 1 ? 'file' : 'files'} changed</span>${canX(listed) ? xBtn('all', 'Discard all changes') : ''}</div>`
+    const fltMenu = S.fltOpen ? `<div class="cp-flt-menu" role="menu">
+      <div class="cp-flt-head"><span>Show</span>${hasFilter() ? `<button type="button" data-flt-reset>Reset</button>` : ''}</div>
+      <button type="button" data-flt="deleted"><span class="chk ${S.filters.deleted ? 'on' : ''}"></span><span>Deleted files</span><span class="fc">${delCount}</span></button>
+      <button type="button" data-flt="tests"><span class="chk ${S.filters.tests ? 'on' : ''}"></span><span>Test files</span><span class="fc">${testCount}</span></button>
+      <button type="button" data-flt="generated"><span class="chk ${S.filters.generated ? 'on' : ''}"></span><span>Lock &amp; generated</span><span class="fc">${genCount}</span></button>
+    </div>` : ''
+    let h = `<div class="cp-search-row"><div class="asearch">${ic('search')}<span>Search files</span></div><div class="cp-flt-wrap ${hasFilter() ? 'on' : ''}"><button type="button" class="ibtn" style="width:26px;height:26px" data-flt-btn data-tip="Filter files">${ic('filter')}</button>${fltMenu}</div></div>`
+    h += `<div class="crow all">${readOnly() ? '' : `<button type="button" class="chk ${aggr(listed)}" data-chk="all" aria-label="Stage all"></button>`}<span class="nm">${listed.length} ${listed.length === 1 ? 'file' : 'files'} changed</span>${canX(listed) ? xBtn('all', 'Discard all changes') : ''}</div>`
+    h += `<div class="cp-tree-list">`
     Object.entries(groups).forEach(([dir, fs]) => {
       h += `<div class="crow" style="padding-left:8px"><span style="display:flex;opacity:.6">${ic('chev-down')}</span>${readOnly() ? '' : `<button type="button" class="chk ${aggr(fs.map(x => x[0]))}" data-chk="dir:${dir}" aria-label="Stage ${dir}"></button>`}<span class="nm">${dir.slice(0, -1).split('/').join(' / ')}</span>${canX(fs.map(x => x[0])) ? xBtn('dir:' + dir, 'Discard changes in this folder') : ''}</div>`
       fs.forEach(([f, i]) => {
-        const out = !inView(f)
         const x = canX([f])
-        h += `<div class="crow file ${x ? 'can-x' : ''} ${S.sel === i ? 'sel' : ''} ${out ? 'out' : ''}" data-pick="${i}" style="padding-left:34px">${readOnly() ? '' : `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="Stage ${esc(f.name)}"></button>`}${ft(f)}<span class="nm">${f.name}</span><span class="cmeta">${nums(f)}${sq(f)}</span>${x ? xBtn(i, 'Discard changes') : ''}</div>`
+        h += `<div class="crow file ${x ? 'can-x' : ''} ${S.sel === i ? 'sel' : ''}" data-pick="${i}" style="padding-left:34px"><span class="tguide" style="left:15px"></span>${readOnly() ? '' : `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="Stage ${esc(f.name)}"></button>`}${ft(f)}<span class="nm">${f.name}</span><span class="cmeta">${nums(f)}${sq(f)}</span>${x ? xBtn(i, 'Discard changes') : ''}</div>`
       })
     })
+    h += `</div>`
+    if (!readOnly()) {
+      const stagedN = S.files.filter(f => f.stage !== 'none').length
+      const ready = stagedN > 0 && S.commitMsg.trim().length > 0
+      if (!S.commitOpen) {
+        h += `<button type="button" class="cp-commit-bar" data-commit-toggle><span class="${stagedN ? 'ok' : ''}">${stagedN ? `${stagedN} staged` : 'Stage files to commit'}</span><span style="display:inline-flex;align-items:center;gap:4px">Commit ${ic('chev-up')}</span></button>`
+      } else {
+        h += `<div class="cp-commit">
+          <div class="cp-commit-h"><button type="button" class="cp-ctog" data-commit-toggle data-tip="Collapse commit box">${ic('chev-down')}</button><span class="${stagedN ? 'ok' : ''}">${stagedN ? `${stagedN} staged` : 'Stage files to commit'}</span>${stagedN === 0 && S.files.length ? `<button type="button" class="cp-clink" data-stage-all-quick>Stage all</button>` : ''}<button type="button" class="cp-draft" data-draft-msg data-tip="Generate a commit message from your changes">✦ Draft</button></div>
+          <textarea rows="3" data-commit-msg placeholder="Commit message">${esc(S.commitMsg)}</textarea>
+          <div class="cp-commit-acts">
+            <button type="button" class="cp-cbtn pri" data-do-commit="commit" ${ready ? '' : 'disabled'}>Commit</button>
+            <button type="button" class="cp-cbtn" data-do-commit="push" ${ready ? '' : 'disabled'}>Commit &amp; Push</button>
+          </div>
+        </div>`
+      }
+    }
     return h
   }
   function paint() {
     const [a, d] = totals()
+    const ctxLines = CTX_STEPS[S.ctxIdx]
     root.innerHTML = `
       <div class="cp-bar">
         <div style="position:relative">
           <button type="button" class="cp-mode ${S.menu ? 'open' : ''}" data-mode aria-label="Which changes" aria-expanded="${!!S.menu}"><span class="d">${ic(viewIcon())}</span><span>${esc(label())}</span><span class="n a">+${a}</span><span class="n r">−${d}</span><span class="d">${ic('chev-down')}</span></button>
           ${menuHTML()}
         </div>
-        <button type="button" class="cp-brb" data-switch><span>feat/partial-refunds</span>${ic('chev-down')}</button>
+        <button type="button" class="cp-brb" data-switch>${ic('branch')}<span>feat/partial-refunds</span>${ic('chev-down')}</button>
+        <span class="cp-sep"></span>
+        <div class="cp-ctx">
+          <button type="button" class="ibtn ${!S.showAll && S.ctxIdx === 0 ? 'off' : ''}" data-ctx-less data-tip="${S.showAll ? `Show ${ctxLines} lines of context` : `Less context (${ctxLines} lines)`}">${ic('ctx-less')}</button>
+          <button type="button" class="ibtn ${S.showAll || S.ctxIdx === CTX_STEPS.length - 1 ? 'off' : ''}" data-ctx-more data-tip="More context (${ctxLines} lines)">${ic('ctx-more')}</button>
+          <button type="button" class="ibtn ${S.showAll ? 'act' : ''}" data-ctx-all data-tip="${S.showAll ? `Show ${ctxLines} lines of context` : 'Show all unmodified lines'}">${ic('ctx-all')}</button>
+        </div>
         <span class="sp"></span>
-        ${canDiscard() ? `<button type="button" class="ibtn" data-discard="all" data-tip="Discard all changes">${ic('undo')}</button>` : ''}
+        <div style="position:relative">
+          <button type="button" class="ibtn ${S.more ? 'on' : ''}" data-more data-tip="More options">${ic('dots')}</button>
+          ${moreHTML()}
+        </div>
+        <button type="button" class="ibtn ${S.split ? 'act' : ''}" data-split data-tip="${S.split ? 'Unified view' : 'Split view'}">${ic('split')}</button>
         <button type="button" class="ibtn" data-collapse-all data-tip="${S.shut.size ? 'Expand all files' : 'Collapse all files'}">${ic(S.shut.size ? 'expand' : 'collapse')}</button>
         <button type="button" class="ibtn" data-tip="Expand">${ic('expand-h')}</button>
         <button type="button" class="ibtn ${opt.compact ? 'off' : S.tree ? 'on' : ''}" data-tree data-tip="${opt.compact ? 'Widen the panel or expand it to show the file list' : S.tree ? 'Hide file list' : 'Show file list'}">${ic('tree')}</button>
       </div>
       <div class="cp-body">
-        <section class="cp-diffs">${diffsHTML()}</section>
+        <div class="cp-dwrap">
+          <section class="cp-diffs">${diffsHTML()}</section>
+          <div class="cp-mini" aria-hidden="true"><i class="a"></i><i class="c"></i><i class="c"></i><i class="b"></i><i class="a"></i><i class="d"></i><i class="a"></i><i class="c"></i><i class="c"></i><i class="d"></i><i class="a"></i><i class="c"></i><i class="b"></i><i class="a"></i></div>
+        </div>
         ${S.tree && !opt.compact ? `<aside class="cp-tree">${treeHTML()}</aside>` : ''}
       </div>
       ${S.confirm != null ? confirmHTML() : ''}`
@@ -1683,21 +2156,107 @@ function makeChanges(root, opt = {}) {
     const v = q('[data-view]')
     if (v) {
       if (v.dataset.view === 'commits') { S.menu = S.menu === 'commits' ? true : 'commits'; return paint() }
-      S.view = v.dataset.view; S.commit = null; S.menu = false; return paint()
+      S.view = v.dataset.view; S.commit = null; S.menu = false; S.lsel = null; return paint()
     }
     const c = q('[data-commit]')
-    if (c) { S.view = 'commits'; S.commit = c.dataset.commit || null; S.menu = false; return paint() }
-    if (q('[data-mode]')) { S.menu = S.menu ? false : true; return paint() }
-    if (S.menu) { S.menu = false; paint() }
+    if (c) { S.view = 'commits'; S.commit = c.dataset.commit || null; S.menu = false; S.lsel = null; return paint() }
+    if (q('[data-mode]')) { S.menu = S.menu ? false : true; S.more = false; S.fltOpen = false; return paint() }
+    if (q('[data-more]')) { S.more = !S.more; S.menu = false; S.fltOpen = false; return paint() }
+    if (q('[data-more-wrap]')) { S.wrap = !S.wrap; return paint() }
+    if (q('[data-more-ws]')) { S.ignoreWs = !S.ignoreWs; return paint() }
+    if (q('[data-more-refresh]')) { S.more = false; paint(); return toast('Refreshed git status and diffs') }
+    if (q('[data-more-copy]')) {
+      S.more = false; paint()
+      const list = S.files.filter(inView).map(f => f.dir + f.name)
+      navigator.clipboard?.writeText(list.join('\n')).catch(() => {})
+      return toast(`Copied ${list.length} file paths`)
+    }
+    if (q('[data-more-open]')) { S.more = false; paint(); return toast('Opened checkout-api-partial-refunds in Cursor') }
+    if (q('[data-flt-btn]')) { S.fltOpen = !S.fltOpen; S.menu = false; S.more = false; return paint() }
+    const flt = q('[data-flt]')
+    if (flt) { S.filters[flt.dataset.flt] = !S.filters[flt.dataset.flt]; return paint() }
+    if (q('[data-flt-reset]')) { S.filters = { deleted: true, tests: true, generated: true }; return paint() }
+    if (q('[data-split]')) { S.split = !S.split; return paint() }
+    if (q('[data-ctx-less]')) { if (S.showAll) S.showAll = false; else S.ctxIdx = Math.max(0, S.ctxIdx - 1); return paint() }
+    if (q('[data-ctx-more]')) { if (!S.showAll) S.ctxIdx = Math.min(CTX_STEPS.length - 1, S.ctxIdx + 1); return paint() }
+    if (q('[data-ctx-all]')) { S.showAll = !S.showAll; if (!S.showAll) S.extra.clear(); return paint() }
+    if (q('[data-commit-toggle]')) { S.commitOpen = !S.commitOpen; return paint() }
+    if (q('[data-stage-all-quick]')) { S.files.forEach(f => f.stage = 'on'); paint(); return toast('Staged all files') }
+    if (q('[data-icom-open]')) { S.commentOpen = true; paint(); root.querySelector('[data-icom-ta]')?.focus(); return }
+    if (q('[data-icom-cancel]')) { S.commentOpen = false; S.commentText = ''; return paint() }
+    const isend = q('[data-icom-send]')
+    if (isend) {
+      const i = +isend.dataset.icomSend, f = S.files[i], info = selInfo(i)
+      const scope = info ? `${f.name}:${info.label}` : f.name
+      S.commentOpen = false; S.commentText = ''; S.lsel = null; paint()
+      return toast(`Asked the agent about <b>${esc(scope)}</b>`)
+    }
+    const att = q('[data-attach]')
+    if (att) {
+      const i = +att.dataset.attach, f = S.files[i], info = selInfo(i)
+      const scope = info ? `${f.name}:${info.label}` : f.name
+      S.lsel = null; paint()
+      return toast(`Attached <b>${esc(scope)}</b> to chat composer`)
+    }
+    if (q('[data-copy-sel]')) {
+      const info = S.lsel ? selInfo(S.lsel.file) : null
+      return toast(info ? `Copied ${info.label}` : 'Copied selection')
+    }
+    if (q('[data-stage-hunk]') || q('[data-stage-lines]')) {
+      const isLines = !!q('[data-stage-lines]')
+      const label = S.view === 'staged' ? (isLines ? 'Unstaged selected lines' : 'Unstaged hunk') : (isLines ? 'Staged selected lines' : 'Staged hunk')
+      S.lsel = null; paint()
+      return toast(label, { label: 'Undo', run: () => toast('Undid partial stage') })
+    }
+    if (q('[data-discard-hunk]') || q('[data-discard-lines]')) {
+      return toast('Asks confirmation before discarding only those lines')
+    }
+    if (q('[data-draft-msg]')) {
+      S.commitMsg = 'Enforce refund idempotency keys and merchant caps'
+      paint()
+      return toast('Drafted commit message from changes')
+    }
+    const doCommit = q('[data-do-commit]')
+    if (doCommit) {
+      const push = doCommit.dataset.doCommit === 'push'
+      S.files = S.files.filter(f => f.stage !== 'on')
+      S.files.forEach(f => { if (f.stage === 'part') f.stage = 'none' })
+      S.commitMsg = ''
+      paint()
+      return toast(push ? 'Committed and pushed staged changes' : 'Committed staged changes')
+    }
+    if (S.menu || S.more || S.fltOpen) { S.menu = false; S.more = false; S.fltOpen = false; paint() }
     if (q('[data-switch]')) return toast('Switch branch in checkout-api-partial-refunds')
+    const cp = q('[data-copy-path]')
+    if (cp) {
+      e.stopPropagation()
+      const path = cp.dataset.copyPath
+      navigator.clipboard?.writeText(path).catch(() => {})
+      S.copied = path
+      clearTimeout(copyTimer)
+      copyTimer = setTimeout(() => { if (S.copied === path) { S.copied = null; paint() } }, 1500)
+      return paint()
+    }
+    const ex = q('[data-explain]')
+    if (ex) {
+      e.stopPropagation()
+      const i = +ex.dataset.explain
+      const f = S.files[i]
+      const info = selInfo(i)
+      const scope = info ? `${f.dir}${f.name}:${info.label}` : `${f.dir}${f.name}`
+      S.lsel = null
+      paint()
+      return toast(`Asked agent to briefly explain <b>${esc(scope)}</b> in chat`)
+    }
     const chk = q('[data-chk]')
     if (chk) {
       e.stopPropagation()
       const k = chk.dataset.chk
-      let group = k === 'all' ? S.files.filter(inView) : k.startsWith('dir:') ? S.files.filter(f => f.dir === k.slice(4)) : [S.files[+k]]
+      let group = k === 'all' ? S.files.filter(inView) : k.startsWith('dir:') ? S.files.filter(f => f.dir === k.slice(4) && inView(f)) : [S.files[+k]]
       if (!group.length) group = S.files
       const next = group.every(f => f.stage === 'on') ? 'none' : 'on'
       group.forEach(f => f.stage = next)
+      S.lsel = null
       return paint()
     }
     const dc = q('[data-discard]')
@@ -1709,7 +2268,9 @@ function makeChanges(root, opt = {}) {
       return paint()
     }
     const g = q('[data-gap]')
-    if (g) { S.extra.add(g.dataset.gap); return paint() }
+    if (g) { S.extra.add(g.dataset.gap); S.lsel = null; return paint() }
+    const sm = q('[data-show-min]')
+    if (sm) { S.showMin.add(Number(sm.dataset.showMin)); return paint() }
     if (q('[data-collapse-all]')) {
       if (S.shut.size) S.shut.clear(); else S.files.forEach((f, i) => inView(f) && S.shut.add(i))
       return paint()
@@ -1724,6 +2285,67 @@ function makeChanges(root, opt = {}) {
       const box = root.querySelector('.cp-diffs')
       if (head && box) box.scrollTo({ top: head.offsetTop - box.offsetTop - 0, behavior: reduced ? 'auto' : 'smooth' })
     }
+  })
+  root.addEventListener('input', e => {
+    const icom = e.target.closest('[data-icom-ta]')
+    if (icom) { S.commentText = icom.value; return }
+    const ta = e.target.closest('[data-commit-msg]')
+    if (!ta) return
+    S.commitMsg = ta.value
+    const stagedN = S.files.filter(f => f.stage !== 'none').length
+    const ready = stagedN > 0 && S.commitMsg.trim().length > 0
+    root.querySelectorAll('[data-do-commit]').forEach(btn => { btn.disabled = !ready })
+  })
+  const updateLineHighlight = () => {
+    root.querySelectorAll('[data-dl]').forEach(el => {
+      const [fi, idx] = el.dataset.dl.split(':').map(Number)
+      const info = selInfo(fi)
+      el.classList.toggle('lsel', !!(info && idx >= info.from && idx <= info.to))
+    })
+    root.querySelectorAll('[data-explain]').forEach(btn => {
+      const info = selInfo(+btn.dataset.explain)
+      btn.classList.toggle('on', !!info)
+      btn.textContent = info ? `Explain ${info.label}` : 'Explain'
+    })
+  }
+  root.addEventListener('pointerdown', e => {
+    const ln = e.target.closest('[data-ln]')
+    if (!ln || e.button !== 0) return
+    e.preventDefault()
+    window.getSelection()?.removeAllRanges()
+    const [fi, idx] = ln.dataset.ln.split(':').map(Number)
+    if (e.shiftKey && S.lsel && S.lsel.file === fi) {
+      S.lsel = { ...S.lsel, focus: idx }
+    } else if (!e.shiftKey && S.lsel && S.lsel.file === fi && S.lsel.anchor === idx && S.lsel.focus === idx) {
+      S.lsel = null
+    } else {
+      dragFile = fi
+      S.lsel = { file: fi, anchor: idx, focus: idx }
+    }
+    updateLineHighlight()
+  })
+  root.addEventListener('pointerover', e => {
+    if (dragFile === null) return
+    const dl = e.target.closest('[data-dl]')
+    if (!dl) return
+    const [fi, idx] = dl.dataset.dl.split(':').map(Number)
+    if (fi !== dragFile || !S.lsel || S.lsel.focus === idx) return
+    S.lsel = { ...S.lsel, focus: idx }
+    updateLineHighlight()
+  })
+  window.addEventListener('pointerup', () => { dragFile = null })
+  window.addEventListener('pointercancel', () => { dragFile = null })
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && S.lsel) { S.lsel = null; updateLineHighlight(); return }
+    if (!S.lsel || !(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'c') return
+    if (window.getSelection()?.toString()) return
+    const r = root.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0) return
+    const info = selInfo(S.lsel.file)
+    if (!info) return
+    e.preventDefault()
+    navigator.clipboard?.writeText(info.picked.map(l => plainText(l.code)).join('\n')).catch(() => {})
+    toast(`Copied ${info.label}`)
   })
   document.addEventListener('mousedown', e => { if (S.menu && !root.contains(e.target)) { S.menu = false; paint() } })
   paint()
@@ -1793,16 +2415,37 @@ setInterval(() => {
    Pull request panel
    ========================================================= */
 const PR = {
-  seenAll: false, busy: false,
+  seenAll: false, busy: false, tab: 'threads', showResolved: false, hideOutdated: false,
+  checks: [
+    { name: 'typecheck / tsc', status: 'ok', dur: '14s' },
+    { name: 'unit-tests / refunds', status: 'ok', dur: '38s' },
+    { name: 'build / bundle', status: 'ok', dur: '19s' },
+  ],
+  reviewers: [
+    { name: 'maya', st: 'g' },
+    { name: 'dev-lee', st: 'y' },
+  ],
+  conversation: [
+    { who: 'maya', role: 'Approved', age: '12m', body: 'Refund limits look clean—just left one inline note on merchant overrides.' },
+  ],
   threads: [
-    { id: 1, loc: 'src/refunds/limits.ts:42', later: true, comments: [
+    { id: 1, loc: 'src/refunds/limits.ts:42', badge: ['TS', '#519aba'], later: true, hunk: [
+      { n: 41, k: 'ctx', t: 'export function refundLimit(merchant: Merchant) {' },
+      { n: 42, k: 'add', t: '  return DEFAULT_CAP' },
+    ], comments: [
       { who: 'maya', age: 'now', isNew: true, body: 'Should the cap come from the merchant’s settings instead of <code>DEFAULT_CAP</code>? Enterprise merchants negotiate their own limits.' },
     ] },
-    { id: 2, loc: 'src/refunds/api.ts:17', outdated: true, comments: [
+    { id: 2, loc: 'src/refunds/api.ts:17', badge: ['TS', '#519aba'], outdated: true, hunk: [
+      { n: 16, k: 'ctx', t: 'router.post("/refunds", async (req, res) => {' },
+      { n: 17, k: 'add', t: '  const refund = await createRefund(req.body)' },
+    ], comments: [
       { who: 'dev-lee', age: '1h', body: '<code>POST /refunds</code> needs an <code>Idempotency-Key</code>. A retried request shouldn’t create a second refund.' },
-      { who: 'alex', age: '40m', body: 'Added in idempotency.ts, wiring it up next.' },
+      { who: 'alex', author: true, age: '40m', body: 'Added in idempotency.ts, wiring it up next.' },
     ] },
-    { id: 3, loc: 'src/refunds/limits.test.ts:88', comments: [
+    { id: 3, loc: 'src/refunds/limits.test.ts:88', badge: ['TS', '#e37933'], hunk: [
+      { n: 87, k: 'ctx', t: 'test("resets daily cap at midnight", () => {' },
+      { n: 88, k: 'add', t: '  const now = Date.now()' },
+    ], comments: [
       { who: 'priya', age: '3h', body: 'This test reads the wall clock and flakes around midnight. Freeze the time.' },
     ] },
   ],
@@ -1810,25 +2453,48 @@ const PR = {
 const prPanel = $('#pr-panel')
 const prConvo = $('#pr-convo')
 const prVisible = () => PR.threads.filter(t => !t.later)
-const threadNew = t => t.comments.every(c => c.isNew)
+const threadNew = t => !t.done && t.comments.every(c => c.isNew)
 function prNewCount() { return prVisible().filter(t => !t.done).reduce((n, t) => n + t.comments.filter(c => c.isNew).length, 0) }
 function paintPR() {
-  const open = prVisible().filter(t => !t.done)
+  const all = prVisible()
+  const open = all.filter(t => !t.done)
+  const shown = (PR.showResolved ? all : open).filter(t => !PR.hideOutdated || !t.outdated)
   const nn = prNewCount()
-  let h = `<div class="repo">acme/checkout-api #481<button type="button" class="ibtn" data-pr-refresh data-tip="Refresh">${ic('refresh')}</button></div>
-    <h4><a href="#prs" data-tip="Open on GitHub" style="text-decoration:none">feat(refunds): support partial refunds</a></h4>
-    <div class="badges"><span class="pb g">Open</span><span class="pb">Review required</span><span class="pb g">Checks passed</span></div>
-    <dl class="facts"><dt>Author</dt><dd>alex</dd><dt>Branch</dt><dd><code>feat/partial-refunds → main</code></dd><dt>Changes</dt><dd>7 files <span class="n a">+214</span> <span class="n r">−38</span></dd><dt>Updated</dt><dd>2m</dd></dl>
-    <div class="psec"><div class="psec-h">Unresolved comments <span class="cnt">${open.length}</span>${nn ? `<span class="cnt b">${nn} new</span>` : ''}
-      <span class="end">${nn ? `<button type="button" class="gbtn" data-pr-seen>Mark as seen</button>` : ''}${open.length > 1 ? `<button type="button" class="gbtn" data-pr-fix="all" data-tip="Ask the agent to fix every unresolved thread, push, reply on each and resolve them" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix all</button><button type="button" class="gbtn" data-pr-ask="all" data-tip="Send every unresolved thread to the agent and ask it to assess each and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent about all</button>` : ''}</span></div>`
-  if (!open.length) h += `<div class="used" style="padding:8px 0">No unresolved review threads.</div>`
-  prVisible().forEach(t => {
-    if (t.done && !t.fading) return
-    h += `<div class="thr ${threadNew(t) ? 'new' : ''} ${t.fading ? 'done' : ''}"><div class="thr-h"><span class="loc">${t.loc}</span>${threadNew(t) ? '<span class="pb b">New thread</span>' : ''}${t.outdated ? '<span class="pb">Outdated</span>' : ''}
-      <button type="button" class="gbtn" data-pr-fix="${t.id}" data-tip="Ask the agent to fix this, push, reply on the thread and resolve it" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix</button><button type="button" class="gbtn" data-pr-ask="${t.id}" data-tip="Send this thread to the agent and ask it to assess the comment and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent</button></div>`
-    t.comments.forEach(c => { h += `<div class="cmt-b ${c.isNew ? 'nr' : ''}"><div class="cmt-h"><span class="who">${c.who}</span><span class="age">${c.age}</span>${c.isNew ? '<span class="pb b">New</span>' : ''}</div><p>${c.body}</p></div>` })
-    h += `</div>`
-  })
+  let h = `<div class="prp-bar"><span class="repo-id">acme/checkout-api</span><span class="repo-num">#481</span><span class="end"><button type="button" class="ibtn" data-pr-copy data-tip="Copy PR URL">${ic('copy')}</button><button type="button" class="ibtn" data-pr-refresh data-tip="Refresh">${ic('refresh')}</button></span></div>
+    <div class="prp-head">
+      <div class="prp-trow"><span class="prp-sicon" title="Open">${ic('pr')}</span><h4><a href="#prs" data-tip="Open on GitHub" style="text-decoration:none">feat(refunds): support partial refunds</a></h4></div>
+      <div class="pr-mstack">
+        <div class="pr-meta"><span class="br">feat/partial-refunds → main</span><span><span class="n a">+214</span> <span class="n r">−38</span></span></div>
+        <div class="pr-meta"><span class="who">@alex</span><span class="sep">·</span><span>2m</span><span class="pr-revs">${PR.reviewers.map(r => `<span class="pr-rev"><span class="${r.st}">${r.st === 'g' ? '✓' : '·'}</span>${r.name}</span>`).join('')}</span></div>
+      </div>
+    </div>
+    <div class="pr-tabs">
+      <button type="button" class="pr-tab ${PR.tab === 'threads' ? 'on' : ''}" data-pr-tab="threads">${nn ? '<span class="td" style="background:#4f94f4"></span>' : ''}Threads <span class="tc">${open.length}</span></button>
+      <button type="button" class="pr-tab ${PR.tab === 'checks' ? 'on' : ''}" data-pr-tab="checks">Checks <span class="tc">${PR.checks.length}/${PR.checks.length}</span></button>
+      <button type="button" class="pr-tab ${PR.tab === 'convo' ? 'on' : ''}" data-pr-tab="convo">Conversation <span class="tc">${PR.conversation.length}</span></button>
+      ${nn ? `<span style="margin-left:auto"><button type="button" class="gbtn" data-pr-seen>Mark seen</button></span>` : ''}
+    </div>
+    <div class="prp-scroll">`
+  if (PR.tab === 'threads') {
+    if (open.length > 1) h += `<div class="pr-fbar" style="justify-content:flex-end"><button type="button" class="gbtn" data-pr-fix="all" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix all</button><button type="button" class="gbtn" data-pr-ask="all" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask all</button></div>`
+    if (!shown.length) h += `<div class="used" style="padding:8px 0">No unresolved review threads.</div>`
+    shown.forEach(t => {
+      const [path, line] = t.loc.split(':')
+      const slash = path.lastIndexOf('/')
+      const dir = slash === -1 ? '' : path.slice(0, slash + 1)
+      const fn = slash === -1 ? path : path.slice(slash + 1)
+      h += `<div class="thr ${threadNew(t) ? 'new' : ''} ${t.done ? 'done' : ''}"><div class="thr-h"><span class="sb" style="color:${t.badge[1]}">${t.badge[0]}</span><span class="loc"><bdi><span class="dir">${dir}</span><span class="fn">${fn}</span>:${line}</bdi></span>${threadNew(t) ? '<span class="pb b">New thread</span>' : ''}${t.outdated ? '<span class="pb y">Outdated</span>' : ''}${t.done ? '<span class="pb g">Resolved</span>' : ''}</div>`
+      if (t.hunk) {
+        h += `<div class="pr-hunk">${t.hunk.map(l => `<div class="pr-hunk-l ${l.k}"><span class="ln">${l.n}</span><span class="sg">${l.k === 'add' ? '+' : l.k === 'del' ? '−' : ' '}</span><span>${l.t}</span></div>`).join('')}</div>`
+      }
+      t.comments.forEach(c => { h += `<div class="cmt-b ${!t.done && c.isNew ? 'nr' : ''}"><div class="cmt-h"><span class="who">${c.who}</span>${c.author ? '<span class="tag">Author</span>' : ''}<span class="age">${c.age} ↗</span>${!t.done && c.isNew ? '<span class="pb b">New</span>' : ''}</div><p>${c.body}</p></div>` })
+      h += `<div class="thr-f"><span class="end">${t.done ? '' : `<button type="button" class="gbtn" data-pr-fix="${t.id}" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix</button>`}<button type="button" class="gbtn" data-pr-ask="${t.id}" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask</button></span></div></div>`
+    })
+  } else if (PR.tab === 'checks') {
+    h += PR.checks.map(c => `<div class="pr-chk"><span style="color:#3fb950">✓</span><span class="nm">${c.name}</span><span class="dur">${c.dur}</span></div>`).join('')
+  } else {
+    h += PR.conversation.map(c => `<div class="thr"><div class="cmt-b"><div class="cmt-h"><span class="who">${c.who}</span><span class="tag">${c.role}</span><span class="age">${c.age} ↗</span></div><p>${c.body}</p></div></div>`).join('')
+  }
   prPanel.innerHTML = h + `</div>`
 }
 paintPR()
@@ -1882,6 +2548,8 @@ prPanel.addEventListener('click', e => {
   const q = s => e.target.closest(s)
   const open = prVisible().filter(t => !t.done).map(t => t.id)
   if (q('[data-pr-seen]')) { PR.threads.forEach(t => t.comments.forEach(c => c.isNew = false)); return paintPR() }
+  const tab = q('[data-pr-tab]'); if (tab) { PR.tab = tab.dataset.prTab; return paintPR() }
+  if (q('[data-pr-copy]')) return toast('Copied PR URL')
   if (q('[data-pr-refresh]')) return toast('Checked GitHub. Nothing new.')
   const f = q('[data-pr-fix]'); if (f && !PR.busy) return runFix(f.dataset.prFix === 'all' ? open : [+f.dataset.prFix])
   const a = q('[data-pr-ask]'); if (a && !PR.busy) return runAsk(a.dataset.prAsk === 'all' ? open : [+a.dataset.prAsk])
@@ -1912,12 +2580,20 @@ const ALIASES = [
   { name: 'Quick fix', desc: 'Big Pickle · OpenCode · Medium' },
 ]
 const PRS = [
-  { t: 'feat(refunds): support partial refunds', repo: 'acme/checkout-api', n: 481, review: 'Review required', comments: 6, open: 3, checks: 'ok' },
-  { t: 'fix(fx): round sub-cent deltas half-even', repo: 'acme/checkout-api', n: 479, draft: true, comments: 1, open: 0, checks: '' },
-  { t: 'feat(theme): semantic surface tokens', repo: 'acme/web-app', n: 1124, review: 'Approved', comments: 4, open: 0, checks: 'ok' },
+  { t: 'feat(refunds): support partial refunds', repo: 'acme/checkout-api', n: 481, review: 'Review required', comments: 6, open: 3, checks: 'bad', folder: 'checkout-api-partial-refunds' },
+  { t: 'fix(fx): round sub-cent deltas half-even', repo: 'acme/checkout-api', n: 479, draft: true, comments: 0, open: 0, checks: '', folder: 'checkout-api-fx-rounding' },
+  { t: 'feat(theme): semantic surface tokens', repo: 'acme/web-app', n: 1124, review: 'Approved', comments: 4, open: 0, checks: 'ok', folder: 'web-app' },
+]
+const REQ = [
+  { t: 'feat(flags): cache layer for feature flags', repo: 'acme/web-app', n: 1131, by: 'dev-lee', comments: 2, open: 0, checks: 'run', folder: '' },
 ]
 const TABS = ['All', 'Active', 'New', 'PRs']
-const P = { tab: 0, hl: -1, q: '', step: null, aq: '' }
+// Each tab keeps its own search; `typed` marks a highlight that came from typing, so Space still types.
+const P = { tab: 0, hl: -1, qs: ['', '', '', ''], step: null, aq: '', typed: false, prf: 'mine', footer: true }
+const popQuery = () => P.step ? P.aq : P.qs[P.tab]
+const prsNeedingYou = () => PRS.filter(p => p.checks === 'bad' || p.review === 'Changes requested').length
+const emptyHTML = (msg, actions = '') => `<div class="pop-empty"><div>${msg}</div>${actions ? `<div class="pop-empty-act">${actions}</div>` : ''}</div>`
+const clearBtn = '<button type="button" class="gbtn" data-clear>Clear search</button>'
 const pop = $('#pop')
 const activeList = () => {
   const out = []
@@ -1930,42 +2606,50 @@ const newList = () => {
   return order.map(n => popM.folders.find(f => f.name === n)).filter(f => f && !f.hidden)
 }
 function popBody() {
-  const q = (P.step ? P.aq : P.q).toLowerCase()
+  const q = popQuery().toLowerCase()
   if (P.step) {
     const items = [...ALIASES.map(a => ({ ...a })), { name: 'Default model', desc: '', sep: true }, { name: 'Other model…', desc: '' }].filter(a => a.name.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q))
-    return items.map(a => `<div class="row choice ${a.sep ? 'sep-top' : ''}" data-nav data-alias="${esc(a.name)}"><span class="ttl">${esc(a.name)}</span><span class="desc">${esc(a.desc)}</span></div>`).join('') || `<div class="pop-empty">No matching aliases</div>`
+    return items.map(a => `<div class="row choice ${a.sep ? 'sep-top' : ''}" data-nav data-alias="${esc(a.name)}"><span class="ttl">${esc(a.name)}</span><span class="desc">${esc(a.desc)}</span></div>`).join('') || emptyHTML('No matching models', clearBtn)
   }
   if (P.tab === 0) return renderTree(popM, { nav: true, q, cfg: { ...setCfg, time: true } })
   if (P.tab === 1) {
-    const l = activeList().filter(x => x.s.title.toLowerCase().includes(q) || x.f.name.toLowerCase().includes(q))
-    if (!l.length) return `<div class="pop-empty">${q ? 'No matching sessions' : 'Nothing running, waiting for you or unread'}</div>`
+    const l = activeList().filter(x => (x.s.title + ' ' + x.f.name + ' ' + x.f.branch).toLowerCase().includes(q))
+    if (!l.length) return q ? emptyHTML('No sessions', clearBtn) : emptyHTML('Nothing running, waiting for you or unread', '<button type="button" class="gbtn" data-gotab="0">Show all sessions</button><button type="button" class="gbtn" data-gotab="2">New session</button>')
     return l.map(x => `<div class="row sess flat ${x.s.status === 'unread' ? 'unread' : ''}" data-nav data-f="${x.fi}" data-s="${x.si}"><span class="ttl" data-mq="end">${esc(x.s.title)}</span>${archiveBtn()}<span class="fr ctx" data-tip="${esc(x.f.branch)}">${esc(x.f.name)}</span>${statusHTML(x.s, x.fi + ':' + x.si, false)}</div>`).join('')
   }
   if (P.tab === 2) {
     const l = newList().filter(f => (f.name + ' ' + f.branch).toLowerCase().includes(q))
-    if (!l.length) return `<div class="pop-empty">No matching folders</div>`
-    return `<div class="tree" style="padding:0">` + l.map(f => `<div class="row newrow" data-nav data-newf="${esc(f.name)}" data-tip="~/dev/${esc(f.name)}">${ic('folder')}<div class="fstack"><span class="nname" data-mq="mid">${esc(f.name)}</span><span class="br" data-mq="mid">${esc(f.branch)}</span></div><span class="nplus">${ic('plus')}</span></div>`).join('') + `</div>`
+    if (!l.length) return emptyHTML('No matching folders', clearBtn)
+    const meta = f => f.sessions.length ? `${f.sessions.length} · ${f.sessions[0].time || 'now'}` : '—'
+    return `<div class="tree" style="padding:0">` + l.map(f => `<div class="row newrow" data-nav data-newf="${esc(f.name)}" data-tip="~/dev/${esc(f.name)}">${ic('folder')}<div class="fstack"><span class="nname" data-mq="mid">${esc(f.name)}</span><span class="br" data-mq="mid">${esc(f.branch)}</span></div><span class="nmeta">${meta(f)}</span><span class="nplus">${ic('plus')}</span></div>`).join('') + `</div>`
   }
-  const l = PRS.filter(p => (p.t + ' ' + p.repo + ' ' + p.n).toLowerCase().includes(q))
-  let h = `<div class="prbar"><span>2 GitHub repos</span><span class="sp"></span><button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic('refresh')}</button></div>`
-  if (!l.length) return h + `<div class="pop-empty">No matching pull requests</div>`
-  return h + l.map(p => `<div class="row prrow" data-nav data-prn="${p.n}"><div class="pt"><div data-mq="end">${esc(p.t)}</div><div class="pr-sub"><span class="o">${p.repo.split('/').pop()} #${p.n}</span>${p.draft ? '<span class="dchip">Draft</span>' : ''}${p.review ? `<span${p.review === 'Approved' ? ' style="color:#3fb950"' : ''}>${p.review}</span>` : ''}</div></div><div class="prm"><span class="cc" data-tip="${p.comments} comments">${ic('comment')}${p.comments}</span>${p.open ? `<span class="uo" data-tip="${p.open} unresolved review threads">${p.open} open</span>` : ''}${p.checks ? `<span class="cdot ${p.checks}" data-tip="${p.checks === 'ok' ? 'Checks passed' : 'Checks running'}"></span>` : ''}</div></div>`).join('')
+  const src = P.prf === 'mine' ? PRS : REQ
+  const l = src.filter(p => (p.t + ' ' + p.repo + ' #' + p.n + ' ' + (p.by || '')).toLowerCase().includes(q))
+  const seg = (k, label, n) => `<button type="button" class="pseg-i ${P.prf === k ? 'on' : ''}" data-prf="${k}">${label}<span>${n}</span></button>`
+  const h = `<div class="prbar"><span class="pseg">${seg('mine', 'Mine', PRS.length)}${seg('req', 'Review requested', REQ.length)}</span><span class="sp"></span><span data-tip="2 GitHub repos">updated just now</span><button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic('refresh')}</button></div>`
+  if (!l.length) return h + emptyHTML('No matching pull requests', clearBtn)
+  const checks = c => c === 'ok' ? '<span class="cks ok" data-tip="Checks passed">✓</span>' : c === 'bad' ? '<span class="cks bad" data-tip="Checks failed">✕ failing</span>' : c ? '<span class="cks" data-tip="Checks running">◌ running</span>' : ''
+  return h + l.map(p => `<div class="row prrow" data-nav data-prn="${p.n}"><div class="pt"><div data-mq="end">${esc(p.t)}</div><div class="pr-sub"><span class="o">${p.repo.split('/').pop()} #${p.n}</span>${p.draft ? '<span class="dchip">Draft</span>' : ''}${p.by ? `<span>by ${esc(p.by)}</span>` : ''}${p.review ? `<span${p.review === 'Approved' ? ' style="color:#3fb950"' : ''}>${p.review}</span>` : ''}<span class="pfold">· ${p.folder ? esc(p.folder) : 'not checked out'}</span></div></div><div class="prm">${p.comments ? `<span class="cc" data-tip="${p.comments} comments">${ic('comment')}${p.comments}</span>` : ''}${p.open ? `<span class="uo" data-tip="${p.open} unresolved review threads">${p.open} open</span>` : ''}${checks(p.checks)}</div></div>`).join('')
 }
 function paintPop(keepFocus) {
-  const n = activeList().length
+  const n = activeList().length, np = prsNeedingYou()
   const ph = P.step ? 'Search aliases' : ['Search sessions', 'Search sessions', 'Search folders', 'Search pull requests'][P.tab]
+  const count = i => i === 1 && n ? `<span class="tcount" aria-label="${n} sessions need a look">${n}</span>` : i === 3 && np ? `<span class="tcount alert" aria-label="${np} pull requests need you">${np}</span>` : ''
   const head = P.step
     ? `<div class="step-h"><button type="button" class="ibtn" data-back data-tip="Back to folders">${ic('chev-left')}</button>New session in ${esc(P.step)}<span class="ibtn kb" data-tip-html="alias">${ic('keyboard')}</span></div>`
-    : `<div class="pop-tabs" role="tablist">${TABS.map((t, i) => `<button type="button" role="tab" aria-selected="${i === P.tab}" class="ptab ${i === P.tab ? 'on' : ''}" data-tab="${i}">${t}${i === 1 && n ? `<span class="tcount">${n}</span>` : ''}</button>`).join('')}<span class="ibtn kb" data-tip-html="main" aria-label="Keyboard shortcuts">${ic('keyboard')}</span></div>`
+    : `<div class="pop-tabs" role="tablist">${TABS.map((t, i) => `<button type="button" role="tab" aria-selected="${i === P.tab}" tabindex="${i === P.tab ? 0 : -1}" class="ptab ${i === P.tab ? 'on' : ''}" data-tab="${i}">${t}${count(i)}</button>`).join('')}<span class="ibtn kb" data-tip-html="main" aria-label="Keyboard shortcuts">${ic('keyboard')}</span></div>`
+  const foot = P.footer && !P.step ? `<div class="pop-foot">${POP_FOOT}<button type="button" data-hidefoot>Hide</button></div>` : ''
   pop.innerHTML = `${head}<button type="button" class="ibtn pop-x" data-close data-tip="Close">${ic('x')}</button>
-    <div class="pop-s"><label class="asearch">${ic('search')}<input type="search" placeholder="${ph}" value="${esc(P.step ? P.aq : P.q)}" aria-label="${ph}" /></label></div>
-    <div class="pop-list">${popBody()}</div>`
+    <div class="pop-s"><label class="asearch">${ic('search')}<input type="search" placeholder="${ph}" value="${esc(popQuery())}" aria-label="${ph}" /></label></div>
+    <div class="pop-list" role="tabpanel">${popBody()}</div>${foot}`
   const rows = $$('[data-nav]', pop)
   if (P.hl >= rows.length) P.hl = rows.length - 1
   if (P.hl >= 0 && rows[P.hl]) { rows[P.hl].classList.add('hl'); rows[P.hl].scrollIntoView({ block: 'nearest' }) }
   if (keepFocus === 'input') { const i = $('input', pop); i.focus(); i.setSelectionRange(i.value.length, i.value.length) }
   else if (keepFocus) pop.focus({ preventScroll: true })
 }
+// Each tab has its own search box, so switching tabs puts the caret in the new one.
+const popTab = tab => { P.tab = (tab + 4) % 4; P.hl = -1; P.typed = false; paintPop('input') }
 function popActivate(row) {
   if (!row) return
   if (row.dataset.alias) {
@@ -1978,7 +2662,7 @@ function popActivate(row) {
     return toast(a === 'Other model…' ? `New session in ${esc(folder)}. OpenCode's model picker opens.` : a === 'Default model' ? `New session in ${esc(folder)} with the default model` : `New session in ${esc(folder)} with <b>${esc(a)}</b>`)
   }
   if (row.dataset.newf) { P.step = row.dataset.newf; P.hl = 0; P.aq = ''; return paintPop(true) }
-  if (row.dataset.prn) return toast(`Opens #${row.dataset.prn} in a side-panel tab`)
+  if (row.dataset.prn) return toast(REQ.some(p => p.n === +row.dataset.prn && !p.folder) ? `Review PR checks out #${row.dataset.prn}, then opens it with its commits in Changes` : `Opens #${row.dataset.prn} in a side-panel tab`)
   if (row.dataset.act === 'more' || row.dataset.act === 'less') { const f = popM.folders[+row.dataset.f]; f.limit = row.dataset.act === 'more' ? (f.limit || setCfg.per) + setCfg.per : 0; return paintPop(true) }
   if (row.classList.contains('fold')) { const f = popM.folders[+row.dataset.f]; f.collapsed = !f.collapsed; return paintPop(true) }
   if (row.dataset.pg != null) { const s = setActive(popM, +row.dataset.pg, null); paintPop(true); return toast(`Opened “${esc(s.title)}”`) }
@@ -1987,7 +2671,11 @@ function popActivate(row) {
 pop.addEventListener('click', e => {
   const q = s => e.target.closest(s)
   if (q('input')) return
-  const t = q('[data-tab]'); if (t) { P.tab = +t.dataset.tab; P.hl = -1; return paintPop(true) }
+  const t = q('[data-tab]'); if (t) return popTab(+t.dataset.tab)
+  const g = q('[data-gotab]'); if (g) return popTab(+g.dataset.gotab)
+  const f = q('[data-prf]'); if (f) { P.prf = f.dataset.prf; P.hl = -1; return paintPop(true) }
+  if (q('[data-clear]')) { if (P.step) P.aq = ''; else P.qs[P.tab] = ''; P.hl = -1; return paintPop('input') }
+  if (q('[data-hidefoot]')) { P.footer = false; return paintPop(true) }
   if (q('[data-back]')) { P.step = null; P.hl = -1; P.tab = 2; return paintPop(true) }
   if (q('[data-close]')) { pop.blur(); return toast('The pop-up closes. Reopen it with ' + $('[data-keys]').textContent) }
   if (q('[data-act="pr"],[data-act="pull"],[data-act="push"],[data-act="changes"],[data-act="new"]')) {
@@ -2004,35 +2692,63 @@ pop.addEventListener('click', e => {
   if (row) { P.hl = $$('[data-nav]', pop).indexOf(row); popActivate(row); return }
   pop.focus({ preventScroll: true })
 })
+// Typing highlights the first openable match, so Enter opens it.
 pop.addEventListener('input', e => {
   if (!e.target.matches('input')) return
-  if (P.step) P.aq = e.target.value; else P.q = e.target.value
-  P.hl = P.step ? 0 : -1
+  if (P.step) P.aq = e.target.value; else P.qs[P.tab] = e.target.value
+  P.hl = -1
   paintPop('input')
+  if (!e.target.value.trim()) return
+  const rows = $$('[data-nav]', pop)
+  const first = rows.findIndex(r => r.matches('.sess, .newrow, .prrow, .choice'))
+  P.hl = first >= 0 ? first : rows.length ? 0 : -1
+  P.typed = P.hl >= 0
+  if (P.hl >= 0) rows[P.hl].classList.add('hl')
+})
+// The pointer moves the same highlight as the arrow keys.
+pop.addEventListener('pointermove', e => {
+  const row = e.target.closest('[data-nav]')
+  if (!row) return
+  const rows = $$('[data-nav]', pop), i = rows.indexOf(row)
+  if (i === P.hl) return
+  rows[P.hl]?.classList.remove('hl'); row.classList.add('hl'); P.hl = i; P.typed = false; P.src = 'pointer'
 })
 pop.addEventListener('keydown', e => {
   const inInput = e.target.matches('input')
   const rows = $$('[data-nav]', pop)
-  if (e.key === 'Tab' && !P.step) {
+  const mod = isMac ? e.metaKey : e.ctrlKey
+  if (mod && !P.step && /^[1-4]$/.test(e.key)) { e.preventDefault(); return popTab(+e.key - 1, inInput) }
+  if (mod && e.key === '.' && P.hl >= 0 && rows[P.hl]) {
     e.preventDefault()
-    P.tab = (P.tab + (e.shiftKey ? 3 : 1)) % 4; P.hl = -1
-    return paintPop(inInput ? 'input' : true)
+    const r = rows[P.hl].getBoundingClientRect()
+    rows[P.hl].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 24, clientY: r.bottom }))
+    return
   }
+  if (e.key === 'Tab' && !P.step) { e.preventDefault(); return popTab(P.tab + (e.shiftKey ? -1 : 1), inInput) }
   if (e.key === 'Tab' && P.step) { e.preventDefault(); return }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  // A highlight left by the pointer doesn't stop Left and Right from switching tabs.
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !P.step && (P.hl < 0 || P.src !== 'keys') && !(inInput && e.target.value)) {
+    e.preventDefault(); return popTab(P.tab + (e.key === 'ArrowLeft' ? -1 : 1), inInput)
+  }
+  const moves = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8, Home: -Infinity, End: Infinity }
+  if (e.key in moves && !(!isFinite(moves[e.key]) && inInput && e.target.value)) {
     e.preventDefault()
     if (!rows.length) return
-    const d = e.key === 'ArrowDown' ? 1 : -1
-    P.hl = P.hl < 0 ? (d > 0 ? 0 : rows.length - 1) : (P.hl + d + rows.length) % rows.length
+    const d = moves[e.key], last = rows.length - 1
+    P.hl = !isFinite(d) ? (d < 0 ? 0 : last)
+      : Math.abs(d) === 1 ? (P.hl < 0 ? (d > 0 ? 0 : last) : (P.hl + d + rows.length) % rows.length)
+      : (P.hl < 0 ? (d > 0 ? 0 : last) : Math.max(0, Math.min(last, P.hl + d)))
+    P.typed = false; P.src = 'keys'
     return paintPop(inInput ? 'input' : true)
   }
-  if (e.key === 'Enter' || (e.key === ' ' && !inInput && P.hl >= 0)) {
+  if (e.key === 'Enter' || (e.key === ' ' && P.hl >= 0 && !P.typed && !(inInput && e.target.value))) {
     e.preventDefault()
     if (P.hl >= 0) popActivate(rows[P.hl])
     return
   }
   if (e.key === 'Escape') {
     e.preventDefault()
+    if (popQuery()) { if (P.step) P.aq = ''; else P.qs[P.tab] = ''; P.hl = -1; return paintPop('input') }
     if (P.step) { P.step = null; P.hl = -1; P.tab = 2; return paintPop(true) }
     pop.blur(); return toast('The pop-up closes. Reopen it with ' + $('[data-keys]').textContent)
   }
@@ -2092,15 +2808,17 @@ const SLIDES = [
     },
     text: 'Every session shows whether it is waiting, running or unread. Loom adds the folder level: a collapsed worktree shows the most urgent session inside, so a blocked agent never hides.' },
   { chapter: 'Act from the sidebar', title: 'Git without a terminal.', parts: ['git'],
-    text: 'The counts under each folder are buttons. <strong>↓</strong> pulls, <strong>↑</strong> pushes and <strong>✱</strong> opens the changes. The folder menu adds Switch branch and opens the worktree in your editor, and long git runs can be sent to the background.' },
+    text: 'The counts under each folder are buttons. <strong>↓</strong> pulls, <strong>↑</strong> pushes and <strong>✱</strong> opens the changes. The folder menu adds Switch branch, Review PR (search or paste a PR, check it out, and open it beside its commits) and opens the worktree in your editor, and long git runs can be sent to the background.' },
   { chapter: 'Settings', title: 'Shape the list around how you work.', parts: ['settings'],
     text: 'Keep every detail for a few busy branches, or strip it down to one list. Each display option applies the moment you change it. Try it here.' },
+  { chapter: 'Diff tools', title: 'Built to read agent diffs fast.', parts: ['changes-highlights'],
+    text: 'Bars-only gutters, blended 1-line edits, moved-code jump pills, a sticky scope breadcrumb and identifier highlights on hover make diffs effortless to scan; drag lines to ask the agent about them, Explain, or stage/discard just those lines.' },
   { chapter: 'Review', title: 'Read what the agent changed.', parts: ['changes'],
-    text: 'When a run finishes, open the Git changes panel beside the conversation. Read every file in one scroll, stage what is right and discard what is not.' },
+    text: `Open Git changes beside the conversation: scan unified or split diffs with the overview minimap and gap scopes, hover any hunk to stage or discard (with Undo), select lines and press <strong>Ask agent</strong> or <strong>Explain</strong>, then draft and commit or push.` },
   { chapter: 'Ship', title: 'Close the loop on review comments.', parts: ['prs'],
-    text: 'Unresolved threads from the pull request sit next to the session. Ask the agent to weigh in first, or let it fix, push, reply and resolve. Press <strong>Fix</strong> to watch it.' },
+    text: 'A calm header and three tabs—<strong>Threads</strong>, <strong>Checks</strong>, and <strong>Conversation</strong>—sit next to your session. Reply or resolve directly, filter in one popover, or press <strong>Fix</strong> to watch the agent handle it. Reviewing someone else\'s PR? <strong>Review PR</strong> in the folder menu checks it out and opens it here, with its commits in Changes.' },
   { chapter: 'Keyboard', title: 'One shortcut to reach any session.', parts: ['keys', 'pop'], split: true,
-    text: `<kbd>${keys('mod shift E')}</kbd> opens the Sessions pop-up from anywhere: every session, the ones that need you, new sessions with a model alias, and your pull requests. Click the pop-up and drive it with the keyboard.` },
+    text: `<kbd>${keys('mod shift E')}</kbd> opens the Sessions pop-up from anywhere: every session, the ones that need you, new sessions with a model alias, and your pull requests or the ones waiting on your review. Click the pop-up and drive it with the keyboard: type to highlight the first match, then press <kbd>↵</kbd>.` },
   { chapter: 'Details', title: 'Small things that add up over a day.', parts: ['details'],
     text: 'Empty drafts get reused, archives can be undone, fetches happen quietly in the background, and if OpenCode changes underneath, the built-in list comes back on its own.' },
   { chapter: 'Install', title: 'Two steps, no restart.', parts: ['steps', 'after'],

@@ -22,6 +22,8 @@ export type GitBranch = {
 }
 
 export type GitResult = { ok: boolean; output: string }
+export type CommitResult = { ok: boolean; committed: boolean; pushed: boolean; output: string }
+export type DraftCommitResult = { ok: boolean; message: string; output: string }
 
 /** A changed file. Status letters follow git: M modified, A added, D deleted, R renamed, C copied, U conflicted. */
 export type ChangedFile = {
@@ -61,6 +63,10 @@ export type PullRequest = {
   checks: string
   comments: number
   unresolved: number
+  author?: string
+  base?: string
+  /** The head branch lives in a fork. */
+  fork?: boolean
 }
 
 /** `missing`: no `gh` on the PATH; `logged-out`: `gh` isn't signed in; `error`: anything else, with `message`. */
@@ -70,22 +76,76 @@ export type PullRequests = {
   repos: string[]
   /** The listed folders whose `origin` is each repo. */
   folders: Record<string, string[]>
+  /** The `gh` user's own open and draft pull requests. */
   prs: PullRequest[]
+  /** Other people's open pull requests waiting on the `gh` user's review. */
+  requested?: PullRequest[]
 }
 
 /** The open, draft or merged pull request for a folder's checked-out branch (closed PRs are ignored). */
 export type BranchPullRequest = {
   repo: string
   branch: string
+  /** The branch the PR merges into. */
+  base: string
   number: number
   title: string
   url: string
   state: "draft" | "open" | "merged"
+  /** The PR's latest commit on GitHub. */
+  headSha?: string
+  /** The latest commit of the base branch on GitHub; GitHub's PR diff starts where the PR left it. */
+  baseSha?: string
+}
+
+/** A pull request offered by Review PR's search, in one repo. */
+export type ReviewPrItem = {
+  repo: string
+  number: number
+  title: string
+  url: string
+  branch: string
+  base: string
+  author: string
+  draft: boolean
+  state: "open" | "merged" | "closed"
+  /** The head branch lives in a fork. */
+  fork: boolean
+  updated: number
+}
+
+/** `mismatch`: a pasted URL points at another repo; `no-repo`: the folder's `origin` isn't on github.com. */
+export type ReviewPrSearch = {
+  status: "ok" | "missing" | "logged-out" | "error" | "mismatch" | "no-repo"
+  message?: string
+  repo?: string
+  items: ReviewPrItem[]
+}
+
+/**
+ * The outcome of checking a PR out for review. `dirty`: the folder has uncommitted changes; `worktree`: the PR's
+ * branch is checked out in another worktree (`worktree`); `mismatch`: the PR is in another repo than the folder.
+ */
+export type ReviewCheckout = {
+  ok: boolean
+  reason?: "dirty" | "worktree" | "mismatch" | "error"
+  output: string
+  branch?: string
+  base?: string
+  worktree?: string
 }
 
 export type BranchPullRequests = {
   status: "ok" | "missing" | "logged-out" | "error"
   prs: Record<string, BranchPullRequest>
+}
+
+export type ReviewComment = {
+  author: string
+  isBot: boolean
+  body: string
+  created: number
+  url: string
 }
 
 export type ReviewThread = {
@@ -96,13 +156,39 @@ export type ReviewThread = {
   path: string
   line: number
   outdated: boolean
-  comments: { author: string; body: string; created: number; url: string }[]
+  resolved: boolean
+  diffHunk: string
+  comments: ReviewComment[]
+}
+
+export type PrCheck = {
+  name: string
+  status: "pass" | "fail" | "pending"
+  url?: string
+  duration?: number
+}
+
+export type PrReviewer = {
+  login: string
+  state: "approved" | "changes" | "pending"
+}
+
+export type PrConversationComment = {
+  id: string
+  author: string
+  isBot: boolean
+  role?: string
+  body: string
+  created: number
+  url: string
 }
 
 export type PullRequestDetails = {
   status: "ok" | "missing" | "logged-out" | "error"
   message?: string
   pr?: {
+    /** GraphQL node id, for marking a draft ready for review. */
+    id: string
     repo: string
     number: number
     title: string
@@ -113,25 +199,37 @@ export type PullRequestDetails = {
     created: number
     updated: number
     branch: string
+    /** The local branch Review PR checks the PR out to: `owner/branch` for a fork, else `branch`. */
+    localBranch: string
     base: string
     additions: number
     deletions: number
     files: number
     review: string
     mergeable: string
+    mergeState: string
+    /** The `gh` user opened this PR, so GitHub won't let them approve it. */
+    viewerIsAuthor: boolean
+    /** The `gh` user's latest review state (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING), or empty. */
+    viewerReview: string
     checks: string
-    /** Unresolved review threads only. */
+    checkItems: PrCheck[]
+    reviewers: PrReviewer[]
+    conversation: PrConversationComment[]
     threads: ReviewThread[]
   }
 }
 
-export type BranchCommit = { sha: string; subject: string; added: number; deleted: number }
+/** `time` is when the commit was made (committer date, epoch ms); absent from servers that predate it. */
+export type BranchCommit = { sha: string; subject: string; added: number; deleted: number; time?: number }
 
 /** Commits on the branch that `base` lacks, newest first; `from` is where the branch left `base`. */
 export type BranchCommits = {
   base?: string
   from?: string
   head?: string
+  /** Set when `from` was measured from this base commit (GitHub's), so the range matches the PR's diff. */
+  baseSha?: string
   commits: BranchCommit[]
   added: number
   deleted: number
@@ -165,6 +263,40 @@ const result = {
   type: "object",
   properties: { ok: { type: "boolean" }, output: { type: "string" } },
   required: ["ok", "output"],
+  additionalProperties: false,
+} as const
+
+const pullRequestSchema = {
+  type: "object",
+  properties: {
+    repo: { type: "string" },
+    number: { type: "number" },
+    title: { type: "string" },
+    url: { type: "string" },
+    draft: { type: "boolean" },
+    branch: { type: "string" },
+    updated: { type: "number" },
+    review: { type: "string" },
+    checks: { type: "string" },
+    comments: { type: "number" },
+    unresolved: { type: "number" },
+    author: { type: "string" },
+    base: { type: "string" },
+    fork: { type: "boolean" },
+  },
+  required: [
+    "repo",
+    "number",
+    "title",
+    "url",
+    "draft",
+    "branch",
+    "updated",
+    "review",
+    "checks",
+    "comments",
+    "unresolved",
+  ],
   additionalProperties: false,
 } as const
 
@@ -250,6 +382,7 @@ export const Loom = Rpc.define({
           oldPath: { type: "string" },
           mode: { type: "string", enum: ["unstaged", "staged", "all", "range"] },
           untracked: { type: "boolean" },
+          ignoreWhitespace: { type: "boolean" },
           from: { type: "string" },
           to: { type: "string" },
         },
@@ -264,13 +397,20 @@ export const Loom = Rpc.define({
       },
     },
     gitCommits: {
-      input: { type: "object", properties: { directory }, required: ["directory"], additionalProperties: false },
+      input: {
+        type: "object",
+        // `baseSha`: GitHub's tip of the PR's base branch; when it exists locally the branch is measured from it.
+        properties: { directory, base: { type: "string" }, baseSha: { type: "string" } },
+        required: ["directory"],
+        additionalProperties: false,
+      },
       output: {
         type: "object",
         properties: {
           base: { type: "string" },
           from: { type: "string" },
           head: { type: "string" },
+          baseSha: { type: "string" },
           added: { type: "number" },
           deleted: { type: "number" },
           commits: {
@@ -282,6 +422,7 @@ export const Loom = Rpc.define({
                 subject: { type: "string" },
                 added: { type: "number" },
                 deleted: { type: "number" },
+                time: { type: "number" },
               },
               required: ["sha", "subject", "added", "deleted"],
               additionalProperties: false,
@@ -306,6 +447,57 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
     },
+    gitCommit: {
+      input: {
+        type: "object",
+        properties: { directory, message: { type: "string" }, push: { type: "boolean" } },
+        required: ["directory", "message"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          committed: { type: "boolean" },
+          pushed: { type: "boolean" },
+          output: { type: "string" },
+        },
+        required: ["ok", "committed", "pushed", "output"],
+        additionalProperties: false,
+      },
+    },
+    gitDraftCommit: {
+      input: {
+        type: "object",
+        // `instructions` replaces the built-in guidance for the message; the changes are appended either way.
+        properties: { directory, instructions: { type: "string", maxLength: 8000 } },
+        required: ["directory"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          message: { type: "string" },
+          output: { type: "string" },
+        },
+        required: ["ok", "message", "output"],
+        additionalProperties: false,
+      },
+    },
+    gitApplyPatch: {
+      input: {
+        type: "object",
+        properties: {
+          directory,
+          patch: { type: "string" },
+          target: { type: "string", enum: ["stage", "unstage", "discard"] },
+        },
+        required: ["directory", "patch", "target"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
     githubPullRequest: {
       input: {
         type: "object",
@@ -324,6 +516,84 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
     },
+    githubResolveThread: {
+      input: {
+        type: "object",
+        properties: { threadId: { type: "string" }, resolved: { type: "boolean" } },
+        required: ["threadId", "resolved"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubReplyThread: {
+      input: {
+        type: "object",
+        properties: {
+          repo: { type: "string" },
+          number: { type: "number" },
+          replyTo: { type: "number" },
+          body: { type: "string" },
+        },
+        required: ["repo", "number", "replyTo", "body"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubMarkReady: {
+      input: {
+        type: "object",
+        properties: { prId: { type: "string" } },
+        required: ["prId"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubCommentLines: {
+      input: {
+        type: "object",
+        properties: {
+          repo: { type: "string" },
+          number: { type: "number" },
+          commitId: { type: "string" },
+          path: { type: "string" },
+          line: { type: "number" },
+          side: { type: "string", enum: ["LEFT", "RIGHT"] },
+          startLine: { type: "number" },
+          startSide: { type: "string", enum: ["LEFT", "RIGHT"] },
+          body: { type: "string" },
+        },
+        required: ["repo", "number", "commitId", "path", "line", "side", "body"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { ok: { type: "boolean" }, output: { type: "string" }, url: { type: "string" } },
+        required: ["ok", "output"],
+        additionalProperties: false,
+      },
+    },
+    githubApprovePullRequest: {
+      input: {
+        type: "object",
+        properties: { repo: { type: "string" }, number: { type: "number" } },
+        required: ["repo", "number"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubCommentPullRequest: {
+      input: {
+        type: "object",
+        properties: {
+          repo: { type: "string" },
+          number: { type: "number" },
+          body: { type: "string" },
+        },
+        required: ["repo", "number", "body"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
     githubPullRequests: {
       input: {
         type: "object",
@@ -338,39 +608,8 @@ export const Loom = Rpc.define({
           message: { type: "string" },
           repos: { type: "array", items: { type: "string" } },
           folders: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
-          prs: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                repo: { type: "string" },
-                number: { type: "number" },
-                title: { type: "string" },
-                url: { type: "string" },
-                draft: { type: "boolean" },
-                branch: { type: "string" },
-                updated: { type: "number" },
-                review: { type: "string" },
-                checks: { type: "string" },
-                comments: { type: "number" },
-                unresolved: { type: "number" },
-              },
-              required: [
-                "repo",
-                "number",
-                "title",
-                "url",
-                "draft",
-                "branch",
-                "updated",
-                "review",
-                "checks",
-                "comments",
-                "unresolved",
-              ],
-              additionalProperties: false,
-            },
-          },
+          prs: { type: "array", items: pullRequestSchema },
+          requested: { type: "array", items: pullRequestSchema },
         },
         required: ["status", "repos", "folders", "prs"],
         additionalProperties: false,
@@ -407,9 +646,12 @@ export const Loom = Rpc.define({
                 number: { type: "number" },
                 title: { type: "string" },
                 url: { type: "string" },
+                base: { type: "string" },
                 state: { type: "string", enum: ["draft", "open", "merged"] },
+                headSha: { type: "string" },
+                baseSha: { type: "string" },
               },
-              required: ["repo", "branch", "number", "title", "url", "state"],
+              required: ["repo", "branch", "base", "number", "title", "url", "state"],
               additionalProperties: false,
             },
           },
@@ -489,6 +731,78 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
       output: result,
+    },
+    githubSearchReviewPrs: {
+      input: {
+        type: "object",
+        properties: { directory, query: { type: "string" } },
+        required: ["directory", "query"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "missing", "logged-out", "error", "mismatch", "no-repo"] },
+          message: { type: "string" },
+          repo: { type: "string" },
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                repo: { type: "string" },
+                number: { type: "number" },
+                title: { type: "string" },
+                url: { type: "string" },
+                branch: { type: "string" },
+                base: { type: "string" },
+                author: { type: "string" },
+                draft: { type: "boolean" },
+                state: { type: "string", enum: ["open", "merged", "closed"] },
+                fork: { type: "boolean" },
+                updated: { type: "number" },
+              },
+              required: [
+                "repo",
+                "number",
+                "title",
+                "url",
+                "branch",
+                "base",
+                "author",
+                "draft",
+                "state",
+                "fork",
+                "updated",
+              ],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["status", "items"],
+        additionalProperties: false,
+      },
+    },
+    githubReviewCheckout: {
+      input: {
+        type: "object",
+        properties: { directory, runID, repo: { type: "string" }, number: { type: "number" } },
+        required: ["directory", "runID", "repo", "number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          reason: { type: "string", enum: ["dirty", "worktree", "mismatch", "error"] },
+          output: { type: "string" },
+          branch: { type: "string" },
+          base: { type: "string" },
+          worktree: { type: "string" },
+        },
+        required: ["ok", "output"],
+        additionalProperties: false,
+      },
     },
   },
   events: {

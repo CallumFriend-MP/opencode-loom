@@ -1,5 +1,17 @@
 import { execFile } from "node:child_process"
-import type { BranchPullRequest, BranchPullRequests, PullRequest, PullRequestDetails, PullRequests } from "./rpc"
+import type {
+  BranchPullRequest,
+  BranchPullRequests,
+  ReviewPrItem,
+  ReviewPrSearch,
+  GitResult,
+  PrCheck,
+  PrConversationComment,
+  PrReviewer,
+  PullRequest,
+  PullRequestDetails,
+  PullRequests,
+} from "./rpc"
 
 const TIMEOUT_MS = 30_000
 const MAX_PRS = 50
@@ -22,7 +34,10 @@ const githubRepo = (url: string) => {
 }
 
 const repos = new Map<string, string | null>()
-const repoOf = async (directory: string) => {
+/** The local branch a PR is checked out to for review; a fork's branch gets its owner as a prefix. */
+export const reviewBranchName = (head: string, forkOwner?: string) => (forkOwner ? `${forkOwner}/${head}` : head)
+
+export const repoOf = async (directory: string) => {
   if (repos.has(directory)) return repos.get(directory) ?? undefined
   const output = await run("git", ["-C", directory, "remote", "get-url", "origin"])
   const repo = output.code === 0 ? githubRepo(output.stdout) : undefined
@@ -30,9 +45,7 @@ const repoOf = async (directory: string) => {
   return repo
 }
 
-const QUERY = `query($q: String!, $n: Int!) {
-  search(query: $q, type: ISSUE, first: $n) {
-    nodes {
+const PR_LIST_FIELDS = `nodes {
       ... on PullRequest {
         number
         title
@@ -40,14 +53,20 @@ const QUERY = `query($q: String!, $n: Int!) {
         isDraft
         updatedAt
         headRefName
+        baseRefName
+        isCrossRepository
         reviewDecision
+        author { login }
         repository { nameWithOwner }
         comments { totalCount }
         reviewThreads(first: 100) { nodes { isResolved comments { totalCount } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
-    }
-  }
+    }`
+
+const QUERY = `query($q: String!, $r: String!, $n: Int!) {
+  mine: search(query: $q, type: ISSUE, first: $n) { ${PR_LIST_FIELDS} }
+  requested: search(query: $r, type: ISSUE, first: $n) { ${PR_LIST_FIELDS} }
 }`
 
 type Node = {
@@ -57,34 +76,18 @@ type Node = {
   isDraft: boolean
   updatedAt: string
   headRefName: string
+  baseRefName: string
+  isCrossRepository: boolean
   reviewDecision: string | null
+  author: { login: string } | null
   repository: { nameWithOwner: string }
   comments: { totalCount: number }
   reviewThreads: { nodes: { isResolved: boolean; comments: { totalCount: number } }[] }
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
 }
 
-/** Open and draft pull requests the `gh` user authored in the GitHub repos behind these folders. */
-export async function pullRequests(directories: readonly string[]): Promise<PullRequests> {
-  const folders: Record<string, string[]> = {}
-  for (const directory of directories) {
-    const repo = await repoOf(directory)
-    if (repo) folders[repo] = [...(folders[repo] ?? []), directory]
-  }
-  const list = Object.keys(folders).sort()
-  if (list.length === 0) return { status: "ok", repos: [], folders, prs: [] }
-
-  const search = ["is:pr", "is:open", "author:@me", ...list.map((repo) => `repo:${repo}`)].join(" ")
-  const output = await run("gh", ["api", "graphql", "-f", `query=${QUERY}`, "-f", `q=${search}`, "-F", `n=${MAX_PRS}`])
-  if (output.code === "ENOENT") return { status: "missing", repos: list, folders, prs: [] }
-  if (output.code !== 0) {
-    const message = `${output.stderr}\n${output.stdout}`.trim()
-    const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
-    return { status: loggedOut ? "logged-out" : "error", message, repos: list, folders, prs: [] }
-  }
-
-  const nodes = (JSON.parse(output.stdout) as { data: { search: { nodes: Partial<Node>[] } } }).data.search.nodes
-  const prs: PullRequest[] = nodes
+const toPullRequests = (nodes: Partial<Node>[] | undefined): PullRequest[] =>
+  (nodes ?? [])
     .filter((node): node is Node => typeof node.number === "number")
     .map((node) => {
       const threads = node.reviewThreads.nodes
@@ -95,20 +98,68 @@ export async function pullRequests(directories: readonly string[]): Promise<Pull
         url: node.url,
         draft: node.isDraft,
         branch: node.headRefName,
+        base: node.baseRefName,
+        fork: node.isCrossRepository,
         updated: Date.parse(node.updatedAt),
         review: node.reviewDecision ?? "",
         checks: node.commits.nodes[0]?.commit.statusCheckRollup?.state ?? "",
         comments: node.comments.totalCount + threads.reduce((sum, thread) => sum + thread.comments.totalCount, 0),
         unresolved: threads.filter((thread) => !thread.isResolved).length,
+        ...(node.author?.login ? { author: node.author.login } : {}),
       }
     })
     .sort((a, b) => b.updated - a.updated)
-  return { status: "ok", repos: list, folders, prs }
+
+/**
+ * In the GitHub repos behind these folders: the `gh` user's open and draft pull requests, and other open pull requests
+ * waiting on their review.
+ */
+export async function pullRequests(directories: readonly string[]): Promise<PullRequests> {
+  const folders: Record<string, string[]> = {}
+  for (const directory of directories) {
+    const repo = await repoOf(directory)
+    if (repo) folders[repo] = [...(folders[repo] ?? []), directory]
+  }
+  const list = Object.keys(folders).sort()
+  if (list.length === 0) return { status: "ok", repos: [], folders, prs: [], requested: [] }
+
+  const scope = list.map((repo) => `repo:${repo}`)
+  const mine = ["is:pr", "is:open", "author:@me", ...scope].join(" ")
+  const requested = ["is:pr", "is:open", "draft:false", "review-requested:@me", ...scope].join(" ")
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${QUERY}`,
+    "-f",
+    `q=${mine}`,
+    "-f",
+    `r=${requested}`,
+    "-F",
+    `n=${MAX_PRS}`,
+  ])
+  if (output.code === "ENOENT") return { status: "missing", repos: list, folders, prs: [] }
+  if (output.code !== 0) {
+    const message = `${output.stderr}\n${output.stdout}`.trim()
+    const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
+    return { status: loggedOut ? "logged-out" : "error", message, repos: list, folders, prs: [] }
+  }
+
+  type Search = { nodes: Partial<Node>[] } | null
+  const data = (JSON.parse(output.stdout) as { data: { mine: Search; requested: Search } }).data
+  return {
+    status: "ok",
+    repos: list,
+    folders,
+    prs: toPullRequests(data.mine?.nodes),
+    requested: toPullRequests(data.requested?.nodes),
+  }
 }
 
 const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      id
       number
       title
       url
@@ -118,13 +169,74 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       updatedAt
       headRefName
       baseRefName
+      isCrossRepository
+      headRepositoryOwner { login }
       additions
       deletions
       changedFiles
       reviewDecision
       mergeable
-      author { login }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      mergeStateStatus
+      viewerDidAuthor
+      viewerLatestReview { state }
+      author { login __typename }
+      latestOpinionatedReviews(first: 20) {
+        nodes { author { login } state }
+      }
+      reviewRequests(first: 20) {
+        nodes {
+          requestedReviewer {
+            ... on User { login }
+            ... on Team { name }
+          }
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+              contexts(first: 100) {
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    name
+                    status
+                    conclusion
+                    detailsUrl
+                    startedAt
+                    completedAt
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    targetUrl
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      comments(last: 50) {
+        nodes {
+          id
+          author { login __typename }
+          body
+          createdAt
+          url
+        }
+      }
+      reviews(last: 50) {
+        nodes {
+          id
+          author { login __typename }
+          state
+          body
+          submittedAt
+          url
+        }
+      }
       reviewThreads(first: 100) {
         nodes {
           id
@@ -133,12 +245,23 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           path
           line
           originalLine
-          comments(first: 50) { nodes { databaseId author { login } body createdAt url } }
+          comments(first: 50) {
+            nodes {
+              databaseId
+              author { login __typename }
+              body
+              diffHunk
+              createdAt
+              url
+            }
+          }
         }
       }
     }
   }
 }`
+
+type ActorNode = { login: string; __typename?: string } | null
 
 type ThreadNode = {
   id: string
@@ -148,11 +271,75 @@ type ThreadNode = {
   line: number | null
   originalLine: number | null
   comments: {
-    nodes: { databaseId: number; author: { login: string } | null; body: string; createdAt: string; url: string }[]
+    nodes: {
+      databaseId: number
+      author: ActorNode
+      body: string
+      diffHunk?: string
+      createdAt: string
+      url: string
+    }[]
   }
 }
 
-/** One pull request with its unresolved review threads. */
+type CheckContextNode =
+  | {
+      __typename: "CheckRun"
+      name: string
+      status: string
+      conclusion: string | null
+      detailsUrl: string | null
+      startedAt: string | null
+      completedAt: string | null
+    }
+  | {
+      __typename: "StatusContext"
+      context: string
+      state: string
+      targetUrl: string | null
+    }
+
+const PASS_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"])
+const CHECK_ORDER: Record<PrCheck["status"], number> = { fail: 0, pending: 1, pass: 2 }
+
+const parseCheck = (node: CheckContextNode): PrCheck | undefined => {
+  if (node.__typename === "CheckRun") {
+    const status: PrCheck["status"] =
+      node.status !== "COMPLETED"
+        ? "pending"
+        : node.conclusion && PASS_CONCLUSIONS.has(node.conclusion)
+          ? "pass"
+          : "fail"
+    const start = node.startedAt ? Date.parse(node.startedAt) : Number.NaN
+    const end = node.completedAt ? Date.parse(node.completedAt) : Number.NaN
+    const duration =
+      Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, Math.round((end - start) / 1000)) : undefined
+    return {
+      name: node.name,
+      status,
+      ...(node.detailsUrl ? { url: node.detailsUrl } : {}),
+      ...(duration !== undefined ? { duration } : {}),
+    }
+  }
+  if (node.__typename === "StatusContext") {
+    const status: PrCheck["status"] =
+      node.state === "SUCCESS" ? "pass" : node.state === "PENDING" || node.state === "EXPECTED" ? "pending" : "fail"
+    return {
+      name: node.context,
+      status,
+      ...(node.targetUrl ? { url: node.targetUrl } : {}),
+    }
+  }
+  return undefined
+}
+
+const REVIEW_ROLE: Record<string, string> = {
+  APPROVED: "Approved",
+  CHANGES_REQUESTED: "Changes requested",
+  COMMENTED: "Reviewed",
+}
+
+/** One pull request with its checks, reviewers, conversation, and review threads. */
 export async function pullRequestDetails(repo: string, number: number): Promise<PullRequestDetails> {
   const [owner, name] = repo.split("/")
   if (!owner || !name || !Number.isInteger(number)) return { status: "error", message: "Invalid pull request" }
@@ -174,46 +361,256 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
     return { status: loggedOut ? "logged-out" : "error", message }
   }
-  const pr = (JSON.parse(output.stdout) as { data: { repository: { pullRequest: Record<string, any> | null } } }).data
-    .repository.pullRequest
+  let pr: Record<string, any> | null
+  try {
+    pr =
+      (JSON.parse(output.stdout) as { data?: { repository?: { pullRequest?: Record<string, any> | null } } }).data
+        ?.repository?.pullRequest ?? null
+  } catch {
+    return { status: "error", message: "Unexpected response from GitHub CLI" }
+  }
   if (!pr) return { status: "error", message: "Pull request not found" }
-  const threads = (pr.reviewThreads.nodes as ThreadNode[])
-    .filter((thread) => !thread.isResolved)
-    .map((thread) => ({
-      id: thread.id,
-      replyTo: thread.comments.nodes[0]?.databaseId ?? 0,
-      path: thread.path,
-      line: thread.line ?? thread.originalLine ?? 0,
-      outdated: thread.isOutdated,
-      comments: thread.comments.nodes.map((comment) => ({
+
+  const prAuthor: string = pr.author?.login ?? "ghost"
+
+  const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup
+  // Keep the latest entry when GitHub reports multiple runs with the same check name.
+  const checkByName = new Map<string, PrCheck>()
+  for (const node of (rollup?.contexts?.nodes ?? []) as CheckContextNode[]) {
+    const parsed = parseCheck(node)
+    if (parsed) checkByName.set(parsed.name, parsed)
+  }
+  const checkItems: PrCheck[] = [...checkByName.values()].sort(
+    (a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status] || a.name.localeCompare(b.name),
+  )
+
+  const reviewerMap = new Map<string, PrReviewer["state"]>()
+  for (const review of (pr.latestOpinionatedReviews?.nodes ?? []) as { author: ActorNode; state: string }[]) {
+    const login = review.author?.login
+    if (!login || login === prAuthor) continue
+    if (review.state === "APPROVED") reviewerMap.set(login, "approved")
+    else if (review.state === "CHANGES_REQUESTED") reviewerMap.set(login, "changes")
+  }
+  for (const request of (pr.reviewRequests?.nodes ?? []) as {
+    requestedReviewer: { login?: string; name?: string } | null
+  }[]) {
+    const login = request.requestedReviewer?.login ?? request.requestedReviewer?.name
+    if (!login || login === prAuthor) continue
+    reviewerMap.set(login, "pending")
+  }
+  const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, pending: 2 }
+  const reviewers: PrReviewer[] = [...reviewerMap.entries()]
+    .map(([login, state]) => ({ login, state }))
+    .sort((a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login))
+
+  const conversation: PrConversationComment[] = [
+    ...((pr.comments?.nodes ?? []) as { id: string; author: ActorNode; body: string; createdAt: string; url: string }[])
+      .filter((comment) => comment.body.trim().length > 0)
+      .map((comment) => ({
+        id: comment.id,
         author: comment.author?.login ?? "ghost",
+        isBot: comment.author?.__typename === "Bot",
         body: comment.body,
         created: Date.parse(comment.createdAt),
         url: comment.url,
       })),
-    }))
+    ...(
+      (pr.reviews?.nodes ?? []) as {
+        id: string
+        author: ActorNode
+        state: string
+        body: string
+        submittedAt: string | null
+        url: string
+      }[]
+    )
+      .filter((review) => review.state !== "PENDING" && !!review.submittedAt && review.body.trim().length > 0)
+      .map((review) => ({
+        id: review.id,
+        author: review.author?.login ?? "ghost",
+        isBot: review.author?.__typename === "Bot",
+        ...(REVIEW_ROLE[review.state] ? { role: REVIEW_ROLE[review.state] } : {}),
+        body: review.body,
+        created: Date.parse(review.submittedAt!),
+        url: review.url,
+      })),
+  ].sort((a, b) => a.created - b.created)
+
+  const threads = (pr.reviewThreads.nodes as ThreadNode[]).map((thread) => ({
+    id: thread.id,
+    replyTo: thread.comments.nodes[0]?.databaseId ?? 0,
+    path: thread.path,
+    line: thread.line ?? thread.originalLine ?? 0,
+    outdated: thread.isOutdated,
+    resolved: thread.isResolved,
+    diffHunk: thread.comments.nodes[0]?.diffHunk ?? "",
+    comments: thread.comments.nodes.map((comment) => ({
+      author: comment.author?.login ?? "ghost",
+      isBot: comment.author?.__typename === "Bot",
+      body: comment.body,
+      created: Date.parse(comment.createdAt),
+      url: comment.url,
+    })),
+  }))
+
   return {
     status: "ok",
     pr: {
+      id: pr.id,
       repo,
       number: pr.number,
       title: pr.title,
       url: pr.url,
-      author: pr.author?.login ?? "ghost",
+      author: prAuthor,
       draft: pr.isDraft,
       state: pr.state,
       created: Date.parse(pr.createdAt),
       updated: Date.parse(pr.updatedAt),
       branch: pr.headRefName,
+      localBranch: reviewBranchName(
+        pr.headRefName,
+        pr.isCrossRepository ? (pr.headRepositoryOwner?.login ?? pr.author?.login) : undefined,
+      ),
       base: pr.baseRefName,
       additions: pr.additions,
       deletions: pr.deletions,
       files: pr.changedFiles,
       review: pr.reviewDecision ?? "",
       mergeable: pr.mergeable ?? "",
-      checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? "",
+      mergeState: pr.mergeStateStatus ?? "",
+      viewerIsAuthor: !!pr.viewerDidAuthor,
+      viewerReview: pr.viewerLatestReview?.state ?? "",
+      checks: rollup?.state ?? "",
+      checkItems,
+      reviewers,
+      conversation,
       threads,
     },
+  }
+}
+
+const REPO_NAME = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
+
+const RESOLVE_MUTATION = `mutation($id: ID!) {
+  resolveReviewThread(input: { threadId: $id }) { thread { isResolved } }
+}`
+
+const UNRESOLVE_MUTATION = `mutation($id: ID!) {
+  unresolveReviewThread(input: { threadId: $id }) { thread { isResolved } }
+}`
+
+const READY_MUTATION = `mutation($id: ID!) {
+  markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } }
+}`
+
+const ghResult = (output: Output, fallback: string): GitResult =>
+  output.code === 0
+    ? { ok: true, output: "" }
+    : { ok: false, output: `${output.stderr}\n${output.stdout}`.trim() || fallback }
+
+export async function resolveReviewThread(threadId: string, resolved: boolean): Promise<GitResult> {
+  if (!threadId) return { ok: false, output: "Missing thread id" }
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${resolved ? RESOLVE_MUTATION : UNRESOLVE_MUTATION}`,
+    "-f",
+    `id=${threadId}`,
+  ])
+  return ghResult(output, "Couldn't update review thread")
+}
+
+export async function replyReviewThread(
+  repo: string,
+  number: number,
+  replyTo: number,
+  body: string,
+): Promise<GitResult> {
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || !Number.isInteger(replyTo) || replyTo <= 0)
+    return { ok: false, output: "Invalid pull request thread" }
+  const trimmed = body.trim()
+  if (!trimmed) return { ok: false, output: "Reply cannot be empty" }
+  const output = await run("gh", [
+    "api",
+    `repos/${repo}/pulls/${number}/comments/${replyTo}/replies`,
+    "-f",
+    `body=${trimmed}`,
+  ])
+  return ghResult(output, "Couldn't post reply")
+}
+
+export async function markPullRequestReady(prId: string): Promise<GitResult> {
+  if (!prId) return { ok: false, output: "Missing pull request id" }
+  const output = await run("gh", ["api", "graphql", "-f", `query=${READY_MUTATION}`, "-f", `id=${prId}`])
+  return ghResult(output, "Couldn't mark pull request ready for review")
+}
+
+/** Approves the pull request as the `gh` user, with no review comment. */
+export async function approvePullRequest(repo: string, number: number): Promise<GitResult> {
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
+    return { ok: false, output: "Invalid pull request" }
+  const output = await run("gh", ["pr", "review", String(number), "--approve", "--repo", repo])
+  return ghResult(output, "Couldn't approve pull request")
+}
+
+export async function commentPullRequest(repo: string, number: number, body: string): Promise<GitResult> {
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
+    return { ok: false, output: "Invalid pull request" }
+  const trimmed = body.trim()
+  if (!trimmed) return { ok: false, output: "Comment cannot be empty" }
+  const output = await run("gh", ["api", `repos/${repo}/issues/${number}/comments`, "-f", `body=${trimmed}`])
+  return ghResult(output, "Couldn't post comment")
+}
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/
+
+/**
+ * Posts a single review comment on lines of a PR's diff at `commitId`. `line` is a new-file line on the RIGHT side or
+ * an old-file line on the LEFT; `startLine` makes it a range. GitHub refuses lines outside its diff sections.
+ */
+export async function commentPullRequestLines(input: {
+  repo: string
+  number: number
+  commitId: string
+  path: string
+  line: number
+  side: "LEFT" | "RIGHT"
+  startLine?: number
+  startSide?: "LEFT" | "RIGHT"
+  body: string
+}): Promise<GitResult & { url?: string }> {
+  const { repo, number, commitId, path, line, side, startLine, startSide } = input
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
+    return { ok: false, output: "Invalid pull request" }
+  if (!COMMIT_SHA.test(commitId) || !path || !Number.isInteger(line) || line <= 0)
+    return { ok: false, output: "Invalid comment position" }
+  const body = input.body.trim()
+  if (!body) return { ok: false, output: "Comment cannot be empty" }
+  const args = [
+    "api",
+    `repos/${repo}/pulls/${number}/comments`,
+    "-f",
+    `body=${body}`,
+    "-f",
+    `commit_id=${commitId}`,
+    "-f",
+    `path=${path}`,
+    "-F",
+    `line=${line}`,
+    "-f",
+    `side=${side}`,
+  ]
+  if (startLine !== undefined && Number.isInteger(startLine) && startLine > 0 && startLine !== line) {
+    args.push("-F", `start_line=${startLine}`, "-f", `start_side=${startSide ?? side}`)
+  }
+  const output = await run("gh", args)
+  if (output.code !== 0) return ghResult(output, "Couldn't post comment")
+  try {
+    const url = (JSON.parse(output.stdout) as { html_url?: string }).html_url
+    return { ok: true, output: "", ...(url ? { url } : {}) }
+  } catch {
+    return { ok: true, output: "" }
   }
 }
 
@@ -224,6 +621,9 @@ type BranchPrNode = {
   state: "OPEN" | "MERGED" | "CLOSED"
   isDraft: boolean
   updatedAt: string
+  baseRefName: string
+  headRefOid?: string
+  baseRefOid?: string
 }
 
 /**
@@ -269,7 +669,7 @@ export async function branchPullRequests(
       const bAlias = `b${j++}`
       branchEntries.push({ alias: bAlias, branch, directories })
       fields.push(
-        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { number title url state isDraft updatedAt } }`,
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { number title url state isDraft updatedAt baseRefName headRefOid baseRefOid } }`,
       )
     }
     blocks.push(
@@ -309,13 +709,154 @@ export async function branchPullRequests(
       const pr: BranchPullRequest = {
         repo: entry.repo,
         branch: item.branch,
+        base: best.baseRefName ?? "",
         number: best.number,
         title: best.title,
         url: best.url,
         state: best.state === "MERGED" ? "merged" : best.isDraft ? "draft" : "open",
+        ...(best.headRefOid ? { headSha: best.headRefOid } : {}),
+        ...(best.baseRefOid ? { baseSha: best.baseRefOid } : {}),
       }
       for (const directory of item.directories) prs[directory] = pr
     }
   }
   return { status: "ok", prs }
+}
+
+const REVIEW_PR_FIELDS = `number title url isDraft state updatedAt headRefName baseRefName isCrossRepository
+  author { login } repository { nameWithOwner } headRepositoryOwner { login }`
+const REVIEW_SEARCH_QUERY = `query($q: String!, $n: Int!) {
+  search(query: $q, type: ISSUE, first: $n) { nodes { ... on PullRequest { ${REVIEW_PR_FIELDS} } } }
+}`
+const REVIEW_NUMBER_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${REVIEW_PR_FIELDS} } }
+}`
+const MAX_REVIEW_RESULTS = 30
+const PR_URL = /github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/i
+
+type ReviewPrNode = {
+  number: number
+  title: string
+  url: string
+  isDraft: boolean
+  state: "OPEN" | "MERGED" | "CLOSED"
+  updatedAt: string
+  headRefName: string
+  baseRefName: string
+  isCrossRepository: boolean
+  author: { login: string } | null
+  repository: { nameWithOwner: string }
+  headRepositoryOwner: { login: string } | null
+}
+
+const toReviewItem = (node: ReviewPrNode): ReviewPrItem => ({
+  repo: node.repository.nameWithOwner,
+  number: node.number,
+  title: node.title,
+  url: node.url,
+  branch: node.headRefName,
+  base: node.baseRefName,
+  author: node.author?.login ?? "",
+  draft: node.isDraft,
+  state: node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open",
+  fork: node.isCrossRepository,
+  updated: Date.parse(node.updatedAt),
+})
+
+const ghFailure = (output: Output): ReviewPrSearch => {
+  if (output.code === "ENOENT") return { status: "missing", items: [] }
+  const message = `${output.stderr}\n${output.stdout}`.trim()
+  const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
+  return { status: loggedOut ? "logged-out" : "error", message, items: [] }
+}
+
+/**
+ * Pull requests in the GitHub repo behind `directory` for Review PR. An empty query lists recently updated open PRs;
+ * a number (`123`, `#123`) or a PR URL looks that PR up directly, in any state; other text searches open PRs.
+ */
+export async function searchReviewPullRequests(directory: string, query: string): Promise<ReviewPrSearch> {
+  const repo = await repoOf(directory)
+  if (!repo) return { status: "no-repo", items: [] }
+  const text = query.trim()
+  const url = PR_URL.exec(text)
+  if (url && `${url[1]}/${url[2]}`.toLowerCase() !== repo.toLowerCase()) {
+    return { status: "mismatch", repo, message: `${url[1]}/${url[2]}`, items: [] }
+  }
+  const number = url ? Number(url[3]) : /^#?(\d+)$/.test(text) ? Number(text.replace("#", "")) : undefined
+  if (number !== undefined) {
+    const [owner, name] = repo.split("/")
+    const output = await run("gh", [
+      "api",
+      "graphql",
+      "-f",
+      `query=${REVIEW_NUMBER_QUERY}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-F",
+      `number=${number}`,
+    ])
+    // A number that isn't a PR comes back as a GraphQL error; it simply matches nothing.
+    if (output.code !== 0 && !/Could not resolve to a PullRequest/i.test(`${output.stderr}${output.stdout}`)) {
+      return { ...ghFailure(output), repo }
+    }
+    const node = (
+      JSON.parse(output.stdout || "{}") as { data?: { repository?: { pullRequest?: ReviewPrNode | null } } }
+    ).data?.repository?.pullRequest
+    return { status: "ok", repo, items: node ? [toReviewItem(node)] : [] }
+  }
+  const search = ["is:pr", "is:open", `repo:${repo}`, "sort:updated-desc", text].filter(Boolean).join(" ")
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${REVIEW_SEARCH_QUERY}`,
+    "-f",
+    `q=${search}`,
+    "-F",
+    `n=${MAX_REVIEW_RESULTS}`,
+  ])
+  if (output.code !== 0) return { ...ghFailure(output), repo }
+  const nodes = (JSON.parse(output.stdout) as { data: { search: { nodes: Partial<ReviewPrNode>[] } } }).data.search
+    .nodes
+  return {
+    status: "ok",
+    repo,
+    // Search qualifiers in the text (`repo:`, `org:`) could widen the search past this repo.
+    items: nodes
+      .filter((node): node is ReviewPrNode => typeof node.number === "number")
+      .map(toReviewItem)
+      .filter((item) => item.repo.toLowerCase() === repo.toLowerCase()),
+  }
+}
+
+/** The head and base branches of one PR, for checking it out to review. */
+export async function reviewPullRequest(repo: string, number: number) {
+  const [owner, name] = repo.split("/")
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${REVIEW_NUMBER_QUERY}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `name=${name}`,
+    "-F",
+    `number=${number}`,
+  ])
+  if (output.code !== 0) {
+    const failure = ghFailure(output)
+    return { ok: false as const, message: failure.message || failure.status }
+  }
+  const node = (JSON.parse(output.stdout) as { data?: { repository?: { pullRequest?: ReviewPrNode | null } } }).data
+    ?.repository?.pullRequest
+  return node
+    ? {
+        ok: true as const,
+        pr: toReviewItem(node),
+        headOwner: node.isCrossRepository ? (node.headRepositoryOwner?.login ?? node.author?.login) : undefined,
+      }
+    : { ok: false as const, message: `Pull request #${number} not found in ${repo}` }
 }

@@ -411,11 +411,12 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
             autofocus
           />
         </div>
-        <div class="wts-list wts-active-list">
+        <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("aliases.searchAliases")}>
           <For each={aliases()}>
             {(alias) => (
               <button
                 type="button"
+                role="option"
                 class="wts-row wla-choice"
                 disabled={!available(alias)}
                 title={available(alias) ? undefined : ctx.t("aliases.unavailable", { model: describe(alias) })}
@@ -427,14 +428,38 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
             )}
           </For>
           <Show when={matches(ctx.t("aliases.defaultModel"))}>
-            <button type="button" class="wts-row wla-choice" onClick={() => props.onPick({ type: "default" })}>
+            <button
+              type="button"
+              role="option"
+              class="wts-row wla-choice"
+              onClick={() => props.onPick({ type: "default" })}
+            >
               <span class="wts-label">{ctx.t("aliases.defaultModel")}</span>
             </button>
           </Show>
           <Show when={matches(ctx.t("aliases.otherModel"))}>
-            <button type="button" class="wts-row wla-choice" onClick={() => props.onPick({ type: "picker" })}>
+            <button
+              type="button"
+              role="option"
+              class="wts-row wla-choice"
+              onClick={() => props.onPick({ type: "picker" })}
+            >
               <span class="wts-label">{ctx.t("aliases.otherModel")}</span>
             </button>
+          </Show>
+          <Show
+            when={
+              aliases().length === 0 && !matches(ctx.t("aliases.defaultModel")) && !matches(ctx.t("aliases.otherModel"))
+            }
+          >
+            <div class="wts-status wts-empty" role="status">
+              <span class="wts-empty-message">{ctx.t("aliases.noModels")}</span>
+              <span class="wts-empty-actions">
+                <ui.Button size="small" variant="ghost" onClick={() => setSearch("")}>
+                  {ctx.t("dialog.clearSearch")}
+                </ui.Button>
+              </span>
+            </div>
           </Show>
         </div>
       </div>

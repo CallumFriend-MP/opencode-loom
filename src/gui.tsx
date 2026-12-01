@@ -31,26 +31,37 @@ import {
 import type { OpenCodeClient } from "@opencode/client"
 import { type AliasChoice, createAliases } from "./aliases"
 import { createChangesPanel } from "./changes-panel"
+import { pickReviewPr } from "./review-pr"
+import { DEFAULT_COMMIT_INSTRUCTIONS, EDITABLE_PROMPTS, fillPrompt, type PromptKey, type PromptVars } from "./prompts"
 import { createPrPanel } from "./pr-panel"
 import { LeftSidebarTree } from "./left-sidebar"
 import {
   type BranchPullRequest,
   type BranchPullRequests,
+  type Changes,
   type GitBranch,
   type GitResult,
   type GitState,
   Loom,
   type PullRequest,
   type PullRequests,
+  type ReviewCheckout,
+  type ReviewPrItem,
+  type ReviewPrSearch,
 } from "./rpc"
 import changes from "./icons/changes.svg?raw"
 import collapseH from "./icons/collapse-h.svg?raw"
 import commit from "./icons/commit.svg?raw"
+import contextAll from "./icons/context-all.svg?raw"
+import contextLess from "./icons/context-less.svg?raw"
+import contextMore from "./icons/context-more.svg?raw"
 import expandH from "./icons/expand-h.svg?raw"
+import filter from "./icons/filter.svg?raw"
 import folderOpen from "./icons/folder-open.svg?raw"
 import keyboard from "./icons/keyboard.svg?raw"
 import pr from "./icons/pr.svg?raw"
 import prMerged from "./icons/pr-merged.svg?raw"
+import split from "./icons/split.svg?raw"
 import changesCss from "./changes.css?inline"
 import css from "./tree.css?inline"
 
@@ -361,8 +372,15 @@ const basename = (path: string) =>
 const RUN_GRACE_MS = 2_000
 const RECENT_MODELS = 5
 const PR_TABS_KEPT = 50
+const CHANGES_VIEWS_KEPT = 100
+const REVIEW_BASES_KEPT = 100
 const PRS_STALE_MS = 60_000
 const PRS_REFRESH_MS = 180_000
+// How long the PRs tab must stay selected before it loads, so Tab cycling past it doesn't run gh.
+const PRS_TAB_DELAY_MS = 300
+const POPUP_HINT_USES = 3
+// Rows PageUp and PageDown move the pop-up's highlight.
+const PAGE_ROWS = 8
 // How recently the view may have left a session for its archive event to still count as archiving the open session.
 const CLOSED_TAB_WINDOW_MS = 3_000
 const GIT_FETCH_TICK_MS = 30_000
@@ -388,7 +406,21 @@ const relativeTime = (time: number, now: number) => {
 }
 
 export default Plugin.define({
-  icons: { folderOpen, changes, expandH, collapseH, commit, keyboard, pr, prMerged },
+  icons: {
+    folderOpen,
+    changes,
+    expandH,
+    collapseH,
+    commit,
+    contextLess,
+    contextMore,
+    contextAll,
+    filter,
+    keyboard,
+    pr,
+    prMerged,
+    split,
+  },
   stores: {
     tree: Store.global(Schema.Struct({ collapsed: Schema.Array(Schema.String) }), { collapsed: [] }),
     left: Store.global(Schema.Struct({ mode: Schema.Literals(["replace", "above", "off"]) }), { mode: "replace" }),
@@ -435,6 +467,10 @@ export default Plugin.define({
     }),
     perFolder: Store.global(Schema.Struct({ count: Schema.Number }), { count: 5 }),
     popupTab: Store.global(Schema.Struct({ open: Schema.Literals(["last", "all", "active"]) }), { open: "last" }),
+    // Kept apart from popupTab so its saved value still decodes.
+    popupLast: Store.global(Schema.Struct({ tab: Schema.Literals(["all", "active", "new", "prs"]) }), { tab: "all" }),
+    // How many pop-up visits used the keyboard; the shortcut footer shows until POPUP_HINT_USES.
+    popupHints: Store.global(Schema.Struct({ uses: Schema.Number }), { uses: 0 }),
     shiftTab: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
     // Minutes between background fetches of each repo; 0 turns fetching off.
     fetch: Store.global(Schema.Struct({ minutes: Schema.Number }), { minutes: 3 }),
@@ -444,6 +480,42 @@ export default Plugin.define({
     changesTree: Store.global(Schema.Struct({ width: Schema.Number }), {
       width: 0,
     }),
+    changesPrefs: Store.global(
+      Schema.Struct({
+        layout: Schema.Literals(["unified", "split"]),
+        wrap: Schema.Boolean,
+        ignoreWhitespace: Schema.Boolean,
+      }),
+      { layout: "unified", wrap: false, ignoreWhitespace: false },
+    ),
+    changesContext: Store.global(Schema.Struct({ lines: Schema.Number }), { lines: 3 }),
+    changesCommit: Store.global(Schema.Struct({ open: Schema.Boolean }), { open: true }),
+    // The user's versions of agent prompts, by the i18n key of each default; prompts not listed use the default.
+    prompts: Store.global(
+      Schema.Struct({ list: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })) }),
+      { list: [] },
+    ),
+    // Which changes each session's Git changes panel shows; `commit` is "all", a commit id, or "" for the working copy.
+    // The most recent CHANGES_VIEWS_KEPT sessions are remembered.
+    changesModes: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({
+            session: Schema.String,
+            mode: Schema.Literals(["unstaged", "staged", "all"]),
+            commit: Schema.String,
+          }),
+        ),
+      }),
+      { list: [] },
+    ),
+    // The base branch of PRs checked out with Review PR, per folder and branch, so Changes compares against it.
+    reviewBases: Store.global(
+      Schema.Struct({
+        list: Schema.Array(Schema.Struct({ directory: Schema.String, branch: Schema.String, base: Schema.String })),
+      }),
+      { list: [] },
+    ),
     folders: Store.global(Schema.Struct({ hidden: Schema.Array(Schema.String) }), { hidden: [] }),
     pins: Store.global(
       Schema.Struct({
@@ -475,8 +547,35 @@ export default Plugin.define({
       "hints.search": "search",
       "hints.close": "close",
       "hints.back": "back",
+      "hints.jump": "jump to tab",
+      "hints.menu": "actions",
+      "hints.hide": "Hide",
+      "dialog.tabCount.active.one": "1 session needs a look",
+      "dialog.tabCount.active.other": "{{count}} sessions need a look",
+      "dialog.tabCount.prs.one": "1 pull request needs you",
+      "dialog.tabCount.prs.other": "{{count}} pull requests need you",
+      "dialog.showAll": "Show all sessions",
+      "dialog.newSession": "New session",
+      "dialog.clearSearch": "Clear search",
+      "dialog.folderSessions.one": "1 session, last active {{time}}",
+      "dialog.folderSessions.other": "{{count}} sessions, last active {{time}}",
+      "dialog.noSessionsYet": "No sessions yet",
       "prs.search": "Search pull requests",
       "prs.refresh": "Refresh",
+      "prs.loading": "Loading pull requests…",
+      "prs.mine": "Mine",
+      "prs.requested": "Review requested",
+      "prs.noneRequested": "No pull requests are waiting on your review.",
+      "prs.refreshFailed": "Refresh failed: {{message}}",
+      "prs.retry": "Retry",
+      "prs.copyLogin": "Copy “gh auth login”",
+      "prs.copied": "Copied",
+      "prs.updated": "updated {{time}} ago",
+      "prs.updatedNow": "updated just now",
+      "prs.by": "by {{author}}",
+      "prs.notCheckedOut": "not checked out",
+      "prs.checksFailing": "failing",
+      "prs.checksRunningShort": "running",
       "prs.repos.one": "{{count}} GitHub repo",
       "prs.repos.other": "{{count}} GitHub repos",
       "prs.missing": "Install the GitHub CLI (gh) to see your pull requests here.",
@@ -498,43 +597,134 @@ export default Plugin.define({
       "prs.unresolved.other": "{{count}} unresolved review threads",
       "prs.open": "{{count}} open",
       "pr.title": "Pull request",
-      "pr.otherBranch": "This folder is on {{current}}, not the PR's branch {{branch}}.",
-      "pr.switchBranch": "Switch branch",
+      "pr.more": "More options",
+      "pr.tab.threads": "Threads",
+      "pr.tab.checks": "Checks",
+      "pr.tab.conversation": "Conversation",
+      "pr.noChecks": "No checks reported.",
+      "pr.noConversation": "No conversation comments yet.",
+      "pr.draftNotice": "Draft pull request",
+      "pr.blockersSummary": "{{count}} items need attention",
+      "pr.blocker.error": "Refresh failed",
+      "pr.blocker.branch": "Wrong branch",
+      "pr.blocker.conflicts": "Conflicts",
+      "pr.blocker.checks.one": "1 check",
+      "pr.blocker.checks.other": "{{count}} checks",
+      "pr.blocker.draft": "Draft",
+      "pr.otherBranchShort": "Folder on {{current}}, PR is {{branch}}",
+      "pr.checkout": "Checkout",
+      "pr.checksFailing.one": "1 check failing ({{passed}}/{{total}} passed)",
+      "pr.checksFailing.other": "{{count}} checks failing ({{passed}}/{{total}} passed)",
+      "pr.conflictNotice": "Merge conflicts with {{base}}",
+      "pr.fixConflicts": "Fix conflicts",
+      "pr.fixConflictsPrompt":
+        "Resolve the merge conflicts on this pull request. First verify this folder is on branch {{branch}}; if not, stop and tell me. Update from {{base}} (prefer merge commit unless the repo expects rebase), resolve all conflicts cleanly, run the relevant checks, commit and push.",
+      "pr.approve": "Approve",
+      "pr.approving": "Approving…",
+      "pr.approveTitle": "Approve #{{number}}?",
+      "pr.approveDescription":
+        "This submits an approving review on GitHub as you and notifies the author. If you have a pending review with comments on GitHub, they're submitted with it.",
+      "pr.approvedToast": "Approved #{{number}}",
+      "pr.markReady": "Mark ready",
+      "pr.markReadyTitle": "Mark #{{number}} ready for review?",
+      "pr.markReadyDescription": "This removes draft status on GitHub and notifies requested reviewers.",
       "pr.openOnGitHub": "Open on GitHub",
+      "pr.openCommentOnGitHub": "Open comment on GitHub",
+      "pr.copyUrl": "Copy PR URL",
+      "pr.copyBranch": "Copy branch name",
+      "pr.copiedBranch": "Copied branch",
+      "pr.viewChanges": "View Changes",
+      "pr.retry": "Retry",
+      "pr.actionFailed": "GitHub action failed",
       "pr.fixOne": "Fix",
       "pr.fixOneHint": "Ask the agent to fix this, push, reply on the thread and resolve it",
       "pr.fixAll": "Fix all",
+      "pr.fixCount": "Fix {{count}}",
       "pr.fixAllHint": "Ask the agent to fix every unresolved thread, push, reply on each and resolve them",
       "pr.fixOnePrompt":
         "Address this unresolved review thread on my pull request. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. If the comment calls for a code change, make the smallest change that resolves it, run the relevant checks, commit with a one-line message and push. Then reply on the thread with a short note on what changed, written as the PR author, and resolve the thread, using the commands given. If you think the comment shouldn't lead to a code change, don't change code, reply or resolve; tell me why and stop.",
       "pr.fixAllPrompt":
         "Address these {{count}} unresolved review threads on my pull request, one at a time. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. For each thread that calls for a code change, make the smallest change that resolves it and run the relevant checks. Commit with one-line messages and push once at the end. Then reply on each fixed thread with a short note on what changed, written as the PR author, and resolve it, using the commands given. Skip any thread you think shouldn't lead to a code change: leave it unreplied and unresolved, and tell me why at the end.",
-      "pr.askOne": "Ask agent",
+      "pr.askOne": "Ask",
       "pr.askOneHint": "Send this thread to the agent and ask it to assess the comment and suggest options",
-      "pr.askAll": "Ask agent about all",
+      "pr.askAll": "Ask all",
+      "pr.askCount": "Ask {{count}}",
       "pr.askAllHint": "Send every unresolved thread to the agent and ask it to assess each and suggest options",
       "pr.askOnePrompt":
         "Assess this unresolved review thread on my pull request. Explain what the reviewer is asking for, say whether you think it's valid, and suggest a few options for addressing or answering it, with their trade-offs. Don't change any code yet.",
       "pr.askAllPrompt":
         "Assess each of these {{count}} unresolved review threads on my pull request. For each one, explain what the reviewer is asking for, say whether you think it's valid, and suggest options for addressing or answering it, with their trade-offs. Then suggest an order to work through them. Don't change any code yet.",
+      "pr.askConvoHint": "Send this comment to the agent to assess and suggest options",
+      "pr.fixConvoHint": "Ask the agent to address this comment on the PR's branch",
+      "pr.askConvoPrompt":
+        "Assess this pull request comment. Explain what the commenter is asking for, say whether you think it's valid, and suggest options with trade-offs. Don't change any code yet.",
+      "pr.fixConvoPrompt":
+        "Address this pull request comment. First verify this folder is on branch {{branch}}; if not, stop and tell me. Make the smallest change needed, run the relevant checks, commit with a one-line message, and push. If you don't think it calls for a code change, explain why and stop.",
+      "pr.checks": "Checks",
+      "pr.checksSummary": "{{passed}}/{{total}} passed",
+      "pr.showPassedChecks.one": "Show 1 passed check",
+      "pr.showPassedChecks.other": "Show {{count}} passed checks",
+      "pr.hidePassedChecks.one": "Hide 1 passed check",
+      "pr.hidePassedChecks.other": "Hide {{count}} passed checks",
+      "pr.fixCi": "Fix CI",
+      "pr.fixCiHint": "Send failing CI checks to the agent to investigate and fix",
+      "pr.fixCiPrompt":
+        "Investigate and fix these {{count}} failing CI checks on my pull request. First verify this folder is on branch {{branch}}; if not, stop and tell me. Inspect the failing check logs via `gh`, reproduce and fix the root cause with minimal changes, run the relevant checks locally, commit with a one-line message, and push.",
+      "pr.logs": "Logs",
+      "pr.reviewers": "Reviewers",
+      "pr.reviewer.approved": "Approved",
+      "pr.reviewer.changes": "Changes requested",
+      "pr.reviewer.pending": "Review requested",
       "pr.new": "New",
       "pr.newThread": "New thread",
       "pr.newCount": "{{count}} new",
-      "pr.markSeen": "Mark as seen",
+      "pr.markSeen": "Mark seen",
       "pr.none": "Pick a pull request in the Sessions pop-up's PRs tab.",
+      "pr.loading": "Loading pull request…",
       "pr.open": "Open",
       "pr.merged": "Merged",
       "pr.closed": "Closed",
       "pr.conflicts": "Conflicts",
+      "pr.readyToMerge": "Ready to merge",
+      "pr.behindBase": "Behind base",
+      "pr.blocked": "Blocked",
       "pr.author": "Author",
-      "pr.branches": "Branch",
-      "pr.size": "Changes",
+      "pr.bot": "Bot",
       "pr.files.one": "1 file",
       "pr.files.other": "{{count}} files",
-      "pr.updated": "Updated",
+      "pr.commentsCount.one": "1 comment",
+      "pr.commentsCount.other": "{{count}} comments",
+      "pr.threadsCount.one": "1 thread",
+      "pr.threadsCount.other": "{{count}} threads",
+      "pr.line": "Line {{line}}",
+      "pr.filesRail": "Files with comments",
+      "pr.shortcutPost": "{{key}} to post",
+      "pr.updatedAgo": "updated {{time}}",
       "pr.unresolved": "Unresolved comments",
       "pr.allResolved": "No unresolved review threads.",
+      "pr.noMatchingThreads": "No matching review threads.",
+      "pr.filterThreads": "Filter threads",
+      "pr.showResolved": "Show resolved ({{count}})",
+      "pr.hideOutdated": "Hide outdated ({{count}})",
+      "pr.resolved": "Resolved",
       "pr.outdated": "Outdated",
+      "pr.reply": "Reply on GitHub",
+      "pr.replyShort": "Reply",
+      "pr.replyPlaceholder": "Write a reply on GitHub…",
+      "pr.postReply": "Post reply",
+      "pr.replyAndResolve": "Reply & resolve",
+      "pr.cancel": "Cancel",
+      "pr.resolve": "Resolve thread",
+      "pr.unresolve": "Unresolve thread",
+      "pr.showMore": "Show more",
+      "pr.showLess": "Show less",
+      "pr.collapseAllThreads": "Collapse all threads",
+      "pr.expandAllThreads": "Expand all threads",
+      "pr.openInChanges": "Reveal {{path}} in Changes",
+      "pr.addComment": "Comment",
+      "pr.commentPlaceholder": "Comment on pull request…",
+      "pr.postComment": "Post comment",
+      "pr.conversation": "Conversation",
       "dialog.searchFolders": "Search folders",
       "dialog.noFolders": "No matching folders",
       "dialog.noActive": "Nothing running, waiting for you or unread",
@@ -705,22 +895,133 @@ export default Plugin.define({
       "changes.mode.unstaged": "Unstaged",
       "changes.commits": "Commits",
       "changes.allCommits": "All commits",
+      "changes.commitNow": "now",
       "changes.noCommits": "No commits ahead of {{base}}",
       "changes.noBase": "No base branch found",
+      "changes.comparedWith": "Compared with {{base}}",
+      "review.menu": "Review PR",
+      "review.title": "Review PR in {{folder}}",
+      "review.search": "Search pull requests or paste a PR URL",
+      "review.hint": "↑ ↓ to move · ↵ to check out · a number or PR URL looks that PR up",
+      "review.none": "No open pull requests in this repo",
+      "review.noRepo": "This folder's origin isn't on github.com.",
+      "review.mismatch": "That pull request is in {{other}}, but this folder is {{repo}}.",
+      "review.draft": "Draft",
+      "review.merged": "Merged",
+      "review.closed": "Closed",
+      "review.fork": "Fork",
+      "review.dirtyTitle": "{{folder}} has uncommitted changes",
+      "review.dirty": "Commit, stash or discard them before checking out a pull request to review.",
+      "review.statusFailed": "Couldn't read git status in {{folder}}",
+      "review.worktree":
+        "{{branch}} is already checked out in {{folder}}. Review it there, or remove that worktree first.",
+      "review.done": "Checked out #{{number}} for review",
+      "git.title.review": "Review PR",
+      "git.running.review": "Checking out {{branch}}…",
+      "pr.openDiff": "Open the PR's commits in Changes",
       "changes.mode.staged": "Staged",
       "changes.mode.all": "Uncommitted",
       "changes.collapseAll": "Collapse all files",
       "changes.expandAll": "Expand all files",
       "changes.expand": "Expand",
+      "changes.more": "More options",
+      "changes.section.diff": "Diff options",
+      "changes.section.actions": "Actions",
+      "changes.split": "Split view",
+      "changes.unified": "Unified view",
+      "changes.wordWrap": "Word wrap",
+      "changes.ignoreWhitespace": "Ignore whitespace",
+      "changes.lessContext": "Less context ({{count}} lines)",
+      "changes.moreContext": "More context ({{count}} lines)",
+      "changes.showAllLines": "Show all unmodified lines",
+      "changes.restoreContext": "Show {{count}} lines of context",
+      "changes.refresh": "Refresh",
+      "changes.copyFiles": "Copy file list",
+      "changes.copiedFiles.one": "Copied 1 file path",
+      "changes.copiedFiles.other": "Copied {{count}} file paths",
+      "changes.whitespaceOnly": "Only whitespace changes",
+      "changes.showWhitespace": "Show whitespace",
+      "changes.largeDiff": "Large diff (+{{added}} −{{deleted}} lines)",
+      "changes.deletedFile": "Deleted file · {{deleted}} lines removed",
+      "changes.lockfile": "Lockfile · +{{added}} −{{deleted}}",
+      "changes.sr.added": "Added",
+      "changes.sr.removed": "Removed",
+      "changes.sr.modified": "Modified",
+      "changes.sr.moved": "Moved",
+      "changes.showDiff": "Show diff",
+      "changes.commit.staged.one": "1 staged",
+      "changes.commit.staged.other": "{{count}} staged",
+      "changes.commit.noneStaged": "Stage files to commit",
+      "changes.commit.placeholder": "Commit message",
+      "changes.commit.draft": "Draft",
+      "changes.commit.drafting": "Drafting…",
+      "changes.commit.draftHint": "Generate a commit message from your changes",
+      "changes.commit.draftFailed": "Couldn't draft commit message",
+      "changes.commit.commit": "Commit",
+      "changes.commit.committing": "Committing…",
+      "changes.commit.commitAndPush": "Commit & Push",
+      "changes.commit.pushing": "Pushing…",
+      "changes.commit.needStage": "Stage at least one file to commit",
+      "changes.commit.needMessage": "Enter a commit message",
+      "changes.commit.committed": "Committed",
+      "changes.commit.committedAndPushed": "Committed and pushed",
+      "changes.commit.pushFailed": "Committed, but push failed",
+      "changes.commit.failed": "Commit failed",
+      "changes.commit.stageAll": "Stage all",
+      "changes.commit.collapse": "Collapse commit box",
+      "changes.commit.expand": "Expand commit box",
+      "changes.comment": "Ask agent",
+      "changes.commentHint": "Send a question or instruction about these lines to the agent in this session",
+      "changes.commentPlaceholder": "Ask the agent about {{target}}",
+      "changes.attach": "Attach",
+      "changes.attached": "Attached {{target}} to chat",
+      "changes.send": "Send to agent",
+      "changes.prComment": "Comment on PR #{{number}}",
+      "changes.prCommentHint": "Post a review comment on these lines to PR #{{number}} on GitHub",
+      "changes.prCommentOutside":
+        "GitHub only takes comments on changed lines and up to 3 unchanged lines around them, within one section",
+      "changes.prCommentTitle": "Review comment on PR #{{number}}",
+      "changes.prCommentPlaceholder": "Leave a comment",
+      "changes.prVisible": "Visible on GitHub",
+      "changes.prPost": "Post to GitHub",
+      "changes.prPosting": "Posting…",
+      "changes.prPosted": "Commented on PR #{{number}}",
+      "changes.prPostFailed": "Couldn't post the comment",
+      "changes.cancel": "Cancel",
+      "changes.copy": "Copy",
+      "changes.stageHunk": "Stage hunk",
+      "changes.unstageHunk": "Unstage hunk",
+      "changes.discardHunk": "Discard hunk",
+      "changes.discardHunkTitle": "Discard this hunk in {{file}}?",
+      "changes.stageLines": "Stage selected lines",
+      "changes.unstageLines": "Unstage selected lines",
+      "changes.discardLines": "Discard selected lines",
+      "changes.discardLinesTitle": "Discard {{range}} in {{file}}?",
+      "changes.stagedHunk": "Staged hunk",
+      "changes.unstagedHunk": "Unstaged hunk",
+      "changes.stagedLines": "Staged {{range}}",
+      "changes.unstagedLines": "Unstaged {{range}}",
+      "changes.undo": "Undo",
+      "changes.movedTo": "↗ Moved to L{{line}}",
+      "changes.movedFrom": "↙ Moved from L{{line}}",
+      "changes.minimap": "Change overview",
+      "changes.resetFilters": "Reset filters",
       "changes.hideFiles": "Hide file list",
-      "changes.filesTooNarrow": "Widen the panel or expand it to show the file list",
+      "changes.splitPaused": "Split view (shown as unified until the panel is wider)",
       "changes.resize": "Drag to resize, double-click to reset",
       "changes.showFiles": "Show file list",
       "changes.collapse": "Collapse",
       "changes.search": "Search files",
+      "changes.filter": "Filter files",
+      "changes.filterShow": "Show",
+      "changes.filterReset": "Reset",
+      "changes.filter.deleted": "Deleted files",
+      "changes.filter.tests": "Test files",
+      "changes.filter.generated": "Lock & generated",
       "changes.stageAll": "Stage all",
       "changes.filesChanged.one": "1 file changed",
       "changes.filesChanged.other": "{{count}} files changed",
+      "changes.filesFiltered": "{{shown}} of {{total}} files",
       "changes.loading": "Loading…",
       "changes.none": "No changes",
       "changes.noneInMode": "No changes in this view.",
@@ -757,6 +1058,44 @@ export default Plugin.define({
       "fork.failed": "Couldn't fork session",
       unreadCount: "{{count}} unread",
       "command.hidden": "Manage hidden folders…",
+      "prompts.title": "Agent prompts",
+      "prompts.description":
+        "The instructions Loom's agent actions send, such as Explain, Fix and Draft. Edit one to change what the agent is asked to do.",
+      "prompts.edit": "Edit",
+      "prompts.customized": "Customized",
+      "prompts.editTitle": "Edit prompt: {{name}}",
+      "prompts.reset": "Reset to default",
+      "prompts.cancel": "Cancel",
+      "prompts.save": "Save",
+      "prompts.vars": "Filled in when sent: {{vars}}.",
+      "prompts.noVars": "",
+      "prompts.context":
+        "The code, threads or checks the action is about are always attached; an empty prompt uses the default.",
+      "prompts.commitContext":
+        "Recent commit subjects, the changed files and the diff are always added after it; an empty prompt uses the default.",
+      "prompts.name.explainFile": "Explain a file",
+      "prompts.name.explainLines": "Explain selected lines",
+      "prompts.name.commitDraft": "Draft commit message",
+      "prompts.name.askOne": "Ask about a review thread",
+      "prompts.name.askAll": "Ask about all review threads",
+      "prompts.name.fixOne": "Fix a review thread",
+      "prompts.name.fixAll": "Fix all review threads",
+      "prompts.name.askConvo": "Ask about a PR comment",
+      "prompts.name.fixConvo": "Fix a PR comment",
+      "prompts.name.fixCi": "Fix CI",
+      "prompts.name.fixConflicts": "Fix conflicts",
+      "prompts.where.explainFile": "Git changes › Explain on a file header.",
+      "prompts.where.explainLines": "Git changes › Explain on selected lines.",
+      "prompts.where.commitDraft":
+        "Git changes › Draft in the commit box. Generates the message without using the chat.",
+      "prompts.where.askOne": "Pull request › Ask on one review thread.",
+      "prompts.where.askAll": "Pull request › Ask all.",
+      "prompts.where.fixOne": "Pull request › Fix on one review thread.",
+      "prompts.where.fixAll": "Pull request › Fix all.",
+      "prompts.where.askConvo": "Pull request › Conversation › Ask.",
+      "prompts.where.fixConvo": "Pull request › Conversation › Fix.",
+      "prompts.where.fixCi": "Pull request › Checks › Fix CI.",
+      "prompts.where.fixConflicts": "Pull request › Fix conflicts.",
       "hidden.title": "Hidden folders",
       "hidden.description":
         "Folders hidden with Hide folder in the sidebar. Their sessions and git status stay out of Loom.",
@@ -774,7 +1113,11 @@ export default Plugin.define({
     const [projects, setProjects] = createSignal<ProjectRow[]>([])
     const [error, setError] = createSignal<unknown>()
     const [query, setQuery] = createSignal("")
+    // Each pop-up tab searches something different, so each keeps its own text; all four clear when the pop-up opens.
     const [dialogQuery, setDialogQuery] = createSignal("")
+    const [activeQuery, setActiveQuery] = createSignal("")
+    const [newQuery, setNewQuery] = createSignal("")
+    const [prQuery, setPrQuery] = createSignal("")
 
     const loadProjects = async (client: OpenCodeClient): Promise<ProjectRow[]> => {
       const list = await client.project.list()
@@ -1016,9 +1359,13 @@ export default Plugin.define({
       return current && current.branch === branch(directory) ? current : undefined
     }
 
+    // "#123" also matches the folder whose checked-out branch has pull request 123.
     const folderMatches = (directory: string, needle: string) =>
       basename(directory).toLowerCase().includes(needle) ||
-      (ctx.stores.branchLine.value.shown && (branch(directory) ?? "").toLowerCase().includes(needle))
+      (ctx.stores.branchLine.value.shown && (branch(directory) ?? "").toLowerCase().includes(needle)) ||
+      (/^#\d+$/.test(needle) && branchPr(directory)?.number === Number(needle.slice(1)))
+    const sessionMatches = (session: SessionRow, needle: string) =>
+      !needle || session.title.toLowerCase().includes(needle) || folderMatches(session.directory, needle)
 
     const groupsFor = (needle: string): ProjectGroup[] | undefined => {
       const rows = sessions()
@@ -1046,9 +1393,7 @@ export default Plugin.define({
       }
 
       for (const row of rows) {
-        if (needle && !row.title.toLowerCase().includes(needle) && !folderMatches(row.directory, needle)) {
-          continue
-        }
+        if (!sessionMatches(row, needle)) continue
         let project = groups.get(row.projectID)
         if (!project) {
           project = {
@@ -1394,12 +1739,17 @@ export default Plugin.define({
       y: number
       items: MenuEntry[]
     }>()
+    // The keyboard-highlighted menu item, as an index into `items`; -1 when none.
+    const [menuIndex, setMenuIndex] = createSignal(-1)
+    // Set while a keyboard shortcut opens a row's menu, so the menu starts with its first item highlighted.
+    let menuFromKeyboard = false
     // Matches tree.css: 28px items, 5px separators, 2px padding top and bottom.
     const menuHeight = (items: MenuEntry[]) =>
       items.reduce((height, entry) => height + (entry === "separator" ? 5 : 28), 4)
     const openMenu = (event: MouseEvent, items: MenuEntry[]) => {
       event.preventDefault()
       event.stopPropagation()
+      setMenuIndex(menuFromKeyboard ? items.findIndex((entry) => entry !== "separator") : -1)
       setMenu({ x: event.clientX, y: event.clientY, items })
     }
     const pinnedLocally = (id: string) => ctx.stores.pins.value.local.includes(id)
@@ -1416,12 +1766,7 @@ export default Plugin.define({
     const pinsFor = (needle: string) =>
       (sessions() ?? [])
         .filter((session) => pinnedGlobally(session.id))
-        .filter(
-          (session) =>
-            !needle ||
-            session.title.toLowerCase().includes(needle) ||
-            basename(session.directory).toLowerCase().includes(needle),
-        )
+        .filter((session) => sessionMatches(session, needle))
         .sort((a, b) => b.updated - a.updated)
 
     const sessionMenu = (session: SessionRow): MenuEntry[] => [
@@ -1471,7 +1816,7 @@ export default Plugin.define({
         .join("\n")
         .trim()
 
-    type GitAction = "pull" | "push" | "switch"
+    type GitAction = "pull" | "push" | "switch" | "review"
 
     // Turns git's output into one line a person can read at a glance.
     const gitSummary = (action: GitAction, result: GitResult, target?: string) => {
@@ -1505,7 +1850,12 @@ export default Plugin.define({
       directory: string
       target?: string
       start: (rpc: NonNullable<ReturnType<typeof gitRpc>>, runID: string) => Promise<GitResult>
+      /** Replaces the one-line summary, e.g. with a clearer reason than git's output. */
+      summary?: (result: GitResult) => string | undefined
+      /** Runs after the action finished and its dialog closed or stayed open on failure. */
+      onDone?: (result: GitResult) => void
     }) => {
+      const summarize = (done: GitResult) => input.summary?.(done) ?? gitSummary(input.action, done, input.target)
       const rpc = gitRpc()
       if (!rpc) return
       const runID = crypto.randomUUID()
@@ -1534,7 +1884,7 @@ export default Plugin.define({
                   </Show>
                   <span>
                     {result()
-                      ? gitSummary(input.action, result()!, input.target)
+                      ? summarize(result()!)
                       : ctx.t(`git.running.${input.action}`, {
                           branch: input.target ?? "",
                         })}
@@ -1570,11 +1920,12 @@ export default Plugin.define({
           unsubscribe()
           setResult(done)
           scheduleGit()
-          const summary = gitSummary(input.action, done, input.target)
+          const summary = summarize(done)
           if (done.ok) {
             scheduleBranchPrs(true)
             handle?.close()
             ctx.toast.show({ variant: "success", title: summary, description })
+            input.onDone?.(done)
             return
           }
           setExpanded(true)
@@ -1586,6 +1937,7 @@ export default Plugin.define({
               actions: [{ label: ctx.t("git.details"), run: show }],
             })
           }
+          input.onDone?.(done)
         })
     }
     const gitRpc = () => server()?.client.rpc(Loom)
@@ -1671,6 +2023,46 @@ export default Plugin.define({
       })
     }
 
+    const checkoutBranch = async (directory: string, name: string) => {
+      const rpc = gitRpc()
+      if (!rpc) return
+      let list: { current?: string; branches: GitBranch[] }
+      try {
+        list = (await rpc.gitBranches({ directory })) as { current?: string; branches: GitBranch[] }
+      } catch {
+        ctx.toast.show({ variant: "error", title: ctx.t("git.branchesFailed") })
+        return
+      }
+      const match =
+        list.branches.find((item) => !item.remote && item.name === name) ??
+        list.branches.find((item) => item.remote && item.name === `origin/${name}`) ??
+        list.branches.find((item) => item.remote && item.name.slice(item.name.indexOf("/") + 1) === name)
+      if (!match) {
+        await switchBranch(directory)
+        return
+      }
+      if (match.worktree) {
+        await ctx.dialogs.alert({
+          title: ctx.t("git.switchTitle", { folder: basename(directory) }),
+          description: ctx.t("git.branchInUse", { branch: match.name, folder: match.worktree }),
+        })
+        return
+      }
+      if (!(await confirmIfRunning(directory, ctx.t("git.title.switch")))) return
+      runGit({
+        action: "switch",
+        directory,
+        target: name,
+        start: (rpc, runID) =>
+          rpc.gitSwitch({
+            directory,
+            runID,
+            branch: match.name,
+            remote: match.remote,
+          }) as Promise<GitResult>,
+      })
+    }
+
     const desktopApps = ctx.desktop ? openAppsFor(ctx.desktop.os) : []
     const [installedApps, setInstalledApps] = createSignal<Set<string>>()
     if (ctx.desktop) {
@@ -1711,10 +2103,111 @@ export default Plugin.define({
       }
     }
 
+    // Review PR: refuses a folder with uncommitted changes, asks which PR, checks it out (a branch open in another
+    // worktree is refused on the server), then opens a session with the PR panel and Changes on all its commits.
+    // `preset` skips the picker, for a pull request already chosen elsewhere.
+    const reviewPr = async (directory: string, preset?: ReviewPrItem) => {
+      const rpc = gitRpc()
+      if (!rpc) return
+      const folder = basename(directory)
+      let dirty: boolean
+      try {
+        dirty = ((await rpc.gitChanges({ directory })) as Changes).files.length > 0
+      } catch (cause) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("review.statusFailed", { folder }),
+          description: cause instanceof Error ? cause.message : String(cause),
+        })
+        return
+      }
+      if (dirty) {
+        await ctx.dialogs.alert({ title: ctx.t("review.dirtyTitle", { folder }), description: ctx.t("review.dirty") })
+        return
+      }
+      const pr =
+        preset ??
+        (await pickReviewPr(ctx, {
+          folder,
+          search: (query) => rpc.githubSearchReviewPrs({ directory, query }) as Promise<ReviewPrSearch>,
+        }))
+      if (!pr || !(await confirmIfRunning(directory, ctx.t("git.title.review")))) return
+      let checkout: ReviewCheckout | undefined
+      runGit({
+        action: "review",
+        directory,
+        target: `#${pr.number} ${pr.branch}`,
+        start: async (client, runID) => {
+          checkout = (await client.githubReviewCheckout({
+            directory,
+            runID,
+            repo: pr.repo,
+            number: pr.number,
+          })) as ReviewCheckout
+          return { ok: checkout.ok, output: checkout.output }
+        },
+        summary: (done) => {
+          if (done.ok) return ctx.t("review.done", { number: pr.number })
+          if (checkout?.reason === "dirty") return ctx.t("review.dirtyTitle", { folder })
+          if (checkout?.reason === "worktree") {
+            return ctx.t("review.worktree", {
+              branch: checkout.branch ?? pr.branch,
+              folder: basename(checkout.worktree ?? ""),
+            })
+          }
+          if (checkout?.reason === "mismatch") {
+            return ctx.t("review.mismatch", { other: pr.repo, repo: checkout.output || folder })
+          }
+          return undefined
+        },
+        onDone: (done) => {
+          if (done.ok && checkout) void openReview(directory, pr, checkout)
+        },
+      })
+    }
+
+    const openReview = async (directory: string, pr: ReviewPrItem, checkout: ReviewCheckout) => {
+      const reviewBranch = checkout.branch ?? pr.branch
+      const base = checkout.base ?? pr.base
+      ctx.stores.reviewBases.update((draft) => {
+        const index = draft.list.findIndex((item) => item.directory === directory && item.branch === reviewBranch)
+        if (index !== -1) draft.list.splice(index, 1)
+        draft.list.push({ directory, branch: reviewBranch, base })
+        if (draft.list.length > REVIEW_BASES_KEPT) draft.list.splice(0, draft.list.length - REVIEW_BASES_KEPT)
+        return undefined
+      })
+      // Changes picks its base from the checked-out branch, so that has to be known before it loads commits.
+      await loadGit(true)
+      const sessionID = await newSession(directory)
+      if (!sessionID) return
+      setPrTarget(sessionID, { repo: pr.repo, number: pr.number })
+      setCommitsTarget({ sessionID, seq: ++commitsSeq })
+      if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
+      whenRouted(sessionID, () => {
+        const session = ctx.sessions.current()
+        if (!session) return
+        ctx.layout.open(prPanel.panelKey, session)
+        ctx.layout.open(gitChanges.panelKey, session)
+      })
+    }
+
+    // The branch Changes compares a folder's commits with: the base of the PR open for the checked-out branch (it can
+    // be retargeted), else the base recorded when Review PR checked the branch out (a fork's local branch name matches
+    // no PR), else the repo's default branch.
+    const commitBase = (directory: string) => {
+      const current = branch(directory)
+      if (!current) return undefined
+      const pr = branchPrs()[directory]
+      if (pr && pr.branch === current && pr.state !== "merged" && pr.base) return pr.base
+      return ctx.stores.reviewBases.value.list.find((item) => item.directory === directory && item.branch === current)
+        ?.base
+    }
+
     const folderMenu = (directory: string): MenuEntry[] => {
       const app = selectedOpenApp()
       return [
         { label: ctx.t("changes"), run: () => void showChanges({ directory }) },
+        { label: ctx.t("review.menu"), run: () => void reviewPr(directory) },
         ...(app && ctx.desktop
           ? [{ label: ctx.t("openIn.menu", { app: app.label }), run: () => void openInApp(directory, app) }]
           : []),
@@ -1729,24 +2222,64 @@ export default Plugin.define({
 
     const ContextMenu = () => {
       const close = () => setMenu(undefined)
-      const onKey = (event: KeyboardEvent) => event.key === "Escape" && close()
+      // While open, the menu takes every key first (capture phase, registered before the pop-up's own handlers), so
+      // Escape closes only the menu and arrows, Enter and Tab don't reach the list or tabs behind it.
+      const onKey = (event: KeyboardEvent) => {
+        const state = menu()
+        if (!state || event.isComposing) return
+        const items = state.items
+        const step = (from: number, by: number) => {
+          for (let i = 1; i <= items.length; i++) {
+            const next = (from + by * i + items.length * 2) % items.length
+            if (items[next] !== "separator") return next
+          }
+          return -1
+        }
+        const consume = () => {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+        }
+        if (event.key === "Escape") {
+          consume()
+          close()
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          consume()
+          const current = menuIndex()
+          const by = event.key === "ArrowDown" ? 1 : -1
+          setMenuIndex(step(current === -1 ? (by === 1 ? -1 : 0) : current, by))
+        } else if (event.key === "Home" || event.key === "End") {
+          consume()
+          setMenuIndex(event.key === "Home" ? step(-1, 1) : step(0, -1))
+        } else if (event.key === "Enter" || event.key === " ") {
+          consume()
+          const entry = items[menuIndex()]
+          if (entry && entry !== "separator") {
+            close()
+            entry.run()
+          }
+        } else if (event.key === "Tab") consume()
+      }
       const onPointer = (event: PointerEvent) => {
         if (!(event.target instanceof Element) || !event.target.closest(".wts-menu")) close()
       }
-      document.addEventListener("keydown", onKey)
+      document.addEventListener("keydown", onKey, true)
       document.addEventListener("pointerdown", onPointer, true)
       window.addEventListener("blur", close)
       window.addEventListener("resize", close)
       onCleanup(() => {
-        document.removeEventListener("keydown", onKey)
+        document.removeEventListener("keydown", onKey, true)
         document.removeEventListener("pointerdown", onPointer, true)
         window.removeEventListener("blur", close)
         window.removeEventListener("resize", close)
       })
-      const item = (label: string, run: () => void) => (
+      const item = (label: string, run: () => void, index: number) => (
         <button
           type="button"
+          role="menuitem"
           class="wts-menu-item"
+          tabIndex={-1}
+          classList={{ "wts-menu-item-highlight": menuIndex() === index }}
+          onPointerMove={() => setMenuIndex(index)}
           onClick={() => {
             close()
             run()
@@ -1768,11 +2301,11 @@ export default Plugin.define({
                 }}
               >
                 <For each={state().items}>
-                  {(entry) =>
+                  {(entry, index) =>
                     entry === "separator" ? (
                       <div class="wts-menu-separator" role="separator" />
                     ) : (
-                      item(entry.label, entry.run)
+                      item(entry.label, entry.run, index())
                     )
                   }
                 </For>
@@ -1840,16 +2373,52 @@ export default Plugin.define({
       }
     }
 
+    const [revealFile, setRevealFile] = createSignal<{ sessionID: string; path: string; seq: number }>()
+    let revealSeq = 0
+    const [commitsTarget, setCommitsTarget] = createSignal<{ sessionID: string; seq: number }>()
+    let commitsSeq = 0
+
+    const customPrompt = (key: PromptKey) =>
+      ctx.stores.prompts.value.list.find((item) => item.key === key)?.text.trim() || undefined
+    // The built-in text, with placeholders left as {{name}} so the editor shows where values go.
+    const defaultPrompt = (key: PromptKey) => {
+      if (key === "changes.commitDraftPrompt") return DEFAULT_COMMIT_INSTRUCTIONS
+      const spec = EDITABLE_PROMPTS.find((item) => item.key === key)
+      return ctx.t(key, Object.fromEntries((spec?.vars ?? []).map((name) => [name, `{{${name}}}`])))
+    }
+    const prompt = (key: PromptKey, vars?: PromptVars) => fillPrompt(customPrompt(key) ?? defaultPrompt(key), vars)
+    const setPrompt = (key: PromptKey, text: string | undefined) =>
+      ctx.stores.prompts.update((draft) => {
+        const index = draft.list.findIndex((item) => item.key === key)
+        if (index !== -1) draft.list.splice(index, 1)
+        if (text?.trim() && text.trim() !== defaultPrompt(key).trim()) draft.list.push({ key, text })
+        return undefined
+      })
+
     // The Changes panel belongs to the routed session, so this routes to a session first: the given one, or for a
     // folder the current session when it belongs to that folder, else an unused or new session there.
     const gitChanges = createChangesPanel(ctx, {
       rpc: gitRpc,
+      prompt,
+      commitInstructions: () => customPrompt("changes.commitDraftPrompt"),
       switchBranch: (directory) => void switchBranch(directory),
       changed: () => scheduleGit(),
+      // A push moves the PR's head on GitHub; re-reading it soon keeps PR line comments available.
+      pushed: () => scheduleBranchPrs(true),
+      pullRequest: (directory) => {
+        const pr = branchPr(directory)
+        return pr && pr.state !== "merged" ? pr : undefined
+      },
       icons: {
         expand: ctx.icons.expandH,
         collapse: ctx.icons.collapseH,
         commit: ctx.icons.commit,
+        contextLess: ctx.icons.contextLess,
+        contextMore: ctx.icons.contextMore,
+        contextAll: ctx.icons.contextAll,
+        filter: ctx.icons.filter,
+        split: ctx.icons.split,
+        pr: ctx.icons.pr,
       },
       fileList: {
         shown: () => ctx.stores.changesView.value.files,
@@ -1857,8 +2426,64 @@ export default Plugin.define({
         width: () => ctx.stores.changesTree.value.width,
         setWidth: (width) => ctx.stores.changesTree.set({ width }),
       },
+      prefs: {
+        layout: () => ctx.stores.changesPrefs.value.layout,
+        setLayout: (layout) =>
+          ctx.stores.changesPrefs.update((draft) => {
+            draft.layout = layout
+            return undefined
+          }),
+        wrap: () => ctx.stores.changesPrefs.value.wrap,
+        setWrap: (wrap) =>
+          ctx.stores.changesPrefs.update((draft) => {
+            draft.wrap = wrap
+            return undefined
+          }),
+        ignoreWhitespace: () => ctx.stores.changesPrefs.value.ignoreWhitespace,
+        setIgnoreWhitespace: (ignoreWhitespace) =>
+          ctx.stores.changesPrefs.update((draft) => {
+            draft.ignoreWhitespace = ignoreWhitespace
+            return undefined
+          }),
+        contextLines: () => ctx.stores.changesContext.value.lines,
+        setContextLines: (lines) => ctx.stores.changesContext.set({ lines }),
+        commitOpen: () => ctx.stores.changesCommit.value.open,
+        setCommitOpen: (open) => ctx.stores.changesCommit.set({ open }),
+      },
+      view: {
+        get: (session) => {
+          const saved = ctx.stores.changesModes.value.list.find((item) => item.session === session)
+          return saved ? { mode: saved.mode, commit: saved.commit || undefined } : undefined
+        },
+        set: (session, view) => {
+          const list = ctx.stores.changesModes.value.list
+          const last = list[list.length - 1]
+          const commit = view.commit ?? ""
+          if (last?.session === session && last.mode === view.mode && last.commit === commit) return
+          ctx.stores.changesModes.update((draft) => {
+            const index = draft.list.findIndex((item) => item.session === session)
+            if (index !== -1) draft.list.splice(index, 1)
+            draft.list.push({ session, mode: view.mode, commit })
+            if (draft.list.length > CHANGES_VIEWS_KEPT) draft.list.splice(0, draft.list.length - CHANGES_VIEWS_KEPT)
+            return undefined
+          })
+        },
+      },
+      openIn: (directory) => {
+        const app = selectedOpenApp()
+        if (!app || !ctx.desktop) return undefined
+        return {
+          label: ctx.t("openIn.menu", { app: app.label }),
+          run: () => void openInApp(directory, app),
+        }
+      },
+      revealTarget: revealFile,
+      commitsTarget,
+      commitBase,
     })
-    const showChanges = async (target: { sessionID: string } | { directory: string }) => {
+    const showChanges = async (
+      target: ({ sessionID: string } | { directory: string }) & { path?: string; commits?: boolean },
+    ) => {
       const current = ctx.sessions.current()
       const sessionID =
         "sessionID" in target
@@ -1867,6 +2492,8 @@ export default Plugin.define({
             ? current.id
             : await newSession(target.directory, { keepCollapsed: true })
       if (!sessionID) return
+      if (target.path) setRevealFile({ sessionID, path: target.path, seq: ++revealSeq })
+      if (target.commits) setCommitsTarget({ sessionID, seq: ++commitsSeq })
       if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
       whenRouted(sessionID, () => {
         const session = ctx.sessions.current()
@@ -1893,6 +2520,8 @@ export default Plugin.define({
       folder?: boolean
       context?: boolean
       hidePin?: boolean
+      /** The row sits in a listbox. */
+      option?: boolean
       onPick?: () => void
     }) => {
       const search = useContext(SearchContext)
@@ -1902,6 +2531,7 @@ export default Plugin.define({
           {(row) => (
             <button
               type="button"
+              role={props.option ? "option" : undefined}
               class="wts-row wts-session-row"
               classList={{
                 "wts-active": activeID() === row().id,
@@ -2281,6 +2911,19 @@ export default Plugin.define({
     const dialogSearch = makeSearch(dialogQuery, setDialogQuery, false)
     const SearchContext = createContext(sidebarSearch)
 
+    // A list's empty, loading or error message with the actions that get past it; centered in the pop-up.
+    const EmptyState = (props: { children: JSX.Element; actions?: JSX.Element }) => (
+      <div class="wts-status wts-empty" role="status">
+        <span class="wts-empty-message">{props.children}</span>
+        <span class="wts-empty-actions">{props.actions}</span>
+      </div>
+    )
+    const ClearSearch = (props: { set: (value: string) => void }) => (
+      <ui.Button size="small" variant="ghost" onClick={() => props.set("")}>
+        {ctx.t("dialog.clearSearch")}
+      </ui.Button>
+    )
+
     const Tree = (props: { flat?: boolean; onPick?: () => void }) => {
       const search = useContext(SearchContext)
       let scrollTimer: ReturnType<typeof setTimeout> | undefined
@@ -2333,22 +2976,32 @@ export default Plugin.define({
               <Show
                 when={error()}
                 fallback={
-                  <div class="wts-status">
+                  <EmptyState>
                     <ui.Loader size="small" /> {ctx.t("loading")}
-                  </div>
+                  </EmptyState>
                 }
               >
-                <div class="wts-status">
+                <EmptyState
+                  actions={
+                    <ui.Button size="small" variant="ghost" onClick={() => void load()}>
+                      {ctx.t("retry")}
+                    </ui.Button>
+                  }
+                >
                   {ctx.t("failed")}
-                  <ui.Button size="small" variant="ghost" onClick={() => void load()}>
-                    {ctx.t("retry")}
-                  </ui.Button>
-                </div>
+                </EmptyState>
               </Show>
             }
           >
             {(list) => (
-              <Show when={list().length > 0} fallback={<div class="wts-status">{ctx.t("empty")}</div>}>
+              <Show
+                when={list().length > 0}
+                fallback={
+                  <EmptyState actions={<Show when={search.query().trim()}>{<ClearSearch set={search.set} />}</Show>}>
+                    {ctx.t("empty")}
+                  </EmptyState>
+                }
+              >
                 <div class="wts-list" ref={bindList} onScroll={onScroll}>
                   <PinnedSection onPick={props.onPick} />
                   <Show
@@ -2426,6 +3079,7 @@ export default Plugin.define({
 
     const changesTab: PanelTab = {
       id: "changes",
+      group: "changes",
       get title() {
         return ctx.t("changes.title")
       },
@@ -2447,10 +3101,21 @@ export default Plugin.define({
       })
     const prTargetOf = (sessionID: string) => ctx.stores.prTabs.value.list.find((item) => item.session === sessionID)
     const prPanel = createPrPanel(ctx, {
+      prompt,
       rpc: gitRpc,
       targetOf: prTargetOf,
       branchOf: (directory) => branch(directory),
-      switchBranch: (directory) => void switchBranch(directory),
+      checkoutBranch: (directory, name) => void checkoutBranch(directory, name),
+      openChanges: (sessionID, path, options) =>
+        void showChanges({ sessionID, ...(path ? { path } : {}), ...(options?.commits ? { commits: true } : {}) }),
+      icons: {
+        expand: ctx.icons.expandH,
+        collapse: ctx.icons.collapseH,
+        changes: ctx.icons.changes,
+        filter: ctx.icons.filter,
+        pr: ctx.icons.pr,
+        prMerged: ctx.icons.prMerged,
+      },
     })
     ctx.add(Panel, {
       id: "pr",
@@ -2458,7 +3123,14 @@ export default Plugin.define({
       list: (input) => {
         if (!input.open.includes("pr")) return []
         const pr = prTargetOf(input.session.id)
-        return [{ id: "pr", title: pr ? `#${pr.number}` : ctx.t("pr.title"), closable: "compact" } satisfies PanelTab]
+        return [
+          {
+            id: "pr",
+            group: "pr",
+            title: pr ? `#${pr.number}` : ctx.t("pr.title"),
+            closable: "compact",
+          } satisfies PanelTab,
+        ]
       },
       render: (props) => <prPanel.View sessionID={props.session.id} directory={props.session.directory} />,
     })
@@ -2490,7 +3162,7 @@ export default Plugin.define({
     // dialogs, menus and lists. The message box and plain page focus are taken over; the open pop-up cycles its tabs.
     const shiftTab = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-      if (event.isComposing || dialog || !ctx.stores.shiftTab.value.enabled) return
+      if (event.isComposing || dialog || menu() || !ctx.stores.shiftTab.value.enabled) return
       const target = event.target instanceof Element ? event.target : undefined
       if (
         target?.closest('input, select, textarea, [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"]')
@@ -2505,48 +3177,85 @@ export default Plugin.define({
 
     // The tree's pop-up, for drafts, Home and anywhere the left sidebar isn't showing it.
     // Sessions that want a look: waiting for you first, then running, then unread; newest first within each.
-    const activeSessions = createMemo(() => {
-      const needle = dialogQuery().trim().toLowerCase()
+    const DIALOG_TABS = ["all", "active", "new", "prs"] as const
+    type DialogTab = (typeof DIALOG_TABS)[number]
+
+    const allActiveSessions = createMemo(() => {
       const rank = (session: SessionRow) =>
         needsAttention(session.id) ? 0 : running(session.id) ? 1 : unread(session) ? 2 : 3
       return (sessions() ?? [])
         .filter((session) => rank(session) < 3)
-        .filter(
-          (session) =>
-            !needle ||
-            session.title.toLowerCase().includes(needle) ||
-            basename(session.directory).toLowerCase().includes(needle),
-        )
         .sort((a, b) => rank(a) - rank(b) || b.updated - a.updated)
     })
+    const activeSessionIds = createMemo(() => {
+      const needle = activeQuery().trim().toLowerCase()
+      return allActiveSessions()
+        .filter((session) => sessionMatches(session, needle))
+        .map((session) => session.id)
+    })
 
-    const activeSessionIds = createMemo(() => activeSessions().map((session) => session.id))
-
-    const ActiveList = (props: { onPick?: () => void }) => (
+    const ActiveList = (props: { onPick?: () => void; onTab: (tab: DialogTab) => void }) => (
       <div class="wts">
         <div class="wts-search">
           <ui.TextInput
             type="search"
             label={ctx.t("search")}
             placeholder={ctx.t("search")}
-            value={dialogQuery()}
-            onInput={setDialogQuery}
+            value={activeQuery()}
+            onInput={setActiveQuery}
           />
         </div>
-        <Show when={activeSessionIds().length > 0} fallback={<div class="wts-status">{ctx.t("dialog.noActive")}</div>}>
-          <div class="wts-list wts-active-list">
-            <For each={activeSessionIds()}>{(id) => <SessionItem id={id} context hidePin onPick={props.onPick} />}</For>
+        <Show
+          when={activeSessionIds().length > 0}
+          fallback={
+            <Show
+              when={activeQuery().trim()}
+              fallback={
+                <EmptyState
+                  actions={
+                    <>
+                      <ui.Button size="small" variant="ghost" onClick={() => props.onTab("all")}>
+                        {ctx.t("dialog.showAll")}
+                      </ui.Button>
+                      <ui.Button size="small" variant="ghost" onClick={() => props.onTab("new")}>
+                        {ctx.t("dialog.newSession")}
+                      </ui.Button>
+                    </>
+                  }
+                >
+                  {ctx.t("dialog.noActive")}
+                </EmptyState>
+              }
+            >
+              <EmptyState actions={<ClearSearch set={setActiveQuery} />}>{ctx.t("empty")}</EmptyState>
+            </Show>
+          }
+        >
+          <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("dialog.active")}>
+            <For each={activeSessionIds()}>
+              {(id) => <SessionItem id={id} context hidePin option onPick={props.onPick} />}
+            </For>
           </div>
         </Show>
       </div>
     )
 
+    // Each folder's session count and latest session activity.
+    const folderActivity = createMemo(() => {
+      const map = new Map<string, { count: number; latest: number }>()
+      for (const row of sessions() ?? []) {
+        const entry = map.get(row.directory) ?? { count: 0, latest: 0 }
+        entry.count++
+        entry.latest = Math.max(entry.latest, row.updated)
+        map.set(row.directory, entry)
+      }
+      return map
+    })
     // Most recent session activity first; folders without sessions follow alphabetically.
     const newFolders = createMemo(() => {
-      const needle = dialogQuery().trim().toLowerCase()
-      const latest = new Map<string, number>()
-      for (const row of sessions() ?? [])
-        latest.set(row.directory, Math.max(latest.get(row.directory) ?? 0, row.updated))
+      const needle = newQuery().trim().toLowerCase()
+      const activity = folderActivity()
+      const latest = new Map([...activity].map(([directory, entry]) => [directory, entry.latest]))
       return gitDirectories()
         .filter((directory) => !needle || folderMatches(directory, needle))
         .sort(
@@ -2596,6 +3305,8 @@ export default Plugin.define({
     })
     // With aliases to offer, picking a folder shows them in the pop-up before the session is created.
     const [aliasFolder, setAliasFolder] = createSignal<string>()
+    // Set when the step opened the pop-up itself (from the sidebar), so Escape closes it rather than showing the tabs.
+    const [aliasOpenedPopup, setAliasOpenedPopup] = createSignal(false)
     const wantsAliasStep = () => ctx.stores.afterCreate.value.do === "alias" && ctx.stores.aliases.value.list.length > 0
 
     const startSession = async (directory: string) => {
@@ -2610,6 +3321,7 @@ export default Plugin.define({
         void startSession(directory)
         return
       }
+      setAliasOpenedPopup(!dialog)
       if (!dialog) openDialog()
       setAliasFolder(directory)
     }
@@ -2628,32 +3340,55 @@ export default Plugin.define({
             type="search"
             label={ctx.t("search")}
             placeholder={ctx.t("dialog.searchFolders")}
-            value={dialogQuery()}
-            onInput={setDialogQuery}
+            value={newQuery()}
+            onInput={setNewQuery}
           />
         </div>
-        <Show when={newFolders().length > 0} fallback={<div class="wts-status">{ctx.t("dialog.noFolders")}</div>}>
-          <div class="wts-list wts-active-list">
+        <Show
+          when={newFolders().length > 0}
+          fallback={
+            <EmptyState actions={<Show when={newQuery().trim()}>{<ClearSearch set={setNewQuery} />}</Show>}>
+              {ctx.t("dialog.noFolders")}
+            </EmptyState>
+          }
+        >
+          <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("dialog.new")}>
             <For each={newFolders()}>
-              {(directory) => (
-                <button
-                  type="button"
-                  class="wts-row wts-new-row"
-                  title={directory}
-                  onClick={() => {
-                    pickFolder(directory, props.onPick)
-                  }}
-                >
-                  <ui.Icon name="folder" size="small" class="wts-folder-icon" />
-                  <span class="wts-stack">
-                    <ScrollingText text={basename(directory)} />
-                    <Show when={ctx.stores.branchLine.value.shown && branch(directory)}>
-                      {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
-                    </Show>
-                  </span>
-                  <ui.Icon name="plus" size="small" class="wts-new-plus" />
-                </button>
-              )}
+              {(directory) => {
+                const activity = () => folderActivity().get(directory)
+                return (
+                  <button
+                    type="button"
+                    role="option"
+                    class="wts-row wts-new-row"
+                    title={directory}
+                    onClick={() => {
+                      pickFolder(directory, props.onPick)
+                    }}
+                  >
+                    <ui.Icon name="folder" size="small" class="wts-folder-icon" />
+                    <span class="wts-stack">
+                      <ScrollingText text={basename(directory)} />
+                      <Show when={ctx.stores.branchLine.value.shown && branch(directory)}>
+                        {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
+                      </Show>
+                    </span>
+                    <span
+                      class="wts-muted wts-new-meta"
+                      title={
+                        activity()
+                          ? ctx.plural("dialog.folderSessions", activity()!.count, {
+                              time: relativeTime(activity()!.latest, now()),
+                            })
+                          : ctx.t("dialog.noSessionsYet")
+                      }
+                    >
+                      {activity() ? `${activity()!.count} · ${relativeTime(activity()!.latest, now())}` : "—"}
+                    </span>
+                    <ui.Icon name="plus" size="small" class="wts-new-plus" />
+                  </button>
+                )
+              }}
             </For>
           </div>
         </Show>
@@ -2664,20 +3399,38 @@ export default Plugin.define({
     const [prs, setPrs] = createSignal<PullRequests>()
     const [prsLoading, setPrsLoading] = createSignal(false)
     const [prsLoadedAt, setPrsLoadedAt] = createSignal(0)
+    // A failed refresh keeps the last good list and reports here instead.
+    const [prsRefreshError, setPrsRefreshError] = createSignal<string>()
+    const [prFilter, setPrFilter] = createSignal<"mine" | "requested">("mine")
     const loadPrs = async () => {
       const rpc = gitRpc()
       if (!rpc || prsLoading()) return
       setPrsLoading(true)
+      const failed = (result: PullRequests) => {
+        if (prs()?.status === "ok" && result.status === "error") {
+          setPrsRefreshError(result.message?.split("\n")[0] ?? "")
+          return
+        }
+        setPrsRefreshError(undefined)
+        setPrs(result)
+      }
       try {
-        setPrs((await rpc.githubPullRequests({ directories: gitDirectories() })) as PullRequests)
-        setPrsLoadedAt(Date.now())
-        scheduleBranchPrs(true)
+        const result = (await rpc.githubPullRequests({ directories: gitDirectories() })) as PullRequests
+        if (result.status === "ok") {
+          setPrsRefreshError(undefined)
+          setPrs(result)
+          setPrsLoadedAt(Date.now())
+          scheduleBranchPrs(true)
+        } else failed(result)
       } catch (cause) {
-        setPrs({ status: "error", message: String(cause), repos: [], folders: {}, prs: [] })
+        failed({ status: "error", message: String(cause), repos: [], folders: {}, prs: [] })
       } finally {
         setPrsLoading(false)
       }
     }
+    const prNeedsYou = (pr: PullRequest) =>
+      pr.checks === "FAILURE" || pr.checks === "ERROR" || pr.review === "CHANGES_REQUESTED"
+    const prsNeedingYou = createMemo(() => (prs()?.prs ?? []).filter(prNeedsYou).length)
     const reviewLabel = (pr: PullRequest) =>
       pr.review === "APPROVED"
         ? ctx.t("prs.approved")
@@ -2697,11 +3450,39 @@ export default Plugin.define({
 
     // Like Changes…, the PR opens in a new (or unused) session in its folder: the one checked out on the PR's branch,
     // else the repo's root folder. Without a local folder, it falls back to the open session.
-    const openPr = async (pr: PullRequest) => {
-      dialog?.close()
+    // The folder checked out on the PR's branch; Review PR names a fork's branch after its owner.
+    const prCheckedOut = (pr: PullRequest) =>
+      (prs()?.folders[pr.repo] ?? []).find((item) => {
+        const current = gitStates()[item]?.branch
+        return current === pr.branch || (pr.fork && pr.author && current === `${pr.author}/${pr.branch}`)
+      })
+    const prFolder = (pr: PullRequest) => {
       const folders = prs()?.folders[pr.repo] ?? []
       const root = projects().find((project) => folders.includes(project.canonical))?.canonical
-      const folder = folders.find((item) => gitStates()[item]?.branch === pr.branch) ?? root ?? folders[0]
+      return prCheckedOut(pr) ?? root ?? folders[0]
+    }
+    // Someone else's PR that isn't checked out yet goes through Review PR, which checks it out in the repo's folder.
+    const openRequestedPr = (pr: PullRequest) => {
+      const folder = prFolder(pr)
+      if (prCheckedOut(pr) || !folder) return void openPr(pr)
+      dialog?.close()
+      void reviewPr(folder, {
+        repo: pr.repo,
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        branch: pr.branch,
+        base: pr.base ?? "",
+        author: pr.author ?? "",
+        draft: pr.draft,
+        state: "open",
+        fork: !!pr.fork,
+        updated: pr.updated,
+      })
+    }
+    const openPr = async (pr: PullRequest) => {
+      dialog?.close()
+      const folder = prFolder(pr)
       const sessionID = folder ? await newSession(folder) : ctx.sessions.current()?.id
       if (!sessionID) return
       setPrTarget(sessionID, { repo: pr.repo, number: pr.number })
@@ -2727,28 +3508,93 @@ export default Plugin.define({
     }
 
     const PrList = () => {
-      if (Date.now() - prsLoadedAt() > PRS_STALE_MS) void loadPrs()
+      const start = setTimeout(() => {
+        if (Date.now() - prsLoadedAt() > PRS_STALE_MS) void loadPrs()
+      }, PRS_TAB_DELAY_MS)
       const timer = setInterval(() => {
         if (!document.hidden && document.hasFocus()) void loadPrs()
       }, PRS_REFRESH_MS)
-      onCleanup(() => clearInterval(timer))
+      onCleanup(() => {
+        clearTimeout(start)
+        clearInterval(timer)
+      })
+      // A server from before Review requested existed sends no `requested`; the switch stays hidden until it does.
+      const hasRequested = () => prs()?.status === "ok" && !!prs()?.repos.length && prs()?.requested !== undefined
+      const filter = () => (hasRequested() ? prFilter() : "mine")
+      const listed = () => (filter() === "requested" ? prs()?.requested : prs()?.prs) ?? []
       const visible = createMemo(() => {
-        const needle = dialogQuery().trim().toLowerCase()
-        return (prs()?.prs ?? []).filter(
-          (pr) => !needle || `${pr.repo} #${pr.number} ${pr.title} ${pr.branch}`.toLowerCase().includes(needle),
+        const needle = prQuery().trim().toLowerCase()
+        return listed().filter(
+          (pr) =>
+            !needle ||
+            `${pr.repo} #${pr.number} ${pr.title} ${pr.branch} ${pr.author ?? ""}`.toLowerCase().includes(needle),
         )
       })
-      const status = () => {
+      const retry = () => (
+        <ui.Button size="small" variant="ghost" disabled={prsLoading()} onClick={() => void loadPrs()}>
+          <Show when={prsLoading()}>
+            <span class="wts-spinner" aria-hidden="true" />
+          </Show>
+          {ctx.t("prs.retry")}
+        </ui.Button>
+      )
+      const copyLogin = () => (
+        <ui.Button
+          size="small"
+          variant="ghost"
+          onClick={() =>
+            void navigator.clipboard
+              .writeText("gh auth login")
+              .then(() => ctx.toast.show({ variant: "success", title: ctx.t("prs.copied") }))
+          }
+        >
+          {ctx.t("prs.copyLogin")}
+        </ui.Button>
+      )
+      const status = (): { message: JSX.Element; actions?: JSX.Element } | undefined => {
         const result = prs()
-        if (!result) return ctx.t("loading")
-        if (result.status === "missing") return ctx.t("prs.missing")
-        if (result.status === "logged-out") return ctx.t("prs.loggedOut")
-        if (result.status === "error") return ctx.t("prs.failed", { message: result.message?.split("\n")[0] ?? "" })
-        if (result.repos.length === 0) return ctx.t("prs.noRepos")
-        if (result.prs.length === 0) return ctx.t("prs.none")
-        if (visible().length === 0) return ctx.t("prs.noMatch")
+        if (!result)
+          return {
+            message: (
+              <>
+                <ui.Loader size="small" /> {ctx.t("prs.loading")}
+              </>
+            ),
+          }
+        if (result.status === "missing") return { message: ctx.t("prs.missing"), actions: retry() }
+        if (result.status === "logged-out")
+          return {
+            message: ctx.t("prs.loggedOut"),
+            actions: (
+              <>
+                {copyLogin()}
+                {retry()}
+              </>
+            ),
+          }
+        if (result.status === "error")
+          return {
+            message: ctx.t("prs.failed", { message: result.message?.split("\n")[0] ?? "" }),
+            actions: retry(),
+          }
+        if (result.repos.length === 0) return { message: ctx.t("prs.noRepos") }
+        if (listed().length === 0)
+          return { message: ctx.t(filter() === "requested" ? "prs.noneRequested" : "prs.none") }
+        if (visible().length === 0) return { message: ctx.t("prs.noMatch"), actions: <ClearSearch set={setPrQuery} /> }
         return undefined
       }
+      const updated = () => {
+        const at = prsLoadedAt()
+        if (!at) return ""
+        const time = relativeTime(at, now())
+        return time === "now" ? ctx.t("prs.updatedNow") : ctx.t("prs.updated", { time })
+      }
+      const checks = (pr: PullRequest) =>
+        pr.checks === "SUCCESS"
+          ? "✓"
+          : pr.checks === "FAILURE" || pr.checks === "ERROR"
+            ? `✕ ${ctx.t("prs.checksFailing")}`
+            : `◌ ${ctx.t("prs.checksRunningShort")}`
       return (
         <div class="wts">
           <div class="wts-search">
@@ -2756,70 +3602,115 @@ export default Plugin.define({
               type="search"
               label={ctx.t("search")}
               placeholder={ctx.t("prs.search")}
-              value={dialogQuery()}
-              onInput={setDialogQuery}
+              value={prQuery()}
+              onInput={setPrQuery}
             />
           </div>
-          <div class="wts-pr-bar">
-            <span class="wts-muted">
-              {prs()?.repos.length ? ctx.plural("prs.repos", prs()?.repos.length ?? 0) : ""}
-            </span>
-            <span class="wts-spacer" />
-            <ui.Tooltip value={ctx.t("prs.refresh")}>
-              <ui.IconButton
-                icon="refresh"
-                size="small"
-                variant="ghost-muted"
-                busy={prsLoading()}
-                label={ctx.t("prs.refresh")}
-                onClick={() => void loadPrs()}
-              />
-            </ui.Tooltip>
-          </div>
-          <Show when={!status()} fallback={<div class="wts-status wts-pr-status">{status()}</div>}>
-            <div class="wts-list wts-active-list">
-              <For each={visible()}>
-                {(pr) => (
-                  <button
-                    type="button"
-                    class="wts-row wts-pr-row"
-                    title={`${pr.repo} #${pr.number}`}
-                    onClick={() => void openPr(pr)}
-                  >
-                    <span class="wts-stack">
-                      <ScrollingText text={pr.title} ellipsis="end" />
-                      <span class="wts-subtext wts-pr-line">
-                        <span>
-                          {pr.repo.split("/").pop()} #{pr.number}
+          {/* Until a list has loaded, the empty state's spinner or Retry stands in for the bar. */}
+          <Show when={prs()?.status === "ok"}>
+            <div class="wts-pr-bar">
+              <Show when={hasRequested()}>
+                <span class="wts-pr-seg" role="radiogroup" aria-label={ctx.t("dialog.prs")}>
+                  <For each={["mine", "requested"] as const}>
+                    {(value) => (
+                      <button
+                        type="button"
+                        role="radio"
+                        class="wts-pr-seg-item"
+                        aria-checked={filter() === value}
+                        onClick={() => setPrFilter(value)}
+                      >
+                        {ctx.t(value === "mine" ? "prs.mine" : "prs.requested")}
+                        <span class="wts-pr-seg-count">
+                          {(value === "mine" ? prs()?.prs : prs()?.requested)?.length ?? 0}
                         </span>
-                        <Show when={pr.draft}>
-                          <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
+                      </button>
+                    )}
+                  </For>
+                </span>
+              </Show>
+              <span class="wts-spacer" />
+              <span class="wts-muted wts-pr-updated" title={ctx.plural("prs.repos", prs()?.repos.length ?? 0)}>
+                {updated()}
+              </span>
+              <ui.Tooltip value={ctx.t("prs.refresh")}>
+                <ui.IconButton
+                  icon="refresh"
+                  size="small"
+                  variant="ghost-muted"
+                  busy={prsLoading()}
+                  label={ctx.t("prs.refresh")}
+                  onClick={() => void loadPrs()}
+                />
+              </ui.Tooltip>
+            </div>
+          </Show>
+          <Show when={prsRefreshError() !== undefined && prs()?.status === "ok"}>
+            <div class="wts-pr-banner" role="alert">
+              <span class="wts-pr-banner-text">{ctx.t("prs.refreshFailed", { message: prsRefreshError() ?? "" })}</span>
+              {retry()}
+            </div>
+          </Show>
+          <Show when={!status()} fallback={<EmptyState actions={status()?.actions}>{status()?.message}</EmptyState>}>
+            <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("dialog.prs")}>
+              <For each={visible()}>
+                {(pr) => {
+                  const folder = () => prCheckedOut(pr)
+                  return (
+                    <button
+                      type="button"
+                      role="option"
+                      class="wts-row wts-pr-row"
+                      title={`${pr.repo} #${pr.number}`}
+                      onClick={() => (filter() === "requested" ? openRequestedPr(pr) : void openPr(pr))}
+                    >
+                      <span class="wts-stack">
+                        <ScrollingText text={pr.title} ellipsis="end" />
+                        <span class="wts-subtext wts-pr-line">
+                          <span>
+                            {pr.repo.split("/").pop()} #{pr.number}
+                          </span>
+                          <Show when={pr.draft}>
+                            <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
+                          </Show>
+                          <Show when={filter() === "requested" && pr.author}>
+                            {(author) => <span>{ctx.t("prs.by", { author: author() })}</span>}
+                          </Show>
+                          <Show when={reviewLabel(pr)}>
+                            {(label) => (
+                              <span class="wts-pr-review" data-review={pr.review}>
+                                {label()}
+                              </span>
+                            )}
+                          </Show>
+                          <span class="wts-pr-folder" title={folder()}>
+                            · {folder() ? basename(folder()!) : ctx.t("prs.notCheckedOut")}
+                          </span>
+                        </span>
+                      </span>
+                      <span class="wts-pr-meta">
+                        <Show when={pr.comments > 0}>
+                          <span class="wts-pr-count" title={ctx.plural("prs.comments", pr.comments)}>
+                            <ui.Icon name="comment" size="small" />
+                            {pr.comments}
+                          </span>
                         </Show>
-                        <Show when={reviewLabel(pr)}>
+                        <Show when={pr.unresolved}>
+                          <span class="wts-pr-count wts-pr-open" title={ctx.plural("prs.unresolved", pr.unresolved)}>
+                            {ctx.t("prs.open", { count: pr.unresolved })}
+                          </span>
+                        </Show>
+                        <Show when={checksLabel(pr)}>
                           {(label) => (
-                            <span class="wts-pr-review" data-review={pr.review}>
-                              {label()}
+                            <span class="wts-pr-checks" data-checks={pr.checks} title={label()}>
+                              {checks(pr)}
                             </span>
                           )}
                         </Show>
                       </span>
-                    </span>
-                    <span class="wts-pr-meta">
-                      <span class="wts-pr-count" title={ctx.plural("prs.comments", pr.comments)}>
-                        <ui.Icon name="comment" size="small" />
-                        {pr.comments}
-                      </span>
-                      <Show when={pr.unresolved}>
-                        <span class="wts-pr-count wts-pr-open" title={ctx.plural("prs.unresolved", pr.unresolved)}>
-                          {ctx.t("prs.open", { count: pr.unresolved })}
-                        </span>
-                      </Show>
-                      <Show when={checksLabel(pr)}>
-                        {(label) => <span class="wts-pr-checks" data-checks={pr.checks} title={label()} />}
-                      </Show>
-                    </span>
-                  </button>
-                )}
+                    </button>
+                  )
+                }}
               </For>
             </div>
           </Show>
@@ -2827,114 +3718,270 @@ export default Plugin.define({
       )
     }
 
-    // The pop-up's keyboard shortcuts, listed in a tooltip on a small keyboard button rather than taking a row.
+    type HintLabel =
+      | "hints.tabs"
+      | "hints.jump"
+      | "hints.move"
+      | "hints.open"
+      | "hints.create"
+      | "hints.menu"
+      | "hints.search"
+      | "hints.close"
+      | "hints.back"
+    type Hint = [readonly string[], HintLabel]
+    // The pop-up's keyboard shortcuts: all of them in the keyboard button's tooltip, the essentials in the footer.
+    const hintList = (essentials = false): Hint[] => {
+      if (aliasFolder())
+        return [
+          [["↑", "↓"], "hints.move"],
+          [["↵"], "hints.create"],
+          [["esc"], aliasOpenedPopup() ? "hints.close" : "hints.back"],
+        ]
+      const tabs: Hint = [["⇥"], "hints.tabs"]
+      const move: Hint = [["↑", "↓"], "hints.move"]
+      const open: Hint = [["↵"], "hints.open"]
+      const actions: Hint = [ctx.keybinds.keys("mod+."), "hints.menu"]
+      if (essentials) return [tabs, move, open, actions]
+      return [
+        tabs,
+        [[...ctx.keybinds.keys("mod+1").slice(0, -1), "1–4"], "hints.jump"],
+        move,
+        open,
+        actions,
+        [ctx.keybinds.keys("mod+f"), "hints.search"],
+        [["esc"], "hints.close"],
+      ]
+    }
+    const HintItems = (props: { essentials?: boolean }) => (
+      <For each={hintList(props.essentials)}>
+        {([keys, label]) => (
+          <span class="wts-hint">
+            <ui.Keybind keys={[...keys]} />
+            {ctx.t(label)}
+          </span>
+        )}
+      </For>
+    )
     const KeyHints = () => (
       <ui.Tooltip
         placement="bottom"
         value={
           <div class="wts-hints">
-            <For
-              each={
-                aliasFolder()
-                  ? ([
-                      [["↑", "↓"], "hints.move"],
-                      [["↵"], "hints.create"],
-                      [["esc"], "hints.back"],
-                    ] as const)
-                  : ([
-                      [["⇥"], "hints.tabs"],
-                      [["↑", "↓"], "hints.move"],
-                      [["↵"], "hints.open"],
-                      [ctx.keybinds.keys("mod+f"), "hints.search"],
-                      [["esc"], "hints.close"],
-                    ] as const)
-              }
-            >
-              {([keys, label]) => (
-                <span class="wts-hint">
-                  <ui.Keybind keys={keys} />
-                  {ctx.t(label)}
-                </span>
-              )}
-            </For>
+            <HintItems />
           </div>
         }
       >
         <ui.IconButton icon={ctx.icons.keyboard} size="small" variant="ghost-muted" label={ctx.t("hints.title")} />
       </ui.Tooltip>
     )
+    // Shown until the keyboard has been used in the pop-up POPUP_HINT_USES times, then only the tooltip remains.
+    const HintFooter = () => (
+      <Show when={ctx.stores.popupHints.value.uses < POPUP_HINT_USES}>
+        <div class="wts-hint-footer">
+          <HintItems essentials />
+          <button
+            type="button"
+            class="wts-hint-hide"
+            onClick={() => ctx.stores.popupHints.set({ uses: POPUP_HINT_USES })}
+          >
+            {ctx.t("hints.hide")}
+          </button>
+        </div>
+      </Show>
+    )
 
-    const DIALOG_TABS = ["all", "active", "new", "prs"] as const
-    const [dialogTab, setDialogTab] = createSignal<(typeof DIALOG_TABS)[number]>("all")
+    const [dialogTab, setDialogTabSignal] = createSignal<DialogTab>("all")
+    const setDialogTab = (tab: DialogTab) => {
+      setDialogTabSignal(tab)
+      if (ctx.stores.popupLast.value.tab !== tab) ctx.stores.popupLast.set({ tab })
+    }
+    const tabQuery = (tab: DialogTab): [() => string, (value: string) => void] =>
+      tab === "all"
+        ? [dialogQuery, setDialogQuery]
+        : tab === "active"
+          ? [activeQuery, setActiveQuery]
+          : tab === "new"
+            ? [newQuery, setNewQuery]
+            : [prQuery, setPrQuery]
     let dialog: { close(): void } | undefined
     const openDialog = () => {
       if (dialog) return dialog.close()
+      setDialogQuery("")
+      setActiveQuery("")
+      setNewQuery("")
+      setPrQuery("")
       const start = ctx.stores.popupTab.value.open
-      if (start === "all") setDialogTab("all")
-      if (start === "active")
-        setDialogTab(
-          (sessions() ?? []).some((row) => needsAttention(row.id) || running(row.id) || unread(row)) ? "active" : "all",
-        )
+      if (start === "last") setDialogTabSignal(ctx.stores.popupLast.value.tab)
+      if (start === "all") setDialogTabSignal("all")
+      if (start === "active") setDialogTabSignal(allActiveSessions().length > 0 ? "active" : "all")
+      // Keeps the PRs tab's count current without visiting it, at most once per PRS_REFRESH_MS, and only while gh
+      // works (the branch PR icons find out at startup).
+      const ghWorks = prs()?.status === "ok" || (prs() === undefined && !branchPrsDisabled)
+      if (ghWorks && gitDirectories().length > 0 && Date.now() - prsLoadedAt() > PRS_REFRESH_MS) void loadPrs()
       dialog = ctx.dialogs.open((handle) => {
-        onCleanup(() => (dialog = undefined))
-        // Tab and Shift+Tab switch between the pop-up's tabs instead of moving focus.
-        onCleanup(() => setAliasFolder(undefined))
+        let usedKeyboard = false
+        onCleanup(() => {
+          dialog = undefined
+          setAliasOpenedPopup(false)
+          setAliasFolder(undefined)
+          const uses = ctx.stores.popupHints.value.uses
+          if (usedKeyboard && uses < POPUP_HINT_USES) ctx.stores.popupHints.set({ uses: uses + 1 })
+        })
+        let root: HTMLDivElement | undefined
+        const consume = (event: KeyboardEvent) => {
+          event.preventDefault()
+          event.stopPropagation()
+          usedKeyboard = true
+        }
+        // Rename, Fork and confirmations open as dialogs stacked on the pop-up; keys aimed at them are theirs.
+        const elsewhere = (event: Event) => {
+          const owner = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null
+          return !!owner && !!root && !owner.contains(root)
+        }
+        // The app handles Escape on the window before these handlers, except inside [data-owns-escape]. The pop-up
+        // claims it while a row's menu is open, while the alias step can go back, and while the search has text.
+        const ownsEscape = () =>
+          menu() !== undefined || (aliasFolder() ? !aliasOpenedPopup() : tabQuery(dialogTab())[0]().length > 0)
+
+        // Tab and Shift+Tab switch between the pop-up's tabs instead of moving focus; Cmd/Ctrl+1–4 jump to one.
         const cycleTabs = (event: KeyboardEvent) => {
-          if (event.key === "Escape" && aliasFolder()) {
-            event.preventDefault()
-            event.stopPropagation()
-            setAliasFolder(undefined)
+          if (menu() || event.isComposing || elsewhere(event)) return
+          if (event.key === "Escape") {
+            if (aliasFolder()) {
+              consume(event)
+              if (aliasOpenedPopup()) return handle.close()
+              return setAliasFolder(undefined)
+            }
+            const [query, set] = tabQuery(dialogTab())
+            if (!query()) return
+            consume(event)
+            set("")
             return
           }
           if (aliasFolder()) return
-          if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
-          event.preventDefault()
-          event.stopPropagation()
+          if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && /^[1-4]$/.test(event.key)) {
+            consume(event)
+            setDialogTab(DIALOG_TABS[Number(event.key) - 1])
+            return
+          }
+          if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey) return
+          consume(event)
           const step = event.shiftKey ? DIALOG_TABS.length - 1 : 1
           setDialogTab(DIALOG_TABS[(DIALOG_TABS.indexOf(dialogTab()) + step) % DIALOG_TABS.length])
         }
         document.addEventListener("keydown", cycleTabs, true)
         onCleanup(() => document.removeEventListener("keydown", cycleTabs, true))
 
-        // Up and Down move a highlight through the listed rows; Enter, or Space once a row is highlighted, acts like a
-        // click on it. Typing in the search box drops the highlight so Space types again.
-        let root: HTMLDivElement | undefined
+        // One highlight, moved by the arrow keys, the pointer, or typing a search (which picks the first match).
+        // Enter acts like a click on it; so does Space while the search is empty. Search boxes point
+        // aria-activedescendant at it so screen readers follow along.
         let highlighted: HTMLElement | undefined
-        const highlight = (element: HTMLElement | undefined) => {
+        let highlightSource: "keys" | "pointer" | "typed" | undefined
+        let rowIds = 0
+        const highlight = (element: HTMLElement | undefined, source?: "keys" | "pointer" | "typed", scroll = true) => {
           highlighted?.removeAttribute("data-wts-highlight")
+          highlighted?.removeAttribute("aria-selected")
           highlighted = element
-          element?.setAttribute("data-wts-highlight", "")
-          element?.scrollIntoView({ block: "nearest" })
+          highlightSource = element ? source : undefined
+          if (element) {
+            element.setAttribute("data-wts-highlight", "")
+            if (element.getAttribute("role") === "option") element.setAttribute("aria-selected", "true")
+            if (!element.id) element.id = `wts-row-${++rowIds}`
+            if (source !== "pointer") root?.setAttribute("data-wts-keys", "")
+            if (scroll) element.scrollIntoView({ block: "nearest" })
+          }
+          for (const input of root?.querySelectorAll<HTMLInputElement>(".wts-search input") ?? []) {
+            if (element) input.setAttribute("aria-activedescendant", element.id)
+            else input.removeAttribute("aria-activedescendant")
+          }
         }
+        const ROW_SELECTOR = ".wts-list .wts-row, .wts-list .wts-more .wts-more-button"
         const rows = () =>
-          [
-            ...(root?.querySelectorAll<HTMLElement>(".wts-list .wts-row, .wts-list .wts-more .wts-more-button") ?? []),
-          ].filter((element) => element.offsetParent !== null)
+          [...(root?.querySelectorAll<HTMLElement>(ROW_SELECTOR) ?? [])].filter(
+            (element) => element.offsetParent !== null && !element.matches(":disabled"),
+          )
+        const MOVES: Record<string, number> = {
+          ArrowDown: 1,
+          ArrowUp: -1,
+          PageDown: PAGE_ROWS,
+          PageUp: -PAGE_ROWS,
+          Home: -Infinity,
+          End: Infinity,
+        }
         const navigate = (event: KeyboardEvent) => {
+          if (menu() || event.isComposing || elsewhere(event)) return
+          if (highlighted && !highlighted.isConnected) highlight(undefined)
+          const menuKey =
+            (event.shiftKey && event.key === "F10") ||
+            event.key === "ContextMenu" ||
+            ((event.metaKey || event.ctrlKey) && event.key === ".")
+          if (menuKey && highlighted) {
+            consume(event)
+            const rect = highlighted.getBoundingClientRect()
+            menuFromKeyboard = true
+            highlighted.dispatchEvent(
+              new MouseEvent("contextmenu", {
+                bubbles: true,
+                cancelable: true,
+                clientX: rect.left + 24,
+                clientY: rect.bottom,
+              }),
+            )
+            menuFromKeyboard = false
+            return
+          }
           if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
             const search = root?.querySelector<HTMLInputElement>(".wts-search input")
             if (!search) return
-            event.preventDefault()
-            event.stopPropagation()
+            consume(event)
             search.focus()
             search.select()
             return
           }
-          if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
-          if (highlighted && !highlighted.isConnected) highlighted = undefined
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (event.metaKey || event.ctrlKey || event.altKey) return
+          const field = event.target instanceof HTMLInputElement ? event.target : undefined
+          const move = MOVES[event.key]
+          if (move !== undefined) {
+            // Home and End keep moving the caret in a search that has text.
+            if (!Number.isFinite(move) && field?.value) return
             const list = rows()
             if (list.length === 0) return
-            event.preventDefault()
+            consume(event)
+            const last = list.length - 1
             const index = highlighted ? list.indexOf(highlighted) : -1
-            const step = event.key === "ArrowDown" ? 1 : -1
-            const next = index === -1 ? (step === 1 ? 0 : list.length - 1) : (index + step + list.length) % list.length
-            highlight(list[next])
+            const next = !Number.isFinite(move)
+              ? move < 0
+                ? 0
+                : last
+              : Math.abs(move) === 1
+                ? index === -1
+                  ? move === 1
+                    ? 0
+                    : last
+                  : (index + move + list.length) % list.length
+                : index === -1
+                  ? move > 0
+                    ? 0
+                    : last
+                  : Math.max(0, Math.min(last, index + move))
+            highlight(list[next], "keys")
+            return
+          }
+          // A highlight left by the pointer doesn't take Left and Right away from switching tabs.
+          if (
+            (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+            highlightSource !== "keys" &&
+            !aliasFolder()
+          ) {
+            if (field?.value) return
+            consume(event)
+            const step = event.key === "ArrowLeft" ? DIALOG_TABS.length - 1 : 1
+            setDialogTab(DIALOG_TABS[(DIALOG_TABS.indexOf(dialogTab()) + step) % DIALOG_TABS.length])
             return
           }
           if (!highlighted) return
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault()
+          if (event.key === "Enter" || (event.key === " " && !field?.value)) {
+            consume(event)
             const target =
               highlighted instanceof HTMLButtonElement
                 ? highlighted
@@ -2942,39 +3989,103 @@ export default Plugin.define({
             target?.click()
           }
         }
-        const typed = () => highlight(undefined)
+        const OPENABLE = ".wts-session-row, .wts-new-row, .wts-pr-row, .wla-choice"
+        let typedFrame = 0
+        const typed = (event: Event) => {
+          if (elsewhere(event)) return
+          const input = event.target
+          cancelAnimationFrame(typedFrame)
+          if (!(input instanceof HTMLInputElement) || !root?.contains(input)) return
+          // Waits a frame so the list has re-rendered for the new search text.
+          typedFrame = requestAnimationFrame(() => {
+            const list = rows()
+            const first = input.value.trim() ? (list.find((row) => row.matches(OPENABLE)) ?? list[0]) : undefined
+            highlight(first, "typed")
+          })
+        }
+        const pointed = (event: PointerEvent) => {
+          if (menu()) return
+          root?.removeAttribute("data-wts-keys")
+          const target = event.target instanceof Element ? event.target.closest<HTMLElement>(ROW_SELECTOR) : null
+          if (!target || target === highlighted || !root?.contains(target) || target.matches(":disabled")) return
+          highlight(target, "pointer", false)
+        }
         document.addEventListener("keydown", navigate, true)
         document.addEventListener("input", typed, true)
         onCleanup(() => {
+          cancelAnimationFrame(typedFrame)
+          cancelAnimationFrame(focusFrame)
           document.removeEventListener("keydown", navigate, true)
           document.removeEventListener("input", typed, true)
         })
+        // Each tab has its own search box, so switching tabs (or leaving the alias step) puts the caret in the new one,
+        // unless focus has moved to a dialog stacked on top.
+        let focusFrame = 0
+        const focusSearch = () => {
+          cancelAnimationFrame(focusFrame)
+          focusFrame = requestAnimationFrame(() => {
+            const active = document.activeElement
+            const owner = active instanceof Element ? active.closest('[role="dialog"]') : null
+            if (owner && root && !owner.contains(root)) return
+            root?.querySelector<HTMLInputElement>(".wts-search input")?.focus()
+          })
+        }
+        let shownTab = dialogTab()
+        let shownStep = aliasFolder()
         createEffect(() => {
-          void dialogTab()
-          void aliasFolder()
+          const tab = dialogTab()
+          const step = aliasFolder()
           highlight(undefined)
+          if (tab !== shownTab || (shownStep && !step)) focusSearch()
+          shownTab = tab
+          shownStep = step
         })
         return (
           <ui.Dialog title={ctx.t("title")} size="fit">
             <SearchContext.Provider value={dialogSearch}>
-              <div class="wts-dialog" ref={root}>
+              <div
+                class="wts-dialog"
+                ref={root}
+                data-owns-escape={ownsEscape() ? "" : undefined}
+                onPointerMove={pointed}
+              >
                 <Show
                   when={aliasFolder()}
                   fallback={
                     <>
-                      <div class="wts-tabs" role="tablist">
+                      <div class="wts-tabs" role="tablist" aria-label={ctx.t("title")}>
                         <For each={DIALOG_TABS}>
                           {(tab) => (
                             <button
                               type="button"
                               role="tab"
+                              id={`wts-tab-${tab}`}
                               class="wts-tab"
                               aria-selected={dialogTab() === tab}
+                              aria-controls="wts-tabpanel"
+                              tabIndex={dialogTab() === tab ? 0 : -1}
                               onClick={() => setDialogTab(tab)}
                             >
                               {ctx.t(`dialog.${tab}`)}
-                              <Show when={tab === "active" && activeSessions().length > 0}>
-                                <span class="wts-tab-count">{activeSessions().length}</span>
+                              <Show when={tab === "active" && allActiveSessions().length}>
+                                {(count) => (
+                                  <span
+                                    class="wts-tab-count"
+                                    aria-label={ctx.plural("dialog.tabCount.active", count())}
+                                  >
+                                    {count()}
+                                  </span>
+                                )}
+                              </Show>
+                              <Show when={tab === "prs" && prsNeedingYou()}>
+                                {(count) => (
+                                  <span
+                                    class="wts-tab-count wts-tab-count-alert"
+                                    aria-label={ctx.plural("dialog.tabCount.prs", count())}
+                                  >
+                                    {count()}
+                                  </span>
+                                )}
                               </Show>
                             </button>
                           )}
@@ -2983,32 +4094,43 @@ export default Plugin.define({
                           <KeyHints />
                         </span>
                       </div>
-                      <Switch>
-                        <Match when={dialogTab() === "all"}>
-                          <Tree flat onPick={handle.close} />
-                        </Match>
-                        <Match when={dialogTab() === "active"}>
-                          <ActiveList onPick={handle.close} />
-                        </Match>
-                        <Match when={dialogTab() === "new"}>
-                          <NewList onPick={handle.close} />
-                        </Match>
-                        <Match when={dialogTab() === "prs"}>
-                          <PrList />
-                        </Match>
-                      </Switch>
+                      <div
+                        class="wts-tabpanel"
+                        id="wts-tabpanel"
+                        role="tabpanel"
+                        aria-labelledby={`wts-tab-${dialogTab()}`}
+                      >
+                        <Switch>
+                          <Match when={dialogTab() === "all"}>
+                            <Tree flat onPick={handle.close} />
+                          </Match>
+                          <Match when={dialogTab() === "active"}>
+                            <ActiveList onPick={handle.close} onTab={setDialogTab} />
+                          </Match>
+                          <Match when={dialogTab() === "new"}>
+                            <NewList onPick={handle.close} />
+                          </Match>
+                          <Match when={dialogTab() === "prs"}>
+                            <PrList />
+                          </Match>
+                        </Switch>
+                      </div>
                     </>
                   }
                 >
                   {(folder) => (
                     <aliases.Step
                       folder={basename(folder())}
-                      onBack={() => setAliasFolder(undefined)}
+                      onBack={() => {
+                        setAliasOpenedPopup(false)
+                        setAliasFolder(undefined)
+                      }}
                       onPick={(choice) => void finishWithAlias(folder(), choice)}
                       end={<KeyHints />}
                     />
                   )}
                 </Show>
+                <HintFooter />
               </div>
             </SearchContext.Provider>
           </ui.Dialog>
@@ -3017,6 +4139,83 @@ export default Plugin.define({
     }
 
     ctx.add(Slot, { at: "window.bottom", render: () => <ContextMenu /> })
+
+    const PROMPT_NAMES = {
+      "changes.explainPrompt": "prompts.name.explainFile",
+      "changes.explainLinesPrompt": "prompts.name.explainLines",
+      "changes.commitDraftPrompt": "prompts.name.commitDraft",
+      "pr.askOnePrompt": "prompts.name.askOne",
+      "pr.askAllPrompt": "prompts.name.askAll",
+      "pr.fixOnePrompt": "prompts.name.fixOne",
+      "pr.fixAllPrompt": "prompts.name.fixAll",
+      "pr.askConvoPrompt": "prompts.name.askConvo",
+      "pr.fixConvoPrompt": "prompts.name.fixConvo",
+      "pr.fixCiPrompt": "prompts.name.fixCi",
+      "pr.fixConflictsPrompt": "prompts.name.fixConflicts",
+    } as const satisfies Record<PromptKey, string>
+    const PROMPT_WHERE = {
+      "changes.explainPrompt": "prompts.where.explainFile",
+      "changes.explainLinesPrompt": "prompts.where.explainLines",
+      "changes.commitDraftPrompt": "prompts.where.commitDraft",
+      "pr.askOnePrompt": "prompts.where.askOne",
+      "pr.askAllPrompt": "prompts.where.askAll",
+      "pr.fixOnePrompt": "prompts.where.fixOne",
+      "pr.fixAllPrompt": "prompts.where.fixAll",
+      "pr.askConvoPrompt": "prompts.where.askConvo",
+      "pr.fixConvoPrompt": "prompts.where.fixConvo",
+      "pr.fixCiPrompt": "prompts.where.fixCi",
+      "pr.fixConflictsPrompt": "prompts.where.fixConflicts",
+    } as const satisfies Record<PromptKey, string>
+
+    // Starts from the user's version or the default; saving the default text (or nothing) goes back to the default.
+    const editPrompt = (key: PromptKey) => {
+      const spec = EDITABLE_PROMPTS.find((item) => item.key === key)
+      const [text, setText] = createSignal(customPrompt(key) ?? defaultPrompt(key))
+      ctx.dialogs.open((handle) => (
+        <ui.Dialog
+          title={ctx.t("prompts.editTitle", { name: ctx.t(PROMPT_NAMES[key]) })}
+          size="large"
+          footer={
+            <>
+              <ui.Button variant="ghost" onClick={() => setText(defaultPrompt(key))}>
+                {ctx.t("prompts.reset")}
+              </ui.Button>
+              <span class="wts-spacer-flex" />
+              <ui.Button variant="ghost" onClick={handle.close}>
+                {ctx.t("prompts.cancel")}
+              </ui.Button>
+              <ui.Button
+                variant="submit"
+                onClick={() => {
+                  setPrompt(key, text())
+                  handle.close()
+                }}
+              >
+                {ctx.t("prompts.save")}
+              </ui.Button>
+            </>
+          }
+        >
+          <div class="wts-prompt-editor">
+            <p class="wts-prompt-note">{ctx.t(PROMPT_WHERE[key])}</p>
+            <textarea
+              class="wts-prompt-input"
+              aria-label={ctx.t(PROMPT_NAMES[key])}
+              value={text()}
+              rows={10}
+              autofocus
+              onInput={(event) => setText(event.currentTarget.value)}
+            />
+            <p class="wts-prompt-note">
+              {spec?.vars.length
+                ? ctx.t("prompts.vars", { vars: spec.vars.map((name) => `{{${name}}}`).join(", ") })
+                : ctx.t("prompts.noVars")}{" "}
+              {ctx.t(key === "changes.commitDraftPrompt" ? "prompts.commitContext" : "prompts.context")}
+            </p>
+          </div>
+        </ui.Dialog>
+      ))
+    }
 
     ctx.add(SettingsPage, {
       id: "settings",
@@ -3134,6 +4333,12 @@ export default Plugin.define({
           title: ctx.t("hidden.title"),
           description: ctx.t("hidden.description"),
           keywords: "hide show folder worktree loom",
+        },
+        {
+          id: "agent-prompts",
+          title: ctx.t("prompts.title"),
+          description: ctx.t("prompts.description"),
+          keywords: "agent prompt instructions explain fix ask ci conflicts commit message draft customize loom",
         },
       ],
       render: () => (
@@ -3362,6 +4567,26 @@ export default Plugin.define({
                 onChange={(value) => ctx.stores.fetch.set({ minutes: Number(value) })}
               />
             </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title={ctx.t("prompts.title")}>
+            <For each={EDITABLE_PROMPTS}>
+              {(spec, index) => (
+                <ui.SettingsRow
+                  id={index() === 0 ? "agent-prompts" : undefined}
+                  title={ctx.t(PROMPT_NAMES[spec.key])}
+                  description={ctx.t(PROMPT_WHERE[spec.key])}
+                >
+                  <span class="wts-prompt-controls">
+                    <Show when={customPrompt(spec.key)}>
+                      <span class="wts-prompt-badge">{ctx.t("prompts.customized")}</span>
+                    </Show>
+                    <ui.Button size="small" variant="ghost" onClick={() => editPrompt(spec.key)}>
+                      {ctx.t("prompts.edit")}
+                    </ui.Button>
+                  </span>
+                </ui.SettingsRow>
+              )}
+            </For>
           </ui.SettingsSection>
           <ui.SettingsSection title={ctx.t("hidden.title")}>
             <Show

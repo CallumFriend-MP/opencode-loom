@@ -1,10 +1,36 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
-import { type Block, blocksOf, type DiffLine, parsePatch } from "./diff"
-import { highlightLines, languageOf } from "./highlight"
-import type { BranchCommits, ChangedFile, Changes, DiffMode, FileDiff, GitResult, Loom } from "./rpc"
+import {
+  blendedPairsOf,
+  type Block,
+  blocksOf,
+  buildPartialPatch,
+  type DiffLine,
+  inlineDiffsOf,
+  movedBlocksOf,
+  parsePatch,
+  prCommentPosition,
+  type PrCommentPosition,
+  type ScopeRef,
+  scopesOf,
+  splitRowsOf,
+} from "./diff"
+import { highlightDiffSlice, languageOf, plainBlendedLine, plainDiffLine } from "./highlight"
+import type { PromptKey, PromptVars } from "./prompts"
+import type {
+  BranchCommits,
+  BranchPullRequest,
+  ChangedFile,
+  Changes,
+  CommitResult,
+  DiffMode,
+  DraftCommitResult,
+  FileDiff,
+  GitResult,
+  Loom,
+} from "./rpc"
 
 type Rpc = RpcClient<typeof Loom>
 
@@ -12,12 +38,217 @@ const POLL_MS = 5_000
 const MIN_TREE_WIDTH = 200
 const MIN_DIFF_WIDTH = 320
 const NARROW_WIDTH = 640
+const SPLIT_MIN_WIDTH = 560
+// The least the branch button keeps before the toolbar folds more controls into its More menu.
+const BRANCH_MIN_WIDTH = 120
+// Characters at the end of a branch name that stay visible when the name is cut short.
+const BRANCH_TAIL = 14
 const MODES = ["unstaged", "staged", "all"] as const
 type WorkMode = (typeof MODES)[number]
 /** A commit view: every branch commit together, or one commit by id. */
 type CommitView = "all" | string
 const MODE_ICONS = { unstaged: "file-document", staged: "checklist", all: "sessions-stack" } as const
 const EXPAND_STEP = 20
+const CONTEXT_STEPS = [0, 1, 3, 6, 12, 25, 50] as const
+// Virtualization & performance thresholds (mirroring OpenCode's review panel measurements).
+const LINE_HEIGHT = 22
+const GAP_HEIGHT = 28
+const SELBAR_HEIGHT = 42
+const VIRTUALIZE_THRESHOLD = 200
+const OVERSCAN_PX = 900
+const WRAP_CHUNK_SIZE = 60
+const WHOLE_FILE_HL_LIMIT = 800
+const WINDOW_HL_PAD = 40
+const LARGE_DIFF_LINES = 1_000
+const LARGE_GENERATED_LINES = 300
+const HIGHLIGHT_CACHE_MAX = 40
+const DIFF_CACHE_MAX = 80
+const DIR_CACHE_MAX = 30
+const MAX_CONCURRENT_DIFFS = 4
+const SCROLL_HL_DEBOUNCE_MS = 40
+const FILE_HEAD_HEIGHT = 34
+const STICKY_SCOPE_HEIGHT = 24
+const FLASH_MS = 900
+// Digit advance of the default 12.5px code font, used until the real font can be measured.
+const DIGIT_PX = 7.6
+const IDENT_HIGHLIGHT = "wcp-ident"
+const MAX_IDENT_RANGES = 400
+const IDENT_STOPWORDS = new Set(
+  "const let var function return if else for while do switch case break continue new this class extends import export from default async await try catch finally throw typeof instanceof in of void null undefined true false type interface enum public private protected static readonly def self None True False fn pub mut impl struct use mod match func package nil".split(
+    " ",
+  ),
+)
+
+const prefersReducedMotion = () =>
+  typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches
+
+const caretAt = (x: number, y: number): { node: Node; offset: number } | undefined => {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+    caretRangeFromPoint?: (x: number, y: number) => Range | null
+  }
+  const position = doc.caretPositionFromPoint?.(x, y)
+  if (position) return { node: position.offsetNode, offset: position.offset }
+  const range = doc.caretRangeFromPoint?.(x, y)
+  return range ? { node: range.startContainer, offset: range.startOffset } : undefined
+}
+
+const digitWidths = new Map<string, number>()
+const digitWidthOf = (el: Element | undefined) => {
+  if (!el) return DIGIT_PX
+  const style = getComputedStyle(el)
+  const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  let width = digitWidths.get(font)
+  if (width === undefined) {
+    const context = document.createElement("canvas").getContext("2d")
+    if (!context) return DIGIT_PX
+    context.font = font
+    width = context.measureText("0").width || DIGIT_PX
+    digitWidths.set(font, width)
+  }
+  return width
+}
+
+const IDENT_CHAR = /[\w$]/
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const changesCache = new Map<string, Changes>()
+const commitsCache = new Map<string, BranchCommits>()
+const diffCache = new Map<string, FileDiff>()
+const commitDrafts = new Map<string, string>()
+
+const putLru = <V,>(map: Map<string, V>, key: string, value: V, max: number) => {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  if (map.size > max) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
+const getLru = <V,>(map: Map<string, V>, key: string): V | undefined => {
+  const value = map.get(key)
+  if (value === undefined) return undefined
+  map.delete(key)
+  map.set(key, value)
+  return value
+}
+
+const dropDiffCache = (directory: string, paths: readonly string[]) => {
+  const targets = new Set(paths.map((path) => `${directory}\n${path}\n`))
+  for (const key of diffCache.keys()) {
+    for (const prefix of targets) {
+      if (key.startsWith(prefix)) {
+        diffCache.delete(key)
+        break
+      }
+    }
+  }
+}
+
+type DiffTask = { run: () => Promise<void> }
+const diffQueue: DiffTask[] = []
+let activeDiffs = 0
+
+const pumpDiffQueue = () => {
+  while (activeDiffs < MAX_CONCURRENT_DIFFS && diffQueue.length > 0) {
+    // Pop LIFO so the file the user just scrolled to or clicked loads ahead of skipped files.
+    const task = diffQueue.pop()!
+    activeDiffs++
+    void task.run().finally(() => {
+      activeDiffs--
+      pumpDiffQueue()
+    })
+  }
+}
+
+const scheduleDiffFetch = (run: () => Promise<void>) => {
+  const task: DiffTask = { run }
+  diffQueue.push(task)
+  pumpDiffQueue()
+  return () => {
+    const index = diffQueue.indexOf(task)
+    if (index !== -1) diffQueue.splice(index, 1)
+  }
+}
+
+type HunkMeta = { id: number; from: number; to: number }
+type MinimapMark = { ratio: number; kind: "a" | "d" | "b" | "m" }
+
+type RenderRow =
+  | { kind: "line"; index: number; hunkId?: number; hunkFirst?: HunkMeta; top: number; height: number }
+  | {
+      kind: "blended"
+      delIndex: number
+      addIndex: number
+      hunkId?: number
+      hunkFirst?: HunkMeta
+      top: number
+      height: number
+    }
+  | {
+      kind: "split"
+      left?: { line: DiffLine; index: number }
+      right?: { line: DiffLine; index: number }
+      hunkId?: number
+      hunkFirst?: HunkMeta
+      top: number
+      height: number
+    }
+  | { kind: "gap"; block: Extract<Block, { kind: "gap" }>; hidden: number; top: number; height: number }
+  | { kind: "selbar"; top: number; height: number }
+
+type HighlightCacheEntry = { lines: Map<number, string>; blended: Map<number, string> }
+const highlightCache = new Map<string, HighlightCacheEntry>()
+
+const patchKey = (path: string, patch: string) => {
+  let hash = 2166136261
+  const step = Math.max(1, Math.floor(patch.length / 4096))
+  for (let i = 0; i < patch.length; i += step) {
+    hash ^= patch.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `${path}\n${patch.length}\n${hash >>> 0}`
+}
+
+const getHighlightCache = (key: string): HighlightCacheEntry => {
+  let entry = highlightCache.get(key)
+  if (entry) {
+    highlightCache.delete(key)
+    highlightCache.set(key, entry)
+    return entry
+  }
+  entry = { lines: new Map<number, string>(), blended: new Map<number, string>() }
+  highlightCache.set(key, entry)
+  if (highlightCache.size > HIGHLIGHT_CACHE_MAX) {
+    const oldest = highlightCache.keys().next().value
+    if (oldest !== undefined) highlightCache.delete(oldest)
+  }
+  return entry
+}
+
+const findRowStart = (items: readonly RenderRow[], y: number) => {
+  let lo = 0
+  let hi = items.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (items[mid].top + items[mid].height <= y) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+const findRowEnd = (items: readonly RenderRow[], y: number) => {
+  let lo = 0
+  let hi = items.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (items[mid].top < y) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 type FileBadge = { label: string; color: string }
 
 const TEST_COLOR = "#e37933"
@@ -98,6 +329,42 @@ const isTestFile = (name: string) =>
   /_spec\.rb$/.test(name) ||
   /(?:test|spec)\.(java|kt|swift)$/.test(name)
 
+const isTestPath = (path: string) => {
+  const lower = path.toLowerCase()
+  const name = lower.split("/").pop() ?? lower
+  return isTestFile(name) || /(^|\/)__tests__\//.test(lower)
+}
+
+const LOCKFILES = new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "cargo.lock",
+  "gemfile.lock",
+  "poetry.lock",
+  "composer.lock",
+  "pipfile.lock",
+  "flake.lock",
+  "go.sum",
+])
+
+const isGeneratedPath = (path: string) => {
+  const lower = path.toLowerCase()
+  const name = lower.split("/").pop() ?? lower
+  return (
+    LOCKFILES.has(name) ||
+    /\.(generated|gen)\.[^/]+$/.test(name) ||
+    /\.g\.dart$/.test(name) ||
+    /\.pb\.[^/]+$/.test(name) ||
+    /\.snap$/.test(name) ||
+    /\.min\.(js|css)$/.test(name) ||
+    /\.map$/.test(name) ||
+    /(^|\/)(dist|generated|__generated__)\//.test(lower)
+  )
+}
+
 const badgeOf = (path: string): FileBadge => {
   const name = (path.split("/").pop() ?? path).toLowerCase()
   if (name === "dockerfile" || name.startsWith("dockerfile.")) return { label: "DK", color: "#519aba" }
@@ -120,6 +387,10 @@ const badgeOf = (path: string): FileBadge => {
 }
 
 const basename = (path: string) => path.split("/").pop() ?? path
+const dirOf = (path: string) => {
+  const slash = path.lastIndexOf("/")
+  return slash === -1 ? "" : path.slice(0, slash + 1)
+}
 
 type TreeNode = { name: string; path: string; dirs: TreeNode[]; files: ChangedFile[] }
 
@@ -219,7 +490,17 @@ export type ChangesPanelDeps = {
   switchBranch: (directory: string) => void
   /** Refreshes the sidebar's git numbers after a change. */
   changed: () => void
-  icons: { expand: IconName; collapse: IconName; commit: IconName }
+  icons: {
+    expand: IconName
+    collapse: IconName
+    commit: IconName
+    contextLess: IconName
+    contextMore: IconName
+    contextAll: IconName
+    filter: IconName
+    split: IconName
+    pr: IconName
+  }
   /** Whether the file list is shown and its width; saved across restarts. Width 0 means the default. */
   fileList: {
     shown: () => boolean
@@ -227,6 +508,38 @@ export type ChangesPanelDeps = {
     width: () => number
     setWidth: (width: number) => void
   }
+  prefs: {
+    layout: () => "unified" | "split"
+    setLayout: (layout: "unified" | "split") => void
+    wrap: () => boolean
+    setWrap: (wrap: boolean) => void
+    ignoreWhitespace: () => boolean
+    setIgnoreWhitespace: (ignore: boolean) => void
+    contextLines: () => number
+    setContextLines: (lines: number) => void
+    commitOpen: () => boolean
+    setCommitOpen: (open: boolean) => void
+  }
+  /** An agent prompt: the user's version from settings, else the default. */
+  prompt: (key: PromptKey, vars?: PromptVars) => string
+  /** The user's commit-message guidance for Draft, or undefined to use the built-in one. */
+  commitInstructions: () => string | undefined
+  /** Which changes each session's panel shows, saved across reloads. `commit` is "all" or a commit id. */
+  view?: {
+    get: (sessionID: string) => { mode: WorkMode; commit?: CommitView } | undefined
+    set: (sessionID: string, view: { mode: WorkMode; commit?: CommitView }) => void
+  }
+  openIn?: (directory: string) => { label: string; run: () => void } | undefined
+  /** External request (e.g. clicking a PR thread filename) to reveal a file in this session's Changes panel. */
+  revealTarget?: () => { sessionID: string; path: string; seq: number } | undefined
+  /** Asks the session's panel to show all branch commits, as after checking a PR out for review. */
+  commitsTarget?: () => { sessionID: string; seq: number } | undefined
+  /** The branch the folder's commits compare with, such as its PR's base; undefined uses the default branch. */
+  commitBase?: (directory: string) => string | undefined
+  /** The open or draft PR for the folder's checked-out branch, with its head and base commits on GitHub. */
+  pullRequest?: (directory: string) => BranchPullRequest | undefined
+  /** Called after Commit & Push pushed. */
+  pushed?: () => void
 }
 
 export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
@@ -266,8 +579,15 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     })
     onCleanup(collapse)
 
-    const [workMode, setWorkMode] = createSignal<WorkMode>("unstaged")
-    const [commitView, setCommitView] = createSignal<CommitView>()
+    const savedView = untrack(() => deps.view?.get(props.sessionID))
+    const [workMode, setWorkMode] = createSignal<WorkMode>(savedView?.mode ?? "unstaged")
+    // A saved commit view is checked against the branch's commits once they load (see loadCommits).
+    const [commitView, setCommitView] = createSignal<CommitView | undefined>(savedView?.commit)
+    createEffect(
+      on([workMode, commitView], ([mode, commit]) => deps.view?.set(props.sessionID, { mode, commit }), {
+        defer: true,
+      }),
+    )
     const mode = (): DiffMode => (commitView() ? "range" : workMode())
     const [commits, setCommits] = createSignal<BranchCommits>()
     const [rangeFiles, setRangeFiles] = createStore<{ key?: string; files: ChangedFile[] }>({ files: [] })
@@ -291,9 +611,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [selected, setSelected] = createSignal<string>()
     type LineSelection = { path: string; anchor: number; focus: number; lines: readonly DiffLine[] }
     const [lineSelection, setLineSelection] = createSignal<LineSelection>()
-    let draggingPath: string | undefined
+    const [draggingPath, setDraggingPath] = createSignal<string>()
+    const [commentOpen, setCommentOpen] = createSignal(false)
     const stopDrag = () => {
-      draggingPath = undefined
+      setDraggingPath(undefined)
     }
     window.addEventListener("pointerup", stopDrag)
     window.addEventListener("pointercancel", stopDrag)
@@ -306,7 +627,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const to = Math.max(sel.anchor, sel.focus)
       const picked = sel.lines.slice(from, to + 1)
       const numOf = (line: DiffLine | undefined) => (line ? (line.kind === "del" ? line.old : line.new) : undefined)
-      const start = numOf(picked[0])
+      const isBlendedSingle = picked.length === 2 && picked[0].kind === "del" && picked[1].kind === "add"
+      const start = isBlendedSingle ? picked[1].new : numOf(picked[0])
       const end = numOf(picked[picked.length - 1])
       const label =
         start !== undefined && end !== undefined
@@ -321,38 +643,148 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return sel && sel.path === path ? sel : undefined
     }
     let panelRef: HTMLDivElement | undefined
-    const startLineSelect = (path: string, index: number, all: readonly DiffLine[], shift: boolean) => {
+    const startLineSelect = (
+      path: string,
+      index: number,
+      all: readonly DiffLine[],
+      shift: boolean,
+      fromIndex?: number,
+    ) => {
       window.getSelection()?.removeAllRanges()
       panelRef?.focus({ preventScroll: true })
+      setCommentOpen(false)
       const current = selectionFor(path)
       if (shift && current) {
         setLineSelection({ ...current, focus: index, lines: all })
         return
       }
-      if (!shift && current && current.anchor === index && current.focus === index) {
+      const anchor = fromIndex ?? index
+      if (!shift && current && current.anchor === anchor && current.focus === index) {
         setLineSelection(undefined)
         return
       }
-      draggingPath = path
-      setLineSelection({ path, anchor: index, focus: index, lines: all })
+      setDraggingPath(path)
+      setLineSelection({ path, anchor, focus: index, lines: all })
     }
     const extendLineSelect = (path: string, index: number, all: readonly DiffLine[]) => {
-      if (draggingPath !== path) return
+      if (draggingPath() !== path) return
       const current = selectionFor(path)
       if (!current || current.focus === index) return
       setLineSelection({ ...current, focus: index, lines: all })
     }
-    const clearLineSelection = (path?: string) =>
-      setLineSelection((current) => (!current || (path && current.path !== path) ? current : undefined))
+    const clearLineSelection = (path?: string) => {
+      setLineSelection((current) => {
+        if (!current || (path && current.path !== path)) return current
+        setCommentOpen(false)
+        return undefined
+      })
+    }
     createEffect(() => {
       void props.directory
       void workMode()
       void commitView()
       setLineSelection(undefined)
+      setCommentOpen(false)
     })
     const [query, setQuery] = createSignal("")
     const [folded, setFolded] = createStore<Record<string, boolean>>({})
     const [busy, setBusy] = createSignal(false)
+    const [commitMsg, setCommitMsg] = createSignal("")
+    const [drafting, setDrafting] = createSignal(false)
+    const [committing, setCommitting] = createSignal<false | "commit" | "push">(false)
+    let commitInputRef: HTMLTextAreaElement | undefined
+
+    const updateCommitMsg = (value: string) => {
+      setCommitMsg(value)
+      if (value) commitDrafts.set(props.directory, value)
+      else commitDrafts.delete(props.directory)
+    }
+    const stagedCount = createMemo(() => changes.files.filter((file) => !!file.staged).length)
+    const canCommit = () => stagedCount() > 0 && commitMsg().trim().length > 0 && !committing() && !busy()
+    const isMac = ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
+    const modEnter = isMac ? "⌘↵" : "Ctrl+Enter"
+    const modShiftEnter = isMac ? "⌘⇧↵" : "Ctrl+Shift+Enter"
+    const commitDisabledReason = () => {
+      if (stagedCount() === 0) return ctx.t("changes.commit.needStage")
+      if (!commitMsg().trim()) return ctx.t("changes.commit.needMessage")
+      return undefined
+    }
+
+    const draftCommitMessage = async () => {
+      const rpc = deps.rpc()
+      if (!rpc || drafting() || committing()) return
+      setDrafting(true)
+      try {
+        const instructions = deps.commitInstructions()
+        const res = (await rpc.gitDraftCommit({
+          directory: props.directory,
+          ...(instructions ? { instructions } : {}),
+        })) as DraftCommitResult
+        if (!res.ok) {
+          ctx.toast.show({
+            variant: "error",
+            title: ctx.t("changes.commit.draftFailed"),
+            description: res.output,
+          })
+          return
+        }
+        updateCommitMsg(res.message)
+        queueMicrotask(() => {
+          commitInputRef?.focus()
+          if (commitInputRef) commitInputRef.selectionStart = commitInputRef.selectionEnd = res.message.length
+        })
+      } catch (cause) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("changes.commit.draftFailed"),
+          description: cause instanceof Error ? cause.message : String(cause),
+        })
+      } finally {
+        setDrafting(false)
+      }
+    }
+
+    const submitCommit = async (push: boolean) => {
+      const rpc = deps.rpc()
+      const message = commitMsg().trim()
+      if (!rpc || !message || stagedCount() === 0 || committing() || busy()) return
+      setCommitting(push ? "push" : "commit")
+      try {
+        const res = (await rpc.gitCommit({ directory: props.directory, message, push })) as CommitResult
+        if (res.committed) {
+          updateCommitMsg("")
+          await load()
+          void loadCommits()
+          deps.changed()
+          if (res.pushed) deps.pushed?.()
+        }
+        if (res.ok) {
+          ctx.toast.show({
+            title: ctx.t(res.pushed ? "changes.commit.committedAndPushed" : "changes.commit.committed"),
+          })
+        } else if (res.committed) {
+          ctx.toast.show({
+            variant: "error",
+            title: ctx.t("changes.commit.pushFailed"),
+            description: res.output,
+          })
+        } else {
+          ctx.toast.show({
+            variant: "error",
+            title: ctx.t("changes.commit.failed"),
+            description: res.output,
+          })
+        }
+      } catch (cause) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("changes.commit.failed"),
+          description: cause instanceof Error ? cause.message : String(cause),
+        })
+      } finally {
+        setCommitting(false)
+      }
+    }
 
     let generation = 0
     const load = async () => {
@@ -362,6 +794,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       try {
         const result = (await rpc.gitChanges({ directory: props.directory })) as Changes
         if (current !== generation) return
+        putLru(changesCache, props.directory, result, DIR_CACHE_MAX)
         setChanges("files", reconcile(result.files, { key: "path" }))
         setChanges({ loaded: true, branch: result.branch })
         setError(undefined)
@@ -372,14 +805,29 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     }
 
     let commitsGeneration = 0
+    // Set by a request to show all commits; whichever load finishes next applies it, as an earlier one may be
+    // superseded by a base change.
+    let wantAllCommits = false
+    const commitBase = () => deps.commitBase?.(props.directory) || undefined
+    const pullRequest = () => deps.pullRequest?.(props.directory)
+    const prBaseSha = () => pullRequest()?.baseSha
+    const commitsKey = (directory: string, base: string | undefined) => `${directory}\n${base ?? ""}`
     const loadCommits = async () => {
       const rpc = deps.rpc()
       if (!rpc) return
       const current = ++commitsGeneration
-      const result = (await rpc.gitCommits({ directory: props.directory }).catch(() => undefined)) as
-        BranchCommits | undefined
+      const base = commitBase()
+      const baseSha = untrack(prBaseSha)
+      const result = (await rpc
+        .gitCommits({ directory: props.directory, ...(base ? { base } : {}), ...(baseSha ? { baseSha } : {}) })
+        .catch(() => undefined)) as BranchCommits | undefined
       if (current !== commitsGeneration || !result) return
+      putLru(commitsCache, commitsKey(props.directory, base), result, DIR_CACHE_MAX)
       setCommits(result)
+      if (wantAllCommits) {
+        wantAllCommits = false
+        if (result.commits.length > 0) setCommitView("all")
+      }
       // A commit that left the branch (amend, rebase) falls back to all commits, and no commits to the working copy.
       const view = commitView()
       if (view && view !== "all" && !result.commits.some((entry) => entry.sha === view)) setCommitView("all")
@@ -409,12 +857,26 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return !!target && rangeFiles.key === `${props.directory}\n${target.from}\n${target.to}`
     }
 
+    let directoryShown: string | undefined
     createEffect(() => {
-      void props.directory
-      setChanges({ loaded: false, branch: undefined, files: [] })
-      setCommits(undefined)
-      setCommitView(undefined)
+      const directory = props.directory
+      const cachedChanges = getLru(changesCache, directory)
+      if (cachedChanges) {
+        setChanges("files", reconcile(cachedChanges.files, { key: "path" }))
+        setChanges({ loaded: true, branch: cachedChanges.branch })
+      } else {
+        setChanges({ loaded: false, branch: undefined, files: [] })
+      }
+      setCommits(getLru(commitsCache, commitsKey(directory, untrack(commitBase))))
+      // This effect also re-runs when the RPC client or commit base changes (load and loadCommits read them); only a
+      // real folder change drops the commit view, so the one restored for this session survives startup.
+      if (directoryShown !== undefined && directoryShown !== directory) setCommitView(undefined)
+      directoryShown = directory
       setSelected(undefined)
+      setCommitMsg(commitDrafts.get(directory) ?? "")
+      minimapMarks.clear()
+      setMinimapVer((v) => v + 1)
+      savedScrollTop = 0
       void load()
       void loadCommits()
     })
@@ -432,13 +894,37 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     })
 
+    const [filters, setFilters] = createStore({ deleted: true, tests: true, generated: true })
+    const [filterOpen, setFilterOpen] = createSignal(false)
+    const hasFilter = () => !filters.deleted || !filters.tests || !filters.generated
+    const resetFilters = () => setFilters({ deleted: true, tests: true, generated: true })
+
     const files = () => (commitView() ? rangeFiles.files : changes.files)
+    const modeFiles = createMemo(() => {
+      const currentMode = mode()
+      return files().filter((file) => inMode(file, currentMode))
+    })
+    const filterCounts = createMemo(() => {
+      const currentMode = mode()
+      let deleted = 0
+      let tests = 0
+      let generated = 0
+      for (const file of modeFiles()) {
+        if (statusOf(file, currentMode) === "D") deleted++
+        if (isTestPath(file.path)) tests++
+        if (isGeneratedPath(file.path)) generated++
+      }
+      return { deleted, tests, generated }
+    })
     const visibleFiles = createMemo(() => {
       const currentMode = mode()
       const needle = query().trim().toLowerCase()
-      return files().filter(
-        (file) => inMode(file, currentMode) && (!needle || file.path.toLowerCase().includes(needle)),
-      )
+      return modeFiles().filter((file) => {
+        if (!filters.deleted && statusOf(file, currentMode) === "D") return false
+        if (!filters.tests && isTestPath(file.path)) return false
+        if (!filters.generated && isGeneratedPath(file.path)) return false
+        return !needle || file.path.toLowerCase().includes(needle)
+      })
     })
     // Rebuilt only when the set of listed paths changes; counts and staging update in place.
     const tree = createMemo(() => buildTree(visibleFiles()), undefined, {
@@ -457,16 +943,38 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const listed = createMemo(() => filesUnder(tree()))
     const [collapsedFiles, setCollapsedFiles] = createStore<Record<string, boolean>>({})
-    // Below NARROW_WIDTH the file list is dropped so the diffs keep the full width.
-    const [narrow, setNarrow] = createSignal(false)
+    const [showAllLines, setShowAllLines] = createSignal(false)
+    const contextStep = () => {
+      const saved = deps.prefs.contextLines()
+      const exact = CONTEXT_STEPS.indexOf(saved as (typeof CONTEXT_STEPS)[number])
+      if (exact !== -1) return exact
+      const next = CONTEXT_STEPS.findIndex((step) => step >= saved)
+      return next === -1 ? CONTEXT_STEPS.length - 1 : next
+    }
+    const contextLines = () => CONTEXT_STEPS[contextStep()]
+    const lessContext = () => {
+      if (showAllLines()) setShowAllLines(false)
+      else deps.prefs.setContextLines(CONTEXT_STEPS[Math.max(0, contextStep() - 1)])
+    }
+    const moreContext = () =>
+      deps.prefs.setContextLines(CONTEXT_STEPS[Math.min(CONTEXT_STEPS.length - 1, contextStep() + 1)])
+    // Below NARROW_WIDTH the file list is dropped so the diffs keep the full width; below SPLIT_MIN_WIDTH a saved
+    // split layout shows as unified until the panel widens again.
+    const [panelWidth, setPanelWidth] = createSignal(Infinity)
+    const narrow = () => panelWidth() < NARROW_WIDTH
+    const splitPaused = () => deps.prefs.layout() === "split" && panelWidth() < SPLIT_MIN_WIDTH
+    const layout = () => (splitPaused() ? "unified" : deps.prefs.layout())
     const observeWidth = (element: HTMLElement) => {
-      const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < NARROW_WIDTH))
+      const observer = new ResizeObserver(([entry]) => setPanelWidth(entry.contentRect.width))
       observer.observe(element)
       onCleanup(() => observer.disconnect())
     }
     const treeShown = () => deps.fileList.shown() && !narrow()
-    const filesToggleLabel = () =>
-      narrow() ? "changes.filesTooNarrow" : deps.fileList.shown() ? "changes.hideFiles" : "changes.showFiles"
+    const filesToggleLabel = () => (deps.fileList.shown() ? "changes.hideFiles" : "changes.showFiles")
+    const splitTooltip = () =>
+      splitPaused()
+        ? ctx.t("changes.splitPaused")
+        : ctx.t(deps.prefs.layout() === "split" ? "changes.unified" : "changes.split")
 
     const allCollapsed = () => listed().length > 0 && listed().every((file) => collapsedFiles[file.path])
     const toggleAll = () => {
@@ -474,7 +982,205 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       setCollapsedFiles(Object.fromEntries(listed().map((file) => [file.path, collapse])))
     }
     const [scroller, setScroller] = createSignal<HTMLElement>()
+    const [scrollViewport, setScrollViewport] = createSignal({ top: 0, height: 0 })
+    let savedScrollTop = 0
+    // Share one rAF-coalesced scroll + resize listener across all virtualized diffs in the panel.
+    createEffect(() => {
+      const root = scroller()
+      if (!root) return
+      let raf = 0
+      const sync = () => {
+        const height = root.clientHeight
+        if (height === 0) return
+        const top = root.scrollTop
+        savedScrollTop = top
+        setScrollViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
+      }
+      const schedule = () => {
+        if (raf) return
+        raf = requestAnimationFrame(() => {
+          raf = 0
+          sync()
+        })
+      }
+      sync()
+      root.addEventListener("scroll", schedule, { passive: true })
+      const observer = new ResizeObserver(schedule)
+      observer.observe(root)
+      onCleanup(() => {
+        if (raf) cancelAnimationFrame(raf)
+        root.removeEventListener("scroll", schedule)
+        observer.disconnect()
+      })
+    })
+    // Hovering an identifier marks every use of it in that file with the CSS Custom Highlight API, so no row re-renders.
+    createEffect(() => {
+      const root = scroller()
+      const registry = typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : undefined
+      if (!root || !registry || typeof Highlight === "undefined") return
+      let current = ""
+      let currentLines: Element | undefined
+      let currentAnchor: Node | undefined
+      let raf = 0
+      let last: PointerEvent | undefined
+      const clear = () => {
+        if (!current) return
+        registry.delete(IDENT_HIGHLIGHT)
+        current = ""
+      }
+      const update = () => {
+        raf = 0
+        const event = last
+        if (!event || event.buttons !== 0 || !(event.target instanceof Element)) return clear()
+        const lines = event.target.closest(".wcp-code")?.closest(".wcp-lines")
+        const caret = lines ? caretAt(event.clientX, event.clientY) : undefined
+        if (!lines || !caret || caret.node.nodeType !== Node.TEXT_NODE) return clear()
+        const text = caret.node.textContent ?? ""
+        let start = caret.offset
+        let end = caret.offset
+        while (start > 0 && IDENT_CHAR.test(text[start - 1])) start--
+        while (end < text.length && IDENT_CHAR.test(text[end])) end++
+        const word = text.slice(start, end)
+        if (word.length < 2 || /^\d/.test(word) || IDENT_STOPWORDS.has(word)) return clear()
+        // Caret lookups snap to the nearest character, so only count the word when the pointer is actually over it.
+        const probe = document.createRange()
+        probe.setStart(caret.node, start)
+        probe.setEnd(caret.node, end)
+        const rect = probe.getBoundingClientRect()
+        const inside =
+          event.clientX >= rect.left - 1 &&
+          event.clientX <= rect.right + 1 &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom
+        if (!inside) return clear()
+        // Syntax highlighting replaces row HTML after first paint, which detaches the old ranges.
+        if (current === word && currentLines === lines && currentAnchor?.isConnected) return
+        const pattern = new RegExp(`(?<![\\w$])${escapeRegExp(word)}(?![\\w$])`, "g")
+        const ranges: Range[] = []
+        const walker = document.createTreeWalker(lines, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node && ranges.length < MAX_IDENT_RANGES; node = walker.nextNode()) {
+          if (!node.parentElement?.closest(".wcp-code")) continue
+          const value = node.textContent ?? ""
+          if (!value.includes(word)) continue
+          pattern.lastIndex = 0
+          for (let match = pattern.exec(value); match; match = pattern.exec(value)) {
+            const range = document.createRange()
+            range.setStart(node, match.index)
+            range.setEnd(node, match.index + word.length)
+            ranges.push(range)
+          }
+        }
+        registry.set(IDENT_HIGHLIGHT, new Highlight(...ranges))
+        current = word
+        currentLines = lines
+        currentAnchor = ranges[0]?.startContainer
+      }
+      const onMove = (event: PointerEvent) => {
+        last = event
+        if (!raf) raf = requestAnimationFrame(update)
+      }
+      root.addEventListener("pointermove", onMove, { passive: true })
+      root.addEventListener("pointerleave", clear)
+      // Virtualized rows remount while scrolling, which would leave ranges pointing at detached nodes.
+      root.addEventListener("scroll", clear, { passive: true })
+      onCleanup(() => {
+        if (raf) cancelAnimationFrame(raf)
+        root.removeEventListener("pointermove", onMove)
+        root.removeEventListener("pointerleave", clear)
+        root.removeEventListener("scroll", clear)
+        clear()
+      })
+    })
+    // Grouped tabs hide via display:none when another tab is selected; restore scroll offset and re-sync when returning.
+    createEffect(() => {
+      if (!visible()) return
+      const root = scroller()
+      if (!root) return
+      queueMicrotask(() => {
+        if (root.clientHeight === 0) return
+        if (savedScrollTop > 0 && root.scrollTop === 0) root.scrollTop = savedScrollTop
+        const top = root.scrollTop
+        const height = root.clientHeight
+        setScrollViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
+      })
+    })
     const sections = new Map<string, HTMLElement>()
+    const minimapMarks = new Map<string, MinimapMark[]>()
+    const [minimapVer, setMinimapVer] = createSignal(0)
+    const [minimapCanvas, setMinimapCanvas] = createSignal<HTMLCanvasElement>()
+    const updateMinimapMarks = (path: string, marks: MinimapMark[]) => {
+      minimapMarks.set(path, marks)
+      setMinimapVer((v) => v + 1)
+    }
+    const scrollFromMinimap = (clientY: number) => {
+      const canvas = minimapCanvas()
+      const root = scroller()
+      if (!canvas || !root) return
+      const rect = canvas.getBoundingClientRect()
+      if (rect.height <= 0) return
+      const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+      root.scrollTop = Math.max(0, ratio * root.scrollHeight - root.clientHeight / 2)
+    }
+    createEffect(() => {
+      const canvas = minimapCanvas()
+      const root = scroller()
+      const files = listed()
+      const vp = scrollViewport()
+      void minimapVer()
+      void layout()
+      if (!canvas || !root || files.length === 0) return
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.round(rect.width * dpr)
+      const h = Math.round(rect.height * dpr)
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
+      const g = canvas.getContext("2d")
+      if (!g) return
+      g.clearRect(0, 0, w, h)
+      const totalH = Math.max(root.scrollHeight, vp.height, 1)
+      const colors: Record<MinimapMark["kind"], string> = {
+        a: "rgba(63, 185, 80, 0.85)",
+        d: "rgba(248, 81, 73, 0.85)",
+        b: "rgba(88, 166, 255, 0.9)",
+        m: "rgba(163, 113, 247, 0.85)",
+      }
+      const tickH = Math.max(2 * dpr, Math.round(2 * dpr))
+      const padX = Math.round(2 * dpr)
+      const barW = Math.max(2 * dpr, w - padX * 2)
+      for (const file of files) {
+        const el = sections.get(file.path)
+        if (!el) continue
+        const secTop = el.offsetTop
+        const secH = el.offsetHeight
+        if (secH <= 0) continue
+        const marks = minimapMarks.get(file.path)
+        if (marks && marks.length > 0) {
+          for (const mark of marks) {
+            const y = Math.round(((secTop + mark.ratio * secH) / totalH) * (h - tickH))
+            g.fillStyle = colors[mark.kind]
+            g.fillRect(padX, y, barW, tickH)
+          }
+        } else {
+          const c = countsIn(file, mode())
+          if (c.added || c.deleted) {
+            const y = Math.round((secTop / totalH) * (h - tickH))
+            g.fillStyle = c.added >= c.deleted ? "rgba(63, 185, 80, 0.45)" : "rgba(248, 81, 73, 0.45)"
+            g.fillRect(padX, y, barW, tickH)
+          }
+        }
+      }
+      // Subtle translucent viewport thumb showing current scroll position along the file list.
+      if (totalH > vp.height && vp.height > 0) {
+        const thumbTop = Math.round((vp.top / totalH) * h)
+        const thumbH = Math.max(14 * dpr, Math.round((vp.height / totalH) * h))
+        g.fillStyle = "rgba(155, 165, 185, 0.18)"
+        g.fillRect(0, thumbTop, w, thumbH)
+      }
+    })
 
     // Picking a file in the tree scrolls its diff into view, expanding it first when it was collapsed.
     const reveal = (path: string) => {
@@ -484,9 +1190,57 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         const section = sections.get(path)
         const container = scroller()
         if (!section || !container) return
-        container.scrollTo({ top: section.offsetTop, behavior: "smooth" })
+        container.scrollTo({ top: section.offsetTop, behavior: prefersReducedMotion() ? "auto" : "smooth" })
       })
     }
+
+    // A new base (a PR's target branch became known, or the folder switched branches) changes which commits count.
+    createEffect(on([commitBase, prBaseSha], () => void loadCommits(), { defer: true }))
+
+    // PR line comments are offered only when "all commits" is exactly the PR's diff on GitHub: the local branch is at
+    // the PR's head and was measured from GitHub's base. Comments are posted against that head commit.
+    const prCommentTarget = createMemo(() => {
+      const pr = pullRequest()
+      const list = commits()
+      if (commitView() !== "all" || !pr?.headSha || !pr.baseSha || deps.prefs.ignoreWhitespace()) return undefined
+      if (!list?.head || list.head !== pr.headSha || list.baseSha !== pr.baseSha) return undefined
+      return { repo: pr.repo, number: pr.number, commitId: pr.headSha }
+    })
+
+    let lastCommitsSeq = 0
+    createEffect(() => {
+      const req = deps.commitsTarget?.()
+      if (!req || req.sessionID !== props.sessionID || req.seq === lastCommitsSeq) return
+      lastCommitsSeq = req.seq
+      wantAllCommits = true
+      void untrack(loadCommits)
+    })
+
+    let lastRevealSeq = 0
+    createEffect(() => {
+      const req = deps.revealTarget?.()
+      if (!req || req.sessionID !== props.sessionID || req.seq === lastRevealSeq || !visible()) return
+      const working = changes.files.find((item) => item.path === req.path)
+      if (working) {
+        if (commitView()) setCommitView(undefined)
+        if (!inMode(working, workMode())) setWorkMode("all")
+        lastRevealSeq = req.seq
+        setQuery("")
+        resetFilters()
+        reveal(req.path)
+        return
+      }
+      if (!commitView() && (commits()?.commits.length ?? 0) > 0) {
+        setCommitView("all")
+        return
+      }
+      if (rangeFiles.files.some((item) => item.path === req.path)) {
+        lastRevealSeq = req.seq
+        setQuery("")
+        resetFilters()
+        reveal(req.path)
+      }
+    })
 
     const run = async (action: () => Promise<GitResult> | undefined) => {
       setBusy(true)
@@ -507,6 +1261,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const rpc = deps.rpc()
       if (!rpc || group.length === 0 || commitView()) return
       const paths = group.map((file) => file.path)
+      dropDiffCache(props.directory, paths)
       void run(() =>
         stageStateOf(group) === "all"
           ? (rpc.gitUnstage({ directory: props.directory, paths }) as Promise<GitResult>)
@@ -534,6 +1289,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         danger: true,
       })
       if (!ok) return
+      dropDiffCache(props.directory, [...tracked, ...untracked])
       void run(() => rpc.gitRevert({ directory: props.directory, tracked, untracked }) as Promise<GitResult>)
     }
 
@@ -562,32 +1318,115 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const [menuOpen, setMenuOpen] = createSignal(false)
     const [commitsOpen, setCommitsOpen] = createSignal(false)
+    const [moreOpen, setMoreOpen] = createSignal(false)
+    const [filesOpen, setFilesOpen] = createSignal(false)
+    const [filesQuery, setFilesQuery] = createSignal("")
+
+    // How much of the toolbar folds away, chosen from measured widths rather than fixed breakpoints: 1 moves the
+    // context controls into More, 2 also the view buttons, 3 also shortens the change-view picker to its counts.
+    // Widths of hidden groups are remembered from when they last showed.
+    const [fold, setFold] = createSignal(0)
+    const BAR_GAP = 6
+    const barWidths = { mode: 0, modeCompact: 0, branch: 0, context: 0, view: 0 }
+    let barEl: HTMLDivElement | undefined
+    let modeEl: HTMLDivElement | undefined
+    let branchEl: HTMLSpanElement | undefined
+    let contextEl: HTMLSpanElement | undefined
+    let viewEl: HTMLSpanElement | undefined
+    const measureBar = () => {
+      if (!barEl || !barEl.isConnected) return
+      const level = fold()
+      if (modeEl?.isConnected) {
+        if (level < 3) barWidths.mode = modeEl.offsetWidth
+        else barWidths.modeCompact = modeEl.offsetWidth
+      }
+      if (contextEl?.isConnected && level < 1) barWidths.context = contextEl.offsetWidth
+      if (viewEl?.isConnected && level < 2) barWidths.view = viewEl.offsetWidth
+      const start = branchEl?.querySelector<HTMLElement>(".wcp-branch-start")
+      barWidths.branch =
+        branchEl?.isConnected && start ? branchEl.offsetWidth + start.scrollWidth - start.clientWidth : 0
+      const style = getComputedStyle(barEl)
+      let fixed = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      let items = 0
+      for (const child of barEl.children) {
+        if (!(child instanceof HTMLElement) || child.offsetParent === null) continue
+        items++
+        if (child === modeEl || child === branchEl || child === contextEl || child === viewEl) continue
+        if (child.classList.contains("wcp-spacer")) continue
+        fixed += child.offsetWidth
+      }
+      const groups = (next: number) => (next < 1 ? 1 : 0) + (next < 2 ? 1 : 0)
+      const shown = items - (level < 1 ? 1 : 0) - (level < 2 ? 1 : 0)
+      const need = (next: number) =>
+        fixed +
+        BAR_GAP * (shown + groups(next) - 1) +
+        (next < 3 ? barWidths.mode : barWidths.modeCompact || barWidths.mode) +
+        Math.min(barWidths.branch, BRANCH_MIN_WIDTH) +
+        (next < 1 ? barWidths.context : 0) +
+        (next < 2 ? barWidths.view : 0)
+      const width = barEl.clientWidth
+      let next = 0
+      while (next < 3 && need(next) > width) next++
+      if (next !== level) setFold(next)
+    }
+    let barFrame = 0
+    const scheduleBarMeasure = () => {
+      cancelAnimationFrame(barFrame)
+      barFrame = requestAnimationFrame(measureBar)
+    }
+    const bindBar = (element: HTMLDivElement) => {
+      barEl = element
+      const resize = new ResizeObserver(scheduleBarMeasure)
+      resize.observe(element)
+      const mutations = new MutationObserver(scheduleBarMeasure)
+      mutations.observe(element, { childList: true, subtree: true, characterData: true })
+      onCleanup(() => {
+        cancelAnimationFrame(barFrame)
+        resize.disconnect()
+        mutations.disconnect()
+      })
+    }
     createEffect(() => {
       if (!menuOpen()) setCommitsOpen(false)
       else void loadCommits()
     })
     const closeMenu = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest(".wcp-mode")) setMenuOpen(false)
+      if (!(event.target instanceof Element)) {
+        setMenuOpen(false)
+        setFilterOpen(false)
+        setMoreOpen(false)
+        setFilesOpen(false)
+        return
+      }
+      if (!event.target.closest(".wcp-mode")) setMenuOpen(false)
+      if (!event.target.closest(".wcp-filter")) setFilterOpen(false)
+      if (!event.target.closest(".wcp-more")) setMoreOpen(false)
+      if (!event.target.closest(".wcp-files-menu-slot")) setFilesOpen(false)
     }
     let lastCopyAt = 0
-    const copySelectedLines = (clipboard?: DataTransfer | null) => {
+    const copySelectedLines = (clipboard?: DataTransfer | null, force = false) => {
       if (!visible()) return false
       const sel = lineSelection()
       if (!sel) return false
-      const active = document.activeElement
-      if (
-        active instanceof HTMLInputElement ||
-        active instanceof HTMLTextAreaElement ||
-        (active instanceof HTMLElement && active.isContentEditable)
-      ) {
-        return false
+      if (!force) {
+        const active = document.activeElement
+        if (
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          (active instanceof HTMLElement && active.isContentEditable)
+        ) {
+          return false
+        }
+        if (window.getSelection()?.toString()) return false
       }
-      if (window.getSelection()?.toString()) return false
       const now = Date.now()
       if (now - lastCopyAt < 150) return true
       lastCopyAt = now
       const { picked, label } = lineRangeOf(sel)
-      const text = picked.map((line) => line.text).join("\n")
+      // Clicking a blended single-line edit selects [del, add]; copy only the updated line instead of duplicating both.
+      const copyLines =
+        picked.length === 2 && picked[0].kind === "del" && picked[1].kind === "add" ? [picked[1]] : picked
+      const text = copyLines.map((line) => line.text).join("\n")
       clipboard?.setData("text/plain", text)
       void ctx.system
         .copy(text)
@@ -598,6 +1437,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenuOpen(false)
+        setFilterOpen(false)
+        setMoreOpen(false)
+        setFilesOpen(false)
+        if (commentOpen()) {
+          setCommentOpen(false)
+          return
+        }
         setLineSelection(undefined)
         return
       }
@@ -654,6 +1500,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         />
       </Show>
     )
+    // How long ago a commit was made, such as "now", "5m", "3h" or "2d", like session times in the sidebar.
+    const commitAge = (time: number) => {
+      const minutes = Math.round((Date.now() - time) / 60_000)
+      if (minutes < 1) return ctx.t("changes.commitNow")
+      if (minutes < 60) return `${minutes}m`
+      const hours = Math.round(minutes / 60)
+      if (hours < 24) return `${hours}h`
+      const days = Math.round(hours / 24)
+      if (days < 30) return `${days}d`
+      const months = Math.round(days / 30)
+      return months < 12 ? `${months}mo` : `${Math.round(months / 12)}y`
+    }
+    const currentName = () =>
+      commitView() ? (viewedCommit()?.subject ?? ctx.t("changes.allCommits")) : ctx.t(`changes.mode.${workMode()}`)
     const pickCommit = (view: CommitView) => {
       setCommitView(view)
       setMenuOpen(false)
@@ -673,6 +1533,22 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       }
     }
 
+    const copyFileList = async () => {
+      const paths = listed().map((file) => file.path)
+      if (paths.length === 0) return
+      try {
+        await ctx.system.copy(paths.join("\n"))
+        ctx.toast.show({ title: ctx.plural("changes.copiedFiles", paths.length) })
+      } catch {
+        // Ignore clipboard errors if the window lost focus.
+      }
+    }
+    const refreshAll = () => {
+      void load()
+      void loadCommits()
+      deps.changed()
+    }
+
     const composer = () => ctx.screen.current()?.composer
     const canExplain = () => !!composer()?.delivery() && !!composer()?.quotable()
     const explainScope = (file: ChangedFile) => {
@@ -689,40 +1565,149 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         ? `New untracked file · ${file.path}`
         : `Unstaged changes · ${file.path} (git diff -- ${file.path})`
     }
-    const explain = (file: ChangedFile) => {
+    const quoteSelection = (file: ChangedFile, sel: LineSelection) => {
+      const { picked, label } = lineRangeOf(sel)
+      const snippet = picked
+        .map((line) => {
+          const num = line.kind === "del" ? line.old : line.new
+          const mark = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "
+          return `${num ?? ""} ${mark}${line.text}`
+        })
+        .join("\n")
+      return {
+        label,
+        text: `${explainScope(file)} (${label})\n\n\`\`\`diff\n${snippet}\n\`\`\``,
+        source: {
+          label: `${basename(file.path)}:${label}`,
+          icon: "file-document" as const,
+          subject: `${file.path}:${label}`,
+        },
+      }
+    }
+    const sendSelection = (file: ChangedFile, comment: string, send: boolean) => {
       const target = composer()
       if (!target) return
       collapse()
       const sel = selectionFor(file.path)
-      const commentID = `${ctx.id}:explain-${Date.now()}`
+      const commentID = `${ctx.id}:comment-${Date.now()}`
       if (sel) {
-        const { picked, label } = lineRangeOf(sel)
-        const snippet = picked
-          .map((line) => {
-            const num = line.kind === "del" ? line.old : line.new
-            const mark = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "
-            return `${num ?? ""} ${mark}${line.text}`
-          })
-          .join("\n")
+        const quoted = quoteSelection(file, sel)
         target.attach({
           type: "quote",
           commentID,
-          text: `${explainScope(file)} (${label})\n\n\`\`\`diff\n${snippet}\n\`\`\``,
-          comment: ctx.t("changes.explainLinesPrompt"),
-          source: { label: `${basename(file.path)}:${label}`, icon: "file-document", subject: `${file.path}:${label}` },
+          text: quoted.text,
+          comment,
+          source: quoted.source,
         })
         setLineSelection(undefined)
+        setCommentOpen(false)
+        if (send) target.send(commentID)
+        else {
+          target.focus()
+          ctx.toast.show({ title: ctx.t("changes.attached", { target: quoted.source.label }) })
+        }
       } else {
         target.attach({
           type: "quote",
           commentID,
           text: explainScope(file),
-          comment: ctx.t("changes.explainPrompt"),
+          comment,
           source: { label: basename(file.path), icon: "file-document", subject: file.path },
         })
+        if (send) target.send(commentID)
+        else {
+          target.focus()
+          ctx.toast.show({ title: ctx.t("changes.attached", { target: basename(file.path) }) })
+        }
       }
-      target.send(commentID)
     }
+    const postPrComment = async (file: ChangedFile, text: string, position: PrCommentPosition) => {
+      const rpc = deps.rpc()
+      const target = prCommentTarget()
+      if (!rpc || !target) return false
+      try {
+        const result = (await rpc.githubCommentLines({
+          ...target,
+          path: file.path,
+          ...position,
+          body: text,
+        })) as GitResult & { url?: string }
+        if (!result.ok) {
+          ctx.toast.show({ variant: "error", title: ctx.t("changes.prPostFailed"), description: result.output })
+          return false
+        }
+        ctx.toast.show({
+          variant: "success",
+          title: ctx.t("changes.prPosted", { number: target.number }),
+          ...(result.url ? { description: result.url } : {}),
+        })
+        setLineSelection(undefined)
+        setCommentOpen(false)
+        return true
+      } catch (cause) {
+        ctx.toast.show({ variant: "error", title: ctx.t("changes.prPostFailed"), description: String(cause) })
+        return false
+      }
+    }
+    const explain = (file: ChangedFile) => {
+      const sel = selectionFor(file.path)
+      sendSelection(file, deps.prompt(sel ? "changes.explainLinesPrompt" : "changes.explainPrompt"), true)
+    }
+
+    const applyPartialPatch = async (
+      file: ChangedFile,
+      patch: string,
+      target: "stage" | "unstage" | "discard",
+      toastTitle?: string,
+      undoTarget?: "stage" | "unstage",
+    ) => {
+      const rpc = deps.rpc()
+      if (!rpc) return
+      if (target === "discard") {
+        const ok = await ctx.dialogs.confirm({
+          title: toastTitle ?? ctx.t("changes.discardHunkTitle", { file: basename(file.path) }),
+          description: ctx.t("changes.revertDescription"),
+          confirm: ctx.t("changes.revert"),
+          danger: true,
+        })
+        if (!ok) return
+      }
+      setBusy(true)
+      let ok = false
+      try {
+        dropDiffCache(props.directory, [file.path])
+        const result = (await rpc.gitApplyPatch({ directory: props.directory, patch, target })) as GitResult
+        ok = result.ok
+        if (!result.ok) {
+          ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: result.output })
+        }
+      } catch (cause) {
+        ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: String(cause) })
+      } finally {
+        setBusy(false)
+        await load()
+        deps.changed()
+      }
+      if (ok && target !== "discard" && toastTitle) {
+        ctx.toast.show({
+          title: toastTitle,
+          ...(undoTarget
+            ? {
+                action: {
+                  label: ctx.t("changes.undo"),
+                  onClick: () => void applyPartialPatch(file, patch, undoTarget),
+                },
+              }
+            : {}),
+        })
+      }
+    }
+
+    const Guides = (guideProps: { depth: number }) => (
+      <For each={Array.from({ length: guideProps.depth }, (_, level) => level)}>
+        {(level) => <span class="wcp-guide" style={{ left: `${15 + level * 12}px` }} aria-hidden="true" />}
+      </For>
+    )
 
     function TreeRows(rowProps: { node: TreeNode; depth: number }) {
       return (
@@ -737,6 +1722,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     style={{ "padding-left": `${8 + rowProps.depth * 12}px` }}
                     onClick={() => setFolded(dir.path, !folded[dir.path])}
                   >
+                    <Guides depth={rowProps.depth} />
                     <ui.Icon
                       name={folded[dir.path] ? "chevron-right" : "chevron-down"}
                       size="small"
@@ -780,6 +1766,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   title={file.path}
                   onClick={() => reveal(file.path)}
                 >
+                  <Guides depth={rowProps.depth} />
                   <Show when={!commitView()}>
                     <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
                   </Show>
@@ -818,6 +1805,190 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     }
 
+    // Stands in for the file list when it's hidden: a searchable list to jump to a file, with staging checkboxes.
+    const FilesMenu = () => {
+      const shown = () => {
+        const needle = filesQuery().trim().toLowerCase()
+        return listed().filter((file) => !needle || file.path.toLowerCase().includes(needle))
+      }
+      const label = () => ctx.plural("changes.filesChanged", listed().length)
+      return (
+        <div class="wcp-files-menu-slot">
+          <ui.Tooltip value={label()}>
+            <button
+              type="button"
+              class="wcp-files-button"
+              aria-label={label()}
+              aria-expanded={filesOpen()}
+              onClick={() => setFilesOpen((open) => !open)}
+            >
+              <ui.Icon name="file-tree" size="small" />
+              <span class="wcp-files-count">{listed().length}</span>
+              <ui.Icon name="chevron-down" size="small" class="wcp-chevron" />
+            </button>
+          </ui.Tooltip>
+          <Show when={filesOpen()}>
+            <div class="wcp-files-menu" aria-label={label()}>
+              <input
+                ref={(element) => requestAnimationFrame(() => element.focus())}
+                type="search"
+                class="wcp-files-search"
+                placeholder={ctx.t("changes.search")}
+                aria-label={ctx.t("changes.search")}
+                value={filesQuery()}
+                onInput={(event) => setFilesQuery(event.currentTarget.value)}
+              />
+              <div class="wcp-files-list">
+                <For each={shown()}>
+                  {(file) => {
+                    const badge = badgeOf(file.path)
+                    const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ""
+                    return (
+                      <div
+                        class="wcp-row wcp-file"
+                        classList={{ "wcp-selected": selected() === file.path }}
+                        title={file.path}
+                        onClick={() => {
+                          reveal(file.path)
+                          setFilesOpen(false)
+                        }}
+                      >
+                        <Show when={!commitView()}>
+                          <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
+                        </Show>
+                        <span class="wcp-badge" style={{ color: badge.color }}>
+                          {badge.label}
+                        </span>
+                        <span class="wcp-name">{basename(file.path)}</span>
+                        <span class="wcp-files-dir">{folder}</span>
+                        <span class="wcp-spacer" />
+                        <span class="wcp-status" data-status={statusOf(file, mode())} />
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
+            </div>
+          </Show>
+        </div>
+      )
+    }
+
+    // One commit box, shown in the file list or, when that is hidden, docked under the diffs at full width.
+    const CommitBox = () => (
+      <Show
+        when={deps.prefs.commitOpen()}
+        fallback={
+          <button
+            type="button"
+            class="wcp-commit-collapsed"
+            aria-label={ctx.t("changes.commit.expand")}
+            onClick={() => deps.prefs.setCommitOpen(true)}
+          >
+            <span class="wcp-commit-status" data-ready={stagedCount() > 0 ? "" : undefined}>
+              {stagedCount() > 0
+                ? ctx.plural("changes.commit.staged", stagedCount())
+                : ctx.t("changes.commit.noneStaged")}
+            </span>
+            <span class="wcp-commit-expand">
+              <span>{ctx.t("changes.commit.commit")}</span>
+              <ui.Icon name="chevron-down" size="small" class="wcp-flip" />
+            </span>
+          </button>
+        }
+      >
+        <div class="wcp-commit">
+          <div class="wcp-commit-head">
+            <ui.Tooltip value={ctx.t("changes.commit.collapse")}>
+              <button
+                type="button"
+                class="wcp-commit-toggle"
+                aria-label={ctx.t("changes.commit.collapse")}
+                onClick={() => deps.prefs.setCommitOpen(false)}
+              >
+                <ui.Icon name="chevron-down" size="small" />
+              </button>
+            </ui.Tooltip>
+            <span class="wcp-commit-status" data-ready={stagedCount() > 0 ? "" : undefined}>
+              {stagedCount() > 0
+                ? ctx.plural("changes.commit.staged", stagedCount())
+                : ctx.t("changes.commit.noneStaged")}
+            </span>
+            <Show when={stagedCount() === 0 && changes.files.length > 0}>
+              <button
+                type="button"
+                class="wcp-commit-link"
+                disabled={busy() || !!committing()}
+                onClick={() => toggle(changes.files)}
+              >
+                {ctx.t("changes.commit.stageAll")}
+              </button>
+            </Show>
+            <span class="wcp-spacer" />
+            <ui.Tooltip value={ctx.t("changes.commit.draftHint")}>
+              <button
+                type="button"
+                class="wcp-commit-draft"
+                disabled={drafting() || !!committing() || changes.files.length === 0}
+                onClick={() => void draftCommitMessage()}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 1.5L9.5 6.5L14.5 8L9.5 9.5L8 14.5L6.5 9.5L1.5 8L6.5 6.5L8 1.5Z"
+                    stroke="currentColor"
+                    stroke-width="1.35"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>{ctx.t(drafting() ? "changes.commit.drafting" : "changes.commit.draft")}</span>
+              </button>
+            </ui.Tooltip>
+          </div>
+          <textarea
+            ref={commitInputRef}
+            class="wcp-commit-input"
+            rows={3}
+            value={commitMsg()}
+            placeholder={ctx.t("changes.commit.placeholder")}
+            disabled={!!committing()}
+            onInput={(event) => updateCommitMsg(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault()
+                void submitCommit(event.shiftKey)
+              }
+            }}
+          />
+          <div class="wcp-commit-actions">
+            <ui.Tooltip value={commitDisabledReason() ?? `${ctx.t("changes.commit.commit")} (${modEnter})`}>
+              <span class="wcp-commit-btn-wrap">
+                <button
+                  type="button"
+                  class="wcp-commit-btn wcp-commit-primary"
+                  disabled={!canCommit()}
+                  onClick={() => void submitCommit(false)}
+                >
+                  {ctx.t(committing() === "commit" ? "changes.commit.committing" : "changes.commit.commit")}
+                </button>
+              </span>
+            </ui.Tooltip>
+            <ui.Tooltip value={commitDisabledReason() ?? `${ctx.t("changes.commit.commitAndPush")} (${modShiftEnter})`}>
+              <span class="wcp-commit-btn-wrap">
+                <button
+                  type="button"
+                  class="wcp-commit-btn"
+                  disabled={!canCommit()}
+                  onClick={() => void submitCommit(true)}
+                >
+                  {ctx.t(committing() === "push" ? "changes.commit.pushing" : "changes.commit.commitAndPush")}
+                </button>
+              </span>
+            </ui.Tooltip>
+          </div>
+        </div>
+      </Show>
+    )
+
     return (
       <div
         ref={(el) => {
@@ -827,15 +1998,18 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         tabIndex={-1}
         class="wcp"
         classList={{ "wcp-busy": busy() }}
+        style={{ "--wcp-mono": ctx.appearance.font("mono") }}
         data-expanded={expanded() && visible() ? "" : undefined}
       >
-        <div class="wcp-bar">
-          <div class="wcp-mode">
+        <div class="wcp-bar" ref={bindBar}>
+          <div class="wcp-mode" ref={(element) => (modeEl = element)}>
             <button
               type="button"
               class="wcp-mode-button"
               aria-label={ctx.t("changes.modeLabel")}
               aria-expanded={menuOpen()}
+              data-compact={fold() >= 3 ? "" : undefined}
+              title={fold() >= 3 ? currentName() : undefined}
               onClick={() => setMenuOpen(!menuOpen())}
             >
               <CurrentLabel />
@@ -896,6 +2070,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                           </div>
                         }
                       >
+                        <Show when={commits()?.base}>
+                          {(base) => <div class="wcp-menu-note">{ctx.t("changes.comparedWith", { base: base() })}</div>}
+                        </Show>
                         <button
                           type="button"
                           role="menuitemradio"
@@ -903,7 +2080,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                           class="wcp-mode-option"
                           onClick={() => pickCommit("all")}
                         >
-                          <span class="wcp-mode-name">{ctx.t("changes.allCommits")}</span>
+                          <span class="wcp-mode-name wcp-mode-strong">{ctx.t("changes.allCommits")}</span>
                           <span class="wcp-added">+{commits()?.added ?? 0}</span>
                           <span class="wcp-deleted">−{commits()?.deleted ?? 0}</span>
                           <span class="wcp-spacer" />
@@ -911,6 +2088,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                             <ui.Icon name="check-small" size="small" />
                           </Show>
                         </button>
+                        <div class="wcp-more-sep" role="separator" />
                         <For each={commits()?.commits ?? []}>
                           {(entry) => (
                             <button
@@ -918,9 +2096,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                               role="menuitemradio"
                               aria-checked={commitView() === entry.sha}
                               class="wcp-mode-option"
-                              title={`${entry.sha.slice(0, 10)} ${entry.subject}`}
+                              title={`${entry.sha.slice(0, 10)} ${entry.subject}${
+                                entry.time ? `\n${new Date(entry.time).toLocaleString()}` : ""
+                              }`}
                               onClick={() => pickCommit(entry.sha)}
                             >
+                              <span class="wcp-commit-sha">{entry.sha.slice(0, 7)}</span>
                               <span class="wcp-mode-name wcp-subject">{entry.subject}</span>
                               <Show when={entry.added}>
                                 <span class="wcp-added">+{entry.added}</span>
@@ -929,6 +2110,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 <span class="wcp-deleted">−{entry.deleted}</span>
                               </Show>
                               <span class="wcp-spacer" />
+                              <Show when={entry.time}>
+                                {(time) => <span class="wcp-commit-age">{commitAge(time())}</span>}
+                              </Show>
                               <Show when={commitView() === entry.sha}>
                                 <ui.Icon name="check-small" size="small" />
                               </Show>
@@ -943,173 +2127,532 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             </Show>
           </div>
           <Show when={changes.branch}>
-            {(name) => (
-              <ui.Button
-                variant="ghost"
-                size="small"
-                onClick={() => deps.switchBranch(props.directory)}
-                class="wcp-branch"
-              >
-                {name()}
-                <ui.Icon name="chevron-down" size="small" />
-              </ui.Button>
-            )}
+            {(name) => {
+              // Branch names share prefixes and differ at the end, so the start shrinks and the tail always shows.
+              const tail = () => name().slice(-Math.min(BRANCH_TAIL, Math.floor(name().length / 2)))
+              const head = () => name().slice(0, name().length - tail().length)
+              return (
+                <span class="wcp-branch-slot" ref={(element) => (branchEl = element)}>
+                  <ui.Button
+                    variant="ghost"
+                    size="small"
+                    onClick={() => deps.switchBranch(props.directory)}
+                    class="wcp-branch"
+                  >
+                    <ui.Icon name="branch" size="small" class="wcp-branch-icon" />
+                    <span class="wcp-branch-name" title={name()}>
+                      <span class="wcp-branch-start">{head()}</span>
+                      <span class="wcp-branch-end">{tail()}</span>
+                    </span>
+                    <ui.Icon name="chevron-down" size="small" class="wcp-chevron" />
+                  </ui.Button>
+                </span>
+              )
+            }}
+          </Show>
+          <Show when={fold() < 1}>
+            <span class="wcp-context-slot" ref={(element) => (contextEl = element)}>
+              <span class="wcp-bar-sep" />
+              <div class="wcp-context-group">
+                <ui.Tooltip
+                  value={ctx.t(showAllLines() ? "changes.restoreContext" : "changes.lessContext", {
+                    count: contextLines(),
+                  })}
+                >
+                  <ui.IconButton
+                    icon={deps.icons.contextLess}
+                    size="small"
+                    variant="ghost-muted"
+                    disabled={!showAllLines() && contextStep() === 0}
+                    label={ctx.t(showAllLines() ? "changes.restoreContext" : "changes.lessContext", {
+                      count: contextLines(),
+                    })}
+                    onClick={lessContext}
+                  />
+                </ui.Tooltip>
+                <ui.Tooltip value={ctx.t("changes.moreContext", { count: contextLines() })}>
+                  <ui.IconButton
+                    icon={deps.icons.contextMore}
+                    size="small"
+                    variant="ghost-muted"
+                    disabled={showAllLines() || contextStep() === CONTEXT_STEPS.length - 1}
+                    label={ctx.t("changes.moreContext", { count: contextLines() })}
+                    onClick={moreContext}
+                  />
+                </ui.Tooltip>
+                <span class="wcp-icon-toggle" data-active={showAllLines() ? "" : undefined}>
+                  <ui.Tooltip
+                    value={
+                      showAllLines()
+                        ? ctx.t("changes.restoreContext", { count: contextLines() })
+                        : ctx.t("changes.showAllLines")
+                    }
+                  >
+                    <ui.IconButton
+                      icon={deps.icons.contextAll}
+                      size="small"
+                      variant="ghost-muted"
+                      pressed={showAllLines()}
+                      label={
+                        showAllLines()
+                          ? ctx.t("changes.restoreContext", { count: contextLines() })
+                          : ctx.t("changes.showAllLines")
+                      }
+                      onClick={() => setShowAllLines((on) => !on)}
+                    />
+                  </ui.Tooltip>
+                </span>
+              </div>
+            </span>
           </Show>
           <span class="wcp-spacer" />
-          <Show when={!commitView() && workMode() !== "staged"}>
-            <ui.Tooltip value={ctx.t("changes.revertAll")}>
-              <ui.IconButton
-                icon="arrow-undo-down"
-                size="small"
-                variant="ghost-muted"
-                disabled={!canRevert(listed())}
-                label={ctx.t("changes.revertAll")}
-                onClick={() => void revert(listed())}
-              />
-            </ui.Tooltip>
+          <Show when={!treeShown() && listed().length > 0}>
+            <FilesMenu />
           </Show>
-          <ui.Tooltip value={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}>
-            <ui.IconButton
-              icon={allCollapsed() ? "expand" : "collapse"}
-              size="small"
-              variant="ghost-muted"
-              disabled={listed().length === 0}
-              label={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}
-              onClick={toggleAll}
-            />
-          </ui.Tooltip>
-          <ui.Tooltip value={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}>
-            <ui.IconButton
-              icon={expanded() ? deps.icons.collapse : deps.icons.expand}
-              size="small"
-              variant="ghost-muted"
-              pressed={expanded()}
-              label={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}
-              onClick={toggleExpanded}
-            />
-          </ui.Tooltip>
-          <span class="wcp-files-toggle">
-            <ui.Tooltip value={ctx.t(filesToggleLabel())}>
+          <div class="wcp-more">
+            <ui.Tooltip value={ctx.t("changes.more")}>
               <ui.IconButton
-                icon={treeShown() ? "file-tree-active" : "file-tree"}
+                icon="outline-dots"
                 size="small"
                 variant="ghost-muted"
-                disabled={narrow()}
-                pressed={treeShown()}
-                label={ctx.t(filesToggleLabel())}
-                onClick={() => deps.fileList.set(!deps.fileList.shown())}
+                pressed={moreOpen()}
+                label={ctx.t("changes.more")}
+                onClick={() => setMoreOpen((open) => !open)}
               />
             </ui.Tooltip>
-          </span>
+            <Show when={moreOpen()}>
+              <div class="wcp-more-menu" role="menu" aria-label={ctx.t("changes.more")}>
+                <div class="wcp-menu-head">{ctx.t("changes.section.diff")}</div>
+                <Show when={fold() >= 2}>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={deps.prefs.layout() === "split"}
+                    class="wcp-more-row"
+                    title={splitPaused() ? ctx.t("changes.splitPaused") : undefined}
+                    onClick={() => deps.prefs.setLayout(deps.prefs.layout() === "split" ? "unified" : "split")}
+                  >
+                    <ui.Icon name={deps.icons.split} size="small" class="wcp-more-icon" />
+                    <span class="wcp-more-label">{ctx.t("changes.split")}</span>
+                    <span
+                      class="wcp-toggle"
+                      data-on={deps.prefs.layout() === "split" ? "" : undefined}
+                      data-paused={splitPaused() ? "" : undefined}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </Show>
+                <Show when={fold() >= 1}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="wcp-more-row"
+                    disabled={!showAllLines() && contextStep() === 0}
+                    onClick={lessContext}
+                  >
+                    <ui.Icon name={deps.icons.contextLess} size="small" class="wcp-more-icon" />
+                    <span class="wcp-more-label">
+                      {ctx.t(showAllLines() ? "changes.restoreContext" : "changes.lessContext", {
+                        count: contextLines(),
+                      })}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="wcp-more-row"
+                    disabled={showAllLines() || contextStep() === CONTEXT_STEPS.length - 1}
+                    onClick={moreContext}
+                  >
+                    <ui.Icon name={deps.icons.contextMore} size="small" class="wcp-more-icon" />
+                    <span class="wcp-more-label">{ctx.t("changes.moreContext", { count: contextLines() })}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={showAllLines()}
+                    class="wcp-more-row"
+                    onClick={() => setShowAllLines((on) => !on)}
+                  >
+                    <ui.Icon name={deps.icons.contextAll} size="small" class="wcp-more-icon" />
+                    <span class="wcp-more-label">{ctx.t("changes.showAllLines")}</span>
+                    <span class="wcp-toggle" data-on={showAllLines() ? "" : undefined} aria-hidden="true" />
+                  </button>
+                </Show>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={deps.prefs.wrap()}
+                  class="wcp-more-row"
+                  onClick={() => deps.prefs.setWrap(!deps.prefs.wrap())}
+                >
+                  <svg class="wcp-more-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M2.5 4.5h11M2.5 8h8a2 2 0 1 1 0 4H8.5M10 10.5L8.5 12L10 13.5M2.5 11.5h3.5"
+                      stroke="currentColor"
+                      stroke-width="1.25"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span class="wcp-more-label">{ctx.t("changes.wordWrap")}</span>
+                  <span class="wcp-toggle" data-on={deps.prefs.wrap() ? "" : undefined} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={deps.prefs.ignoreWhitespace()}
+                  class="wcp-more-row"
+                  onClick={() => deps.prefs.setIgnoreWhitespace(!deps.prefs.ignoreWhitespace())}
+                >
+                  <svg class="wcp-more-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M3 10.5v2h10v-2M5.5 6.5h5"
+                      stroke="currentColor"
+                      stroke-width="1.25"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <circle cx="4" cy="6.5" r=".9" fill="currentColor" />
+                    <circle cx="12" cy="6.5" r=".9" fill="currentColor" />
+                  </svg>
+                  <span class="wcp-more-label">{ctx.t("changes.ignoreWhitespace")}</span>
+                  <span
+                    class="wcp-toggle"
+                    data-on={deps.prefs.ignoreWhitespace() ? "" : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+                <div class="wcp-more-sep" role="separator" />
+                <div class="wcp-menu-head">{ctx.t("changes.section.actions")}</div>
+                <Show when={fold() >= 2}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="wcp-more-row"
+                    disabled={listed().length === 0}
+                    onClick={() => {
+                      toggleAll()
+                      setMoreOpen(false)
+                    }}
+                  >
+                    <ui.Icon name={allCollapsed() ? "expand" : "collapse"} size="small" class="wcp-more-icon" />
+                    <span class="wcp-more-label">
+                      {ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="wcp-more-row"
+                    onClick={() => {
+                      toggleExpanded()
+                      setMoreOpen(false)
+                    }}
+                  >
+                    <ui.Icon
+                      name={expanded() ? deps.icons.collapse : deps.icons.expand}
+                      size="small"
+                      class="wcp-more-icon"
+                    />
+                    <span class="wcp-more-label">{ctx.t(expanded() ? "changes.collapse" : "changes.expand")}</span>
+                  </button>
+                </Show>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="wcp-more-row"
+                  onClick={() => {
+                    refreshAll()
+                    setMoreOpen(false)
+                  }}
+                >
+                  <ui.Icon name="outline-rotate-clockwise" size="small" class="wcp-more-icon" />
+                  <span class="wcp-more-label">{ctx.t("changes.refresh")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="wcp-more-row"
+                  disabled={listed().length === 0}
+                  onClick={() => {
+                    void copyFileList()
+                    setMoreOpen(false)
+                  }}
+                >
+                  <ui.Icon name="copy" size="small" class="wcp-more-icon" />
+                  <span class="wcp-more-label">{ctx.t("changes.copyFiles")}</span>
+                </button>
+                <Show when={deps.openIn?.(props.directory)}>
+                  {(action) => (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="wcp-more-row"
+                      onClick={() => {
+                        action().run()
+                        setMoreOpen(false)
+                      }}
+                    >
+                      <ui.Icon name="arrow-up-right" size="small" class="wcp-more-icon" />
+                      <span class="wcp-more-label">{action().label}</span>
+                    </button>
+                  )}
+                </Show>
+                <Show when={!commitView() && workMode() !== "staged"}>
+                  <div class="wcp-more-sep" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="wcp-more-row wcp-more-danger"
+                    disabled={!canRevert(listed())}
+                    onClick={() => {
+                      setMoreOpen(false)
+                      void revert(listed())
+                    }}
+                  >
+                    <ui.Icon name="arrow-undo-down" size="small" class="wcp-more-icon" />
+                    <span class="wcp-more-label">{ctx.t("changes.revertAll")}</span>
+                  </button>
+                </Show>
+              </div>
+            </Show>
+          </div>
+          <Show when={fold() < 2}>
+            <span class="wcp-view-group" ref={(element) => (viewEl = element)}>
+              <span
+                class="wcp-icon-toggle"
+                data-active={deps.prefs.layout() === "split" ? "" : undefined}
+                data-paused={splitPaused() ? "" : undefined}
+              >
+                <ui.Tooltip value={splitTooltip()}>
+                  <ui.IconButton
+                    icon={deps.icons.split}
+                    size="small"
+                    variant="ghost-muted"
+                    pressed={deps.prefs.layout() === "split"}
+                    label={splitTooltip()}
+                    onClick={() => deps.prefs.setLayout(deps.prefs.layout() === "split" ? "unified" : "split")}
+                  />
+                </ui.Tooltip>
+              </span>
+              <ui.Tooltip value={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}>
+                <ui.IconButton
+                  icon={allCollapsed() ? "expand" : "collapse"}
+                  size="small"
+                  variant="ghost-muted"
+                  disabled={listed().length === 0}
+                  label={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}
+                  onClick={toggleAll}
+                />
+              </ui.Tooltip>
+              <ui.Tooltip value={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}>
+                <ui.IconButton
+                  icon={expanded() ? deps.icons.collapse : deps.icons.expand}
+                  size="small"
+                  variant="ghost-muted"
+                  pressed={expanded()}
+                  label={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}
+                  onClick={toggleExpanded}
+                />
+              </ui.Tooltip>
+            </span>
+          </Show>
+          {/* Too narrow for the file list, the toggle gives way to the Files menu instead of sitting disabled. */}
+          <Show when={!narrow()}>
+            <span class="wcp-files-toggle">
+              <ui.Tooltip value={ctx.t(filesToggleLabel())}>
+                <ui.IconButton
+                  icon={treeShown() ? "file-tree-active" : "file-tree"}
+                  size="small"
+                  variant="ghost-muted"
+                  pressed={treeShown()}
+                  label={ctx.t(filesToggleLabel())}
+                  onClick={() => deps.fileList.set(!deps.fileList.shown())}
+                />
+              </ui.Tooltip>
+            </span>
+          </Show>
         </div>
         <Show
           when={commitView() ? rangeLoaded() : changes.loaded}
-          fallback={<div class="wcp-empty">{error() ?? ctx.t("changes.loading")}</div>}
+          fallback={<div class="wcp-empty wcp-empty-state">{error() ?? ctx.t("changes.loading")}</div>}
         >
-          <Show when={files().length > 0} fallback={<div class="wcp-empty">{ctx.t("changes.none")}</div>}>
+          <Show
+            when={files().length > 0}
+            fallback={<div class="wcp-empty wcp-empty-state">{ctx.t("changes.none")}</div>}
+          >
             <div class="wcp-body">
-              <section class="wcp-diff" ref={setScroller}>
-                <Show when={listed().length > 0} fallback={<div class="wcp-empty">{ctx.t("changes.noneInMode")}</div>}>
-                  <For each={listed()}>
-                    {(file) => {
-                      const counts = () => countsIn(file, mode())
-                      const badge = badgeOf(file.path)
-                      return (
-                        <div class="wcp-file" ref={(element) => sections.set(file.path, element)}>
-                          <div
-                            class="wcp-file-head"
-                            classList={{ "wcp-selected-head": selected() === file.path }}
-                            onClick={() => setCollapsedFiles(file.path, !collapsedFiles[file.path])}
+              <div class="wcp-diff-wrap">
+                <section class="wcp-diff" ref={setScroller}>
+                  <Show
+                    when={listed().length > 0}
+                    fallback={
+                      <div class="wcp-empty wcp-empty-state">
+                        <span>{ctx.t("changes.noneInMode")}</span>
+                        <Show when={query().trim() || hasFilter()}>
+                          <button
+                            type="button"
+                            class="wcp-empty-action"
+                            onClick={() => {
+                              setQuery("")
+                              resetFilters()
+                            }}
                           >
-                            <ui.Icon
-                              name={collapsedFiles[file.path] ? "chevron-right" : "chevron-down"}
-                              size="small"
-                              class="wcp-chevron"
-                            />
-                            <Show when={!commitView()}>
-                              <Checkbox
-                                state={stageStateOf([file])}
-                                label={file.path}
-                                onToggle={() => toggle([file])}
-                              />
-                            </Show>
-                            <span class="wcp-badge" style={{ color: badge.color }}>
-                              {badge.label}
-                            </span>
-                            <span class="wcp-path" title={file.path}>
-                              {file.path}
-                            </span>
-                            <span
-                              class="wcp-copy-path"
-                              data-copied={copiedPath() === file.path ? "" : undefined}
-                              onClick={(event) => event.stopPropagation()}
+                            {ctx.t("changes.resetFilters")}
+                          </button>
+                        </Show>
+                      </div>
+                    }
+                  >
+                    <For each={listed()}>
+                      {(file) => {
+                        const counts = () => countsIn(file, mode())
+                        const badge = badgeOf(file.path)
+                        const fileSelection = createMemo(() => selectionFor(file.path))
+                        return (
+                          <div class="wcp-file" ref={(element) => sections.set(file.path, element)}>
+                            <div
+                              class="wcp-file-head"
+                              classList={{ "wcp-selected-head": selected() === file.path }}
+                              onClick={() => setCollapsedFiles(file.path, !collapsedFiles[file.path])}
                             >
-                              <ui.Tooltip
-                                value={ctx.t(copiedPath() === file.path ? "changes.copied" : "changes.copyPath")}
-                              >
-                                <ui.IconButton
-                                  icon={copiedPath() === file.path ? "check" : "copy"}
-                                  size="small"
-                                  variant="ghost-muted"
-                                  label={ctx.t("changes.copyPath")}
-                                  onClick={() => void copyPath(file.path)}
+                              <ui.Icon
+                                name={collapsedFiles[file.path] ? "chevron-right" : "chevron-down"}
+                                size="small"
+                                class="wcp-chevron"
+                              />
+                              <Show when={!commitView()}>
+                                <Checkbox
+                                  state={stageStateOf([file])}
+                                  label={file.path}
+                                  onToggle={() => toggle([file])}
                                 />
-                              </ui.Tooltip>
-                            </span>
-                            <Show when={counts().added}>
-                              <span class="wcp-added">+{counts().added}</span>
-                            </Show>
-                            <Show when={counts().deleted}>
-                              <span class="wcp-deleted">−{counts().deleted}</span>
-                            </Show>
-                            <span class="wcp-spacer" />
-                            <span class="wcp-head-actions" onClick={(event) => event.stopPropagation()}>
-                              <span class="wcp-explain-wrap" data-targeted={selectionFor(file.path) ? "" : undefined}>
-                                <ui.Button
-                                  size="small"
-                                  variant="ghost"
-                                  disabled={!canExplain()}
-                                  onClick={() => explain(file)}
-                                >
-                                  {selectionFor(file.path)
-                                    ? ctx.t("changes.explainLines", {
-                                        range: lineRangeOf(selectionFor(file.path)!).label,
-                                      })
-                                    : ctx.t("changes.explain")}
-                                </ui.Button>
+                              </Show>
+                              <span class="wcp-badge" style={{ color: badge.color }}>
+                                {badge.label}
                               </span>
-                              <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
-                                <ui.Tooltip value={ctx.t("changes.revert")}>
+                              <span class="wcp-path" title={file.path}>
+                                <bdi>
+                                  <span class="wcp-path-dir">{dirOf(file.path)}</span>
+                                  <span class="wcp-path-name">{basename(file.path)}</span>
+                                </bdi>
+                              </span>
+                              <Show when={file.oldPath && file.oldPath !== file.path}>
+                                <span class="wcp-rename" title={file.oldPath}>
+                                  ← {basename(file.oldPath!)}
+                                </span>
+                              </Show>
+                              <span
+                                class="wcp-copy-path"
+                                data-copied={copiedPath() === file.path ? "" : undefined}
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <ui.Tooltip
+                                  value={ctx.t(copiedPath() === file.path ? "changes.copied" : "changes.copyPath")}
+                                >
                                   <ui.IconButton
-                                    icon="arrow-undo-down"
+                                    icon={copiedPath() === file.path ? "check" : "copy"}
                                     size="small"
                                     variant="ghost-muted"
-                                    label={ctx.t("changes.revert")}
-                                    onClick={() => void revert([file])}
+                                    label={ctx.t("changes.copyPath")}
+                                    onClick={() => void copyPath(file.path)}
                                   />
                                 </ui.Tooltip>
+                              </span>
+                              <Show when={counts().added}>
+                                <span class="wcp-added">+{counts().added}</span>
                               </Show>
-                            </span>
+                              <Show when={counts().deleted}>
+                                <span class="wcp-deleted">−{counts().deleted}</span>
+                              </Show>
+                              <span class="wcp-spacer" />
+                              <span class="wcp-head-actions" onClick={(event) => event.stopPropagation()}>
+                                <span class="wcp-explain-wrap" data-targeted={fileSelection() ? "" : undefined}>
+                                  <ui.Button
+                                    size="small"
+                                    variant="ghost"
+                                    disabled={!canExplain()}
+                                    onClick={() => explain(file)}
+                                  >
+                                    {fileSelection()
+                                      ? ctx.t("changes.explainLines", {
+                                          range: lineRangeOf(fileSelection()!).label,
+                                        })
+                                      : ctx.t("changes.explain")}
+                                  </ui.Button>
+                                </span>
+                                <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
+                                  <ui.Tooltip value={ctx.t("changes.revert")}>
+                                    <ui.IconButton
+                                      icon="arrow-undo-down"
+                                      size="small"
+                                      variant="ghost-muted"
+                                      label={ctx.t("changes.revert")}
+                                      onClick={() => void revert([file])}
+                                    />
+                                  </ui.Tooltip>
+                                </Show>
+                              </span>
+                            </div>
+                            <Show when={!collapsedFiles[file.path]}>
+                              <DiffBody
+                                directory={props.directory}
+                                file={file}
+                                mode={mode()}
+                                range={range()}
+                                root={scroller()}
+                                viewport={scrollViewport}
+                                layout={layout()}
+                                wrap={deps.prefs.wrap()}
+                                ignoreWhitespace={deps.prefs.ignoreWhitespace()}
+                                contextLines={contextLines()}
+                                showAllLines={showAllLines()}
+                                selection={fileSelection}
+                                dragging={() => draggingPath() === file.path}
+                                commentOpen={() => commentOpen() && !!fileSelection()}
+                                setCommentOpen={setCommentOpen}
+                                canChat={canExplain}
+                                onStartSelect={(index, all, shift, fromIndex) =>
+                                  startLineSelect(file.path, index, all, shift, fromIndex)
+                                }
+                                onExtendSelect={(index, all) => extendLineSelect(file.path, index, all)}
+                                onResetSelect={() => clearLineSelection(file.path)}
+                                onComment={(text) => sendSelection(file, text, true)}
+                                prComment={prCommentTarget}
+                                onPrComment={(text, position) => postPrComment(file, text, position)}
+                                onExplain={() => explain(file)}
+                                onAttach={() => sendSelection(file, "", false)}
+                                onCopy={() => void copySelectedLines(undefined, true)}
+                                onApplyPatch={(patch, target, toastTitle, undoTarget) =>
+                                  void applyPartialPatch(file, patch, target, toastTitle, undoTarget)
+                                }
+                                onMarks={(marks) => updateMinimapMarks(file.path, marks)}
+                              />
+                            </Show>
                           </div>
-                          <Show when={!collapsedFiles[file.path]}>
-                            <DiffBody
-                              directory={props.directory}
-                              file={file}
-                              mode={mode()}
-                              range={range()}
-                              root={scroller()}
-                              selection={() => selectionFor(file.path)}
-                              onStartSelect={(index, all, shift) => startLineSelect(file.path, index, all, shift)}
-                              onExtendSelect={(index, all) => extendLineSelect(file.path, index, all)}
-                              onResetSelect={() => clearLineSelection(file.path)}
-                            />
-                          </Show>
-                        </div>
-                      )
+                        )
+                      }}
+                    </For>
+                  </Show>
+                </section>
+                <Show when={listed().length > 0}>
+                  <canvas
+                    ref={setMinimapCanvas}
+                    class="wcp-minimap"
+                    aria-label={ctx.t("changes.minimap")}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return
+                      event.currentTarget.setPointerCapture(event.pointerId)
+                      scrollFromMinimap(event.clientY)
                     }}
-                  </For>
+                    onPointerMove={(event) => {
+                      if ((event.buttons & 1) === 0) return
+                      scrollFromMinimap(event.clientY)
+                    }}
+                  />
                 </Show>
-              </section>
+              </div>
               <aside
                 class="wcp-tree"
                 hidden={!treeShown()}
@@ -1132,6 +2675,47 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     value={query()}
                     onInput={setQuery}
                   />
+                  <div class="wcp-filter">
+                    <ui.Tooltip value={ctx.t("changes.filter")}>
+                      <span class="wcp-filter-trigger" data-active={hasFilter() ? "" : undefined}>
+                        <ui.IconButton
+                          icon={deps.icons.filter}
+                          size="small"
+                          variant="ghost-muted"
+                          pressed={filterOpen() || hasFilter()}
+                          label={ctx.t("changes.filter")}
+                          onClick={() => setFilterOpen((open) => !open)}
+                        />
+                      </span>
+                    </ui.Tooltip>
+                    <Show when={filterOpen()}>
+                      <div class="wcp-filter-menu" role="menu" aria-label={ctx.t("changes.filter")}>
+                        <div class="wcp-filter-head">
+                          <span>{ctx.t("changes.filterShow")}</span>
+                          <Show when={hasFilter()}>
+                            <button type="button" class="wcp-filter-reset" onClick={resetFilters}>
+                              {ctx.t("changes.filterReset")}
+                            </button>
+                          </Show>
+                        </div>
+                        {(["deleted", "tests", "generated"] as const).map((key) => (
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={filters[key]}
+                            class="wcp-filter-row"
+                            onClick={() => setFilters(key, !filters[key])}
+                          >
+                            <span class="wcp-filter-label">{ctx.t(`changes.filter.${key}`)}</span>
+                            <Show when={filterCounts()[key] > 0}>
+                              <span class="wcp-filter-count">{filterCounts()[key]}</span>
+                            </Show>
+                            <span class="wcp-check" data-checked={filters[key] ? "" : undefined} aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    </Show>
+                  </div>
                 </div>
                 <div class="wcp-row wcp-all">
                   <Show when={!commitView()}>
@@ -1141,7 +2725,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                       onToggle={() => toggle(visibleFiles())}
                     />
                   </Show>
-                  <span class="wcp-name">{ctx.plural("changes.filesChanged", visibleFiles().length)}</span>
+                  <span class="wcp-name">
+                    {visibleFiles().length !== modeFiles().length
+                      ? ctx.t("changes.filesFiltered", { shown: visibleFiles().length, total: modeFiles().length })
+                      : ctx.plural("changes.filesChanged", visibleFiles().length)}
+                  </span>
                   <span class="wcp-spacer" />
                   <Show when={canRevert(visibleFiles())}>
                     <span class="wcp-row-revert">
@@ -1160,8 +2748,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 <div class="wcp-list">
                   <TreeRows node={tree()} depth={0} />
                 </div>
+                <Show when={!commitView()}>
+                  <CommitBox />
+                </Show>
               </aside>
             </div>
+            <Show when={!treeShown() && !commitView()}>
+              <div class="wcp-commit-dock">
+                <CommitBox />
+              </div>
+            </Show>
           </Show>
         </Show>
       </div>
@@ -1175,12 +2771,37 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     mode: DiffMode
     range: { from: string; to: string } | undefined
     root: HTMLElement | undefined
+    viewport: () => { top: number; height: number }
+    layout: "unified" | "split"
+    wrap: boolean
+    ignoreWhitespace: boolean
+    contextLines: number
+    showAllLines: boolean
     selection: () => { anchor: number; focus: number } | undefined
-    onStartSelect: (index: number, all: readonly DiffLine[], shift: boolean) => void
+    dragging: () => boolean
+    commentOpen: () => boolean
+    setCommentOpen: (open: boolean) => void
+    canChat: () => boolean
+    onStartSelect: (index: number, all: readonly DiffLine[], shift: boolean, fromIndex?: number) => void
     onExtendSelect: (index: number, all: readonly DiffLine[]) => void
     onResetSelect: () => void
+    onComment: (text: string) => void
+    /** The PR the lines can be commented on, when "all commits" matches its diff on GitHub. */
+    prComment: () => { number: number } | undefined
+    onPrComment: (text: string, position: PrCommentPosition) => Promise<boolean>
+    onExplain: () => void
+    onAttach: () => void
+    onCopy: () => void
+    onApplyPatch: (
+      patch: string,
+      target: "stage" | "unstage" | "discard",
+      toastTitle?: string,
+      undoTarget?: "stage" | "unstage",
+    ) => void
+    onMarks: (marks: MinimapMark[]) => void
   }): JSX.Element {
     const [near, setNear] = createSignal(false)
+    const [forced, setForced] = createSignal(false)
     let placeholder: HTMLDivElement | undefined
     createEffect(() => {
       if (near() || !placeholder) return
@@ -1198,182 +2819,1141 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [failed, setFailed] = createSignal<string>()
     const [open, setOpen] = createStore<Record<number, { top: number; bottom: number } | "all">>({})
 
-    // Reloads when the file, the mode or its line counts change, so edits on disk show up without a click.
+    const counts = () => countsIn(props.file, props.mode)
+    // Deleted files and lockfiles rarely need line-by-line review, so they start as a one-line summary.
+    const minimized = (): "deleted" | "lockfile" | undefined => {
+      if (statusOf(props.file, props.mode) === "D") return "deleted"
+      if (LOCKFILES.has(basename(props.file.path).toLowerCase())) return "lockfile"
+      return undefined
+    }
+    const gated = () => {
+      if (forced()) return false
+      if (minimized()) return true
+      const { added, deleted } = counts()
+      const total = added + deleted
+      return total > LARGE_DIFF_LINES || (isGeneratedPath(props.file.path) && total > LARGE_GENERATED_LINES)
+    }
+    const gateLabel = () => {
+      const { added, deleted } = counts()
+      const kind = minimized()
+      if (kind === "deleted") return ctx.t("changes.deletedFile", { deleted })
+      if (kind === "lockfile") return ctx.t("changes.lockfile", { added, deleted })
+      return ctx.t("changes.largeDiff", { added, deleted })
+    }
+
+    // Reloads when the file, the mode, whitespace setting or its line counts change, so edits on disk show up without a click.
     createEffect(() => {
-      const key = [
+      const currentCounts = counts()
+      const range = props.range
+      const cacheKey = [
         props.directory,
         props.file.path,
         props.mode,
-        JSON.stringify(countsIn(props.file, props.mode)),
-        props.file.staged,
-        props.file.unstaged,
-      ]
-      void key
-      const range = props.range
+        props.ignoreWhitespace ? "w" : "",
+        currentCounts.added,
+        currentCounts.deleted,
+        props.file.staged ?? "",
+        props.file.unstaged ?? "",
+        range?.from ?? "",
+        range?.to ?? "",
+      ].join("\n")
+      const cached = getLru(diffCache, cacheKey)
+      if (cached) {
+        setDiff((prev) =>
+          prev && prev.patch === cached.patch && prev.binary === cached.binary && prev.tooLarge === cached.tooLarge
+            ? prev
+            : cached,
+        )
+        setFailed(undefined)
+      }
       const rpc = deps.rpc()
-      if (!rpc || !near() || (props.mode === "range" && !range)) return
+      if (!rpc || !near() || gated() || (props.mode === "range" && !range)) return
       let cancelled = false
-      onCleanup(() => (cancelled = true))
-      rpc
-        .gitFileDiff({
-          directory: props.directory,
-          path: props.file.path,
-          ...(props.file.oldPath ? { oldPath: props.file.oldPath } : {}),
-          mode: props.mode,
-          untracked: props.file.unstaged === "?" && (props.mode === "unstaged" || props.mode === "all"),
-          ...(props.mode === "range" && range ? range : {}),
-        })
-        .then((result) => {
+      const unqueue = scheduleDiffFetch(async () => {
+        if (cancelled) return
+        try {
+          const result = await rpc.gitFileDiff({
+            directory: props.directory,
+            path: props.file.path,
+            ...(props.file.oldPath ? { oldPath: props.file.oldPath } : {}),
+            mode: props.mode,
+            untracked: props.file.unstaged === "?" && (props.mode === "unstaged" || props.mode === "all"),
+            ignoreWhitespace: props.ignoreWhitespace,
+            ...(props.mode === "range" && range ? range : {}),
+          })
           if (cancelled) return
-          setDiff(result as FileDiff)
+          const next = result as FileDiff
+          putLru(diffCache, cacheKey, next, DIFF_CACHE_MAX)
+          setDiff((prev) =>
+            prev && prev.patch === next.patch && prev.binary === next.binary && prev.tooLarge === next.tooLarge
+              ? prev
+              : next,
+          )
           setFailed(undefined)
-        })
-        .catch((cause: unknown) => !cancelled && setFailed(cause instanceof Error ? cause.message : String(cause)))
+        } catch (cause: unknown) {
+          if (!cancelled) setFailed(cause instanceof Error ? cause.message : String(cause))
+        }
+      })
+      onCleanup(() => {
+        cancelled = true
+        unqueue()
+      })
     })
 
     const lines = createMemo(() => parsePatch(diff()?.patch ?? ""))
-    const blocks = createMemo(() => blocksOf(lines()))
+    const blocks = createMemo(() => blocksOf(lines(), props.contextLines))
+    const inline = createMemo(() => inlineDiffsOf(lines()))
+    const moved = createMemo(() => movedBlocksOf(lines()))
+    const blended = createMemo(() => blendedPairsOf(lines(), moved()))
+    const scopes = createMemo(() => scopesOf(lines()))
+    const srLabels = {
+      add: ctx.t("changes.sr.added"),
+      del: ctx.t("changes.sr.removed"),
+      blended: ctx.t("changes.sr.modified"),
+      moved: ctx.t("changes.sr.moved"),
+    }
+    const srLabelOf = (kind: DiffLine["kind"] | "blended" | undefined, moved: boolean) => {
+      if (moved) return srLabels.moved
+      return kind === "add" || kind === "del" || kind === "blended" ? srLabels[kind] : undefined
+    }
+    // Skip syntax highlighting only when no grammar exists or lines look minified; windowed highlighting handles long files.
+    const skipHl = createMemo(() => {
+      if (!languageOf(props.file.path)) return true
+      const all = lines()
+      if (all.length === 0) return true
+      for (const line of all) if (line.text.length > 2_000) return true
+      return false
+    })
+
     createEffect(() => {
       void blocks()
-      setOpen({})
+      setOpen(reconcile({}))
       props.onResetSelect()
     })
-
-    // Old and new versions are highlighted as whole texts, then each diff line takes its version's line.
-    const html = createMemo(() => {
-      const language = languageOf(props.file.path)
-      const all = lines()
-      const oldLines = all.filter((line) => line.kind !== "add")
-      const newLines = all.filter((line) => line.kind !== "del")
-      const oldHtml = highlightLines(
-        oldLines.map((line) => line.text),
-        language,
-      )
-      const newHtml = highlightLines(
-        newLines.map((line) => line.text),
-        language,
-      )
-      const result: string[] = []
-      let oldIndex = 0
-      let newIndex = 0
-      for (const line of all) {
-        if (line.kind === "del") result.push(oldHtml[oldIndex++] ?? "")
-        else {
-          result.push(newHtml[newIndex++] ?? "")
-          if (line.kind === "context") oldIndex++
-        }
-      }
-      return result
+    createEffect(() => {
+      if (!props.showAllLines) setOpen(reconcile({}))
     })
 
-    const counts = () => countsIn(props.file, props.mode)
+    // Partial staging only applies to modified tracked files without `-w` (whitespace-ignored patches don't match real file bytes).
+    const partialCaps = createMemo((): { stage?: "stage" | "unstage"; discard: boolean } => {
+      if (props.mode === "range" || props.ignoreWhitespace) return { discard: false }
+      if (props.mode === "unstaged") {
+        return props.file.unstaged === "M" ? { stage: "stage", discard: true } : { discard: false }
+      }
+      if (props.mode === "staged")
+        return props.file.staged === "M" ? { stage: "unstage", discard: false } : { discard: false }
+      if (!props.file.staged && props.file.unstaged === "M") return { stage: "stage", discard: true }
+      if (props.file.staged === "M" && !props.file.unstaged) return { stage: "unstage", discard: false }
+      return { discard: false }
+    })
 
-    const isSelected = (index: number) => {
-      const sel = props.selection()
-      if (!sel) return false
-      return index >= Math.min(sel.anchor, sel.focus) && index <= Math.max(sel.anchor, sel.focus)
+    // Contiguous changed-line hunks, indexed by line index so rows carry hunk ownership for floating hover icons.
+    const hunksByLine = createMemo(() => {
+      const all = lines()
+      const map = new Map<number, HunkMeta>()
+      let id = 0
+      let i = 0
+      while (i < all.length) {
+        if (all[i].kind === "context") {
+          i++
+          continue
+        }
+        const from = i
+        while (i < all.length && all[i].kind !== "context") i++
+        const meta: HunkMeta = { id: id++, from, to: i }
+        for (let k = from; k < i; k++) map.set(k, meta)
+      }
+      return map
+    })
+
+    // Flat row list covering lines, blended edits, split pairs, gap bars, and the inline selection bar so virtualization stays O(visible).
+    const rows = createMemo(() => {
+      const all = lines()
+      const hunkMap = hunksByLine()
+      const blendMap = props.layout === "unified" ? blended() : undefined
+      const sel = !props.dragging() ? props.selection() : undefined
+      const selHi = sel ? Math.max(sel.anchor, sel.focus) : -1
+      const seenHunks = new Set<number>()
+      const items: RenderRow[] = []
+      let y = 0
+      const maybeSelBar = (lastIdx: number, alsoIdx?: number) => {
+        if (selHi !== -1 && (lastIdx === selHi || (alsoIdx !== undefined && alsoIdx === selHi))) {
+          items.push({ kind: "selbar", top: y, height: SELBAR_HEIGHT })
+          y += SELBAR_HEIGHT
+        }
+      }
+      const pushRun = (from: number, to: number) => {
+        if (from >= to) return
+        if (props.layout === "split") {
+          for (const pair of splitRowsOf(all, from, to)) {
+            const hunk = (pair.left && hunkMap.get(pair.left.index)) ?? (pair.right && hunkMap.get(pair.right.index))
+            let hunkFirst: HunkMeta | undefined
+            if (hunk && !seenHunks.has(hunk.id)) {
+              seenHunks.add(hunk.id)
+              hunkFirst = hunk
+            }
+            items.push({
+              kind: "split",
+              left: pair.left,
+              right: pair.right,
+              hunkId: hunk?.id,
+              hunkFirst,
+              top: y,
+              height: LINE_HEIGHT,
+            })
+            y += LINE_HEIGHT
+            if (
+              selHi !== -1 &&
+              ((pair.left && pair.left.index === selHi) || (pair.right && pair.right.index === selHi))
+            ) {
+              items.push({ kind: "selbar", top: y, height: SELBAR_HEIGHT })
+              y += SELBAR_HEIGHT
+            }
+          }
+          return
+        }
+        for (let index = from; index < to; index++) {
+          const pair = blendMap?.get(index)
+          if (pair && pair.addIndex < to) {
+            const hunk = hunkMap.get(index)
+            let hunkFirst: HunkMeta | undefined
+            if (hunk && !seenHunks.has(hunk.id)) {
+              seenHunks.add(hunk.id)
+              hunkFirst = hunk
+            }
+            items.push({
+              kind: "blended",
+              delIndex: pair.delIndex,
+              addIndex: pair.addIndex,
+              hunkId: hunk?.id,
+              hunkFirst,
+              top: y,
+              height: LINE_HEIGHT,
+            })
+            y += LINE_HEIGHT
+            maybeSelBar(pair.addIndex, pair.delIndex)
+            index = pair.addIndex
+            continue
+          }
+          const hunk = hunkMap.get(index)
+          let hunkFirst: HunkMeta | undefined
+          if (hunk && !seenHunks.has(hunk.id)) {
+            seenHunks.add(hunk.id)
+            hunkFirst = hunk
+          }
+          items.push({ kind: "line", index, hunkId: hunk?.id, hunkFirst, top: y, height: LINE_HEIGHT })
+          y += LINE_HEIGHT
+          maybeSelBar(index)
+        }
+      }
+      for (const block of blocks()) {
+        if (block.kind === "lines") {
+          pushRun(block.from, block.to)
+          continue
+        }
+        if (props.showAllLines) {
+          pushRun(block.from, block.to)
+          continue
+        }
+        const state = open[block.id]
+        if (state === "all") {
+          pushRun(block.from, block.to)
+          continue
+        }
+        const top = state?.top ?? 0
+        const bottom = state?.bottom ?? 0
+        const hidden = block.to - block.from - top - bottom
+        pushRun(block.from, block.from + top)
+        if (hidden > 0) {
+          items.push({ kind: "gap", block, hidden, top: y, height: GAP_HEIGHT })
+          y += GAP_HEIGHT
+        }
+        pushRun(block.to - bottom, block.to)
+      }
+      return { items, totalHeight: y }
+    })
+
+    // Report downsampled change positions to the panel's canvas minimap rail.
+    onCleanup(() => props.onMarks([]))
+    createEffect(() => {
+      const { items, totalHeight } = rows()
+      const all = lines()
+      const movedMap = moved()
+      if (totalHeight <= 0 || items.length === 0) {
+        props.onMarks([])
+        return
+      }
+      const raw: MinimapMark[] = []
+      const step = Math.max(1, Math.floor(items.length / 180))
+      for (let i = 0; i < items.length; i += step) {
+        const row = items[i]
+        let kind: MinimapMark["kind"] | undefined
+        if (row.kind === "blended") kind = "b"
+        else if (row.kind === "line") {
+          if (movedMap.has(row.index)) kind = "m"
+          else if (all[row.index]?.kind === "add") kind = "a"
+          else if (all[row.index]?.kind === "del") kind = "d"
+        } else if (row.kind === "split") {
+          if ((row.left && movedMap.has(row.left.index)) || (row.right && movedMap.has(row.right.index))) kind = "m"
+          else if (row.right?.line.kind === "add") kind = "a"
+          else if (row.left?.line.kind === "del") kind = "d"
+        }
+        if (kind) raw.push({ ratio: row.top / totalHeight, kind })
+      }
+      props.onMarks(raw)
+    })
+
+    const virtualized = () => !props.wrap && rows().items.length > VIRTUALIZE_THRESHOLD
+    const wrapChunked = () => props.wrap && rows().items.length > VIRTUALIZE_THRESHOLD
+    const [windowRange, setWindowRange] = createSignal<{ start: number; end: number }>({ start: 0, end: 0 })
+    const [bodyEl, setBodyEl] = createSignal<HTMLDivElement>()
+    const [linesEl, setLinesEl] = createSignal<HTMLDivElement>()
+    const gutterStyle = createMemo(() => {
+      let max = 0
+      for (const line of lines()) max = Math.max(max, line.old ?? 0, line.new ?? 0)
+      const digits = String(max).length
+      const digit = digitWidthOf(linesEl())
+      return {
+        "--wcp-gw": `${Math.max(40, Math.ceil(digits * digit + 20))}px`,
+        "--wcp-gw-split": `${Math.max(40, Math.ceil(digits * digit + 12))}px`,
+      }
+    })
+
+    const measureWindow = () => {
+      const { items, totalHeight } = rows()
+      if (!virtualized()) {
+        setWindowRange((prev) =>
+          prev.start === 0 && prev.end === items.length ? prev : { start: 0, end: items.length },
+        )
+        return
+      }
+      const root = props.root
+      const body = bodyEl()
+      const vp = props.viewport()
+      if (!root || !body || vp.height === 0) {
+        const end = Math.min(items.length, 100)
+        setWindowRange((prev) => (prev.start === 0 && prev.end === end ? prev : { start: 0, end }))
+        return
+      }
+      const relTop =
+        body.offsetParent === root
+          ? body.offsetTop - vp.top
+          : body.getBoundingClientRect().top - root.getBoundingClientRect().top
+      const viewStart = Math.max(0, -relTop - OVERSCAN_PX)
+      const viewEnd = Math.min(totalHeight, -relTop + vp.height + OVERSCAN_PX)
+      if (viewEnd <= 0 || viewStart >= totalHeight) {
+        setWindowRange((prev) => (prev.start === 0 && prev.end === 0 ? prev : { start: 0, end: 0 }))
+        return
+      }
+      const start = findRowStart(items, viewStart)
+      const end = findRowEnd(items, viewEnd)
+      setWindowRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
     }
 
-    const Line = (lineProps: { index: number }) => {
-      const line = () => lines()[lineProps.index]
+    createEffect(() => {
+      void rows()
+      void props.wrap
+      void bodyEl()
+      if (virtualized()) void props.viewport()
+      measureWindow()
+    })
+
+    const visibleRows = createMemo(() => {
+      const { items } = rows()
+      if (!virtualized()) return items
+      const { start, end } = windowRange()
+      return items.slice(start, end)
+    })
+
+    const topSpacer = () => {
+      if (!virtualized()) return 0
+      const { items } = rows()
+      const { start } = windowRange()
+      return start > 0 && start < items.length ? items[start].top : 0
+    }
+
+    const bottomSpacer = () => {
+      if (!virtualized()) return 0
+      const { items, totalHeight } = rows()
+      const { start, end } = windowRange()
+      if (start === end) return totalHeight
+      if (end >= items.length) return 0
+      const last = items[end - 1]
+      return Math.max(0, totalHeight - (last.top + last.height))
+    }
+
+    const wrapChunks = createMemo(() => {
+      const items = rows().items
+      const chunks: RenderRow[][] = []
+      for (let i = 0; i < items.length; i += WRAP_CHUNK_SIZE) chunks.push(items.slice(i, i + WRAP_CHUNK_SIZE))
+      return chunks
+    })
+
+    // Highlight asynchronously off the initial paint frame; big files only highlight the visible line window on demand.
+    const [highlighted, setHighlighted] = createStore<Record<number, string>>({})
+    const [highlightedBlended, setHighlightedBlended] = createStore<Record<number, string>>({})
+    createEffect(() => {
+      const patch = diff()?.patch ?? ""
+      const path = props.file.path
+      const all = lines()
+      if (!patch || all.length === 0 || skipHl()) {
+        setHighlighted(reconcile({}))
+        setHighlightedBlended(reconcile({}))
+        return
+      }
+      const cache = getHighlightCache(patchKey(path, patch))
+      if (cache.lines.size === 0) {
+        setHighlighted(reconcile({}))
+        setHighlightedBlended(reconcile({}))
+      } else {
+        const seededLines: Record<number, string> = {}
+        for (const [index, value] of cache.lines) seededLines[index] = value
+        const seededBlended: Record<number, string> = {}
+        for (const [index, value] of cache.blended) seededBlended[index] = value
+        setHighlighted(reconcile(seededLines))
+        setHighlightedBlended(reconcile(seededBlended))
+      }
+    })
+
+    createEffect(() => {
+      const patch = diff()?.patch ?? ""
+      const path = props.file.path
+      const language = languageOf(path)
+      const all = lines()
+      const visible = visibleRows()
+      if (!patch || !language || all.length === 0 || visible.length === 0 || skipHl()) return
+      const cache = getHighlightCache(patchKey(path, patch))
+      const ranges: [number, number][] = []
+      if (all.length <= WHOLE_FILE_HL_LIMIT) {
+        ranges.push([0, all.length])
+      } else {
+        // Group visible lines into contiguous runs so collapsed gaps between hunks are never highlighted.
+        const indices: number[] = []
+        for (const row of visible) {
+          if (row.kind === "line") indices.push(row.index)
+          else if (row.kind === "blended") {
+            indices.push(row.delIndex, row.addIndex)
+          } else if (row.kind === "split") {
+            if (row.left) indices.push(row.left.index)
+            if (row.right) indices.push(row.right.index)
+          }
+        }
+        if (indices.length === 0) return
+        indices.sort((a, b) => a - b)
+        let runStart = Math.max(0, indices[0] - WINDOW_HL_PAD)
+        let runEnd = Math.min(all.length, indices[0] + 1 + WINDOW_HL_PAD)
+        for (let k = 1; k < indices.length; k++) {
+          const nextStart = Math.max(0, indices[k] - WINDOW_HL_PAD)
+          const nextEnd = Math.min(all.length, indices[k] + 1 + WINDOW_HL_PAD)
+          if (nextStart <= runEnd) runEnd = Math.max(runEnd, nextEnd)
+          else {
+            ranges.push([runStart, runEnd])
+            runStart = nextStart
+            runEnd = nextEnd
+          }
+        }
+        ranges.push([runStart, runEnd])
+      }
+      const missingRanges = ranges.filter(([lo, hi]) => {
+        for (let i = lo; i < hi; i++) if (!cache.lines.has(i)) return true
+        return false
+      })
+      if (missingRanges.length === 0) return
+      const currentInline = inline()
+      const currentBlended = blended()
+      // Highlight immediately on first paint; debounce slightly once already painted so fast scroll skips blur frames.
+      const delay = cache.lines.size === 0 ? 0 : SCROLL_HL_DEBOUNCE_MS
+      const timer = setTimeout(() => {
+        batch(() => {
+          for (const [lo, hi] of missingRanges) {
+            const slice = highlightDiffSlice(all, lo, hi, language, currentInline, currentBlended)
+            for (const [index, value] of slice.lines) {
+              cache.lines.set(index, value)
+              setHighlighted(index, value)
+            }
+            for (const [index, value] of slice.blended) {
+              cache.blended.set(index, value)
+              setHighlightedBlended(index, value)
+            }
+          }
+        })
+      }, delay)
+      onCleanup(() => clearTimeout(timer))
+    })
+
+    const htmlOf = (index: number) => {
+      const ready = highlighted[index]
+      if (ready !== undefined) return ready
+      const line = lines()[index]
+      return line ? plainDiffLine(line, inline().get(index)) : " "
+    }
+
+    const blendedHtmlOf = (delIndex: number, addIndex: number) => {
+      const ready = highlightedBlended[delIndex]
+      if (ready !== undefined) return ready
+      const pair = blended().get(delIndex)
+      const oldLine = lines()[delIndex]
+      const newLine = lines()[addIndex]
+      if (!pair || !oldLine || !newLine) return htmlOf(addIndex)
+      return plainBlendedLine(oldLine.text, newLine.text, pair.ops)
+    }
+
+    // Apply gutter selection directly to mounted DOM rows so dragging never triggers per-line reactive fan-out.
+    createEffect(() => {
+      const sel = props.selection()
+      void visibleRows()
+      void props.layout
+      void props.wrap
+      const container = linesEl()
+      if (!container) return
+      const lo = sel ? Math.min(sel.anchor, sel.focus) : -1
+      const hi = sel ? Math.max(sel.anchor, sel.focus) : -1
+      for (const el of container.querySelectorAll<HTMLElement>("[data-idx]")) {
+        const idx = Number(el.dataset.idx)
+        const fromIdx = el.dataset.idxFrom !== undefined ? Number(el.dataset.idxFrom) : idx
+        const on = sel !== undefined && ((idx >= lo && idx <= hi) || (fromIdx >= lo && fromIdx <= hi))
+        if (on) el.setAttribute("data-selected", "")
+        else el.removeAttribute("data-selected")
+      }
+    })
+
+    const jumpToLine = (targetIndex: number) => {
+      const root = props.root
+      const body = bodyEl()
+      if (!root || !body) return
+      const findRow = () =>
+        rows().items.find(
+          (item) =>
+            (item.kind === "line" && item.index === targetIndex) ||
+            (item.kind === "blended" && (item.delIndex === targetIndex || item.addIndex === targetIndex)) ||
+            (item.kind === "split" && (item.left?.index === targetIndex || item.right?.index === targetIndex)),
+        )
+      let row = findRow()
+      if (!row) {
+        // The target sits in a collapsed gap: reveal from the target down to the end of the gap, then jump.
+        const gap = blocks().find(
+          (block) => block.kind === "gap" && targetIndex >= block.from && targetIndex < block.to,
+        )
+        if (!gap || gap.kind !== "gap") return
+        const state = open[gap.id]
+        if (state === "all") return
+        const current = state ?? { top: 0, bottom: 0 }
+        setOpen(gap.id, { ...current, bottom: Math.max(current.bottom, gap.to - targetIndex) })
+        row = findRow()
+        if (!row) return
+      }
+      const top =
+        body.offsetParent === root
+          ? body.offsetTop + row.top
+          : root.scrollTop + body.getBoundingClientRect().top - root.getBoundingClientRect().top + row.top
+      const reduced = prefersReducedMotion()
+      root.scrollTo({
+        top: Math.max(0, top - FILE_HEAD_HEIGHT - STICKY_SCOPE_HEIGHT - 8),
+        behavior: reduced ? "auto" : "smooth",
+      })
+      setTimeout(
+        () => {
+          const el = linesEl()?.querySelector<HTMLElement>(`[data-idx="${targetIndex}"]`)
+          if (!el) return
+          el.classList.remove("wcp-flash")
+          void el.offsetWidth
+          el.classList.add("wcp-flash")
+          setTimeout(() => el.classList.remove("wcp-flash"), FLASH_MS)
+        },
+        reduced ? 0 : 220,
+      )
+    }
+
+    // Pins the enclosing declarations under the file header once their own lines have scrolled out of view.
+    const stickyScope = createMemo(
+      (): readonly ScopeRef[] | undefined => {
+        const vp = props.viewport()
+        const root = props.root
+        const body = bodyEl()
+        const container = linesEl()
+        if (!root || !body || !container || vp.height === 0 || gated()) return undefined
+        const rootRect = root.getBoundingClientRect()
+        const probeY = rootRect.top + FILE_HEAD_HEIGHT + STICKY_SCOPE_HEIGHT + 2
+        const bodyRect = body.getBoundingClientRect()
+        if (bodyRect.top >= rootRect.top + FILE_HEAD_HEIGHT || bodyRect.bottom <= probeY + LINE_HEIGHT) return undefined
+        // Probe both halves: in split view one side of a row can be an empty cell without a line index.
+        let row: HTMLElement | null | undefined
+        for (const ratio of [0.25, 0.75]) {
+          row = document
+            .elementFromPoint(rootRect.left + rootRect.width * ratio, probeY)
+            ?.closest<HTMLElement>("[data-idx]")
+          if (row && container.contains(row)) break
+          row = undefined
+        }
+        if (!row) return undefined
+        const index = Number(row.dataset.idx)
+        if (Number.isNaN(index)) return undefined
+        const chain = (scopes()[index] ?? []).filter((scope) => scope.index < index)
+        return chain.length > 0 ? chain : undefined
+      },
+      undefined,
+      { equals: (a, b) => a === b || (!!a && !!b && a.length === b.length && a.every((scope, i) => scope === b[i])) },
+    )
+    const shortScope = (text: string) =>
+      text
+        .replace(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?/, "")
+        .replace(/^(?:class|interface|struct|trait|impl|enum|mod|namespace|function\*?|def|fn|func)\s+/, "")
+        .replace(/\(.*$/, "()")
+
+    const [hoveredHunk, setHoveredHunk] = createSignal(-1)
+    const [commentDraft, setCommentDraft] = createSignal("")
+    // Whom the open composer writes to: the session's agent, or GitHub as a PR review comment.
+    const [composeFor, setComposeFor] = createSignal<"agent" | "pr">("agent")
+    const [posting, setPosting] = createSignal(false)
+    createEffect(() => {
+      if (!props.commentOpen()) setCommentDraft("")
+    })
+
+    const onLinesPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || !(event.target instanceof Element)) return
+      const num = event.target.closest(".wcp-num")
+      if (!num) return
+      const row = num.closest<HTMLElement>("[data-idx]")
+      if (!row) return
+      const idx = Number(row.dataset.idx)
+      if (Number.isNaN(idx)) return
+      const fromIdx = row.dataset.idxFrom !== undefined ? Number(row.dataset.idxFrom) : undefined
+      event.preventDefault()
+      props.onStartSelect(
+        idx,
+        lines(),
+        event.shiftKey,
+        fromIdx !== undefined && !Number.isNaN(fromIdx) ? fromIdx : undefined,
+      )
+    }
+
+    const onLinesPointerMove = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return
+      const hunkEl = event.target.closest<HTMLElement>("[data-hunk]")
+      const nextHunk = hunkEl ? Number(hunkEl.dataset.hunk) : -1
+      setHoveredHunk(Number.isNaN(nextHunk) ? -1 : nextHunk)
+      if ((event.buttons & 1) === 0) return
+      const row = event.target.closest<HTMLElement>("[data-idx]")
+      if (!row) return
+      const idx = Number(row.dataset.idx)
+      if (!Number.isNaN(idx)) props.onExtendSelect(idx, lines())
+    }
+
+    const runHunkAction = (
+      indices: ReadonlySet<number>,
+      target: "stage" | "unstage" | "discard",
+      rangeLabel?: string,
+    ) => {
+      const direction = target === "stage" ? "forward" : "reverse"
+      const patch = buildPartialPatch(props.file.path, lines(), indices, direction)
+      if (!patch) return
+      const file = basename(props.file.path)
+      if (target === "discard") {
+        const title = rangeLabel
+          ? ctx.t("changes.discardLinesTitle", { range: rangeLabel, file })
+          : ctx.t("changes.discardHunkTitle", { file })
+        props.onApplyPatch(patch, "discard", title)
+        return
+      }
+      const title = rangeLabel
+        ? ctx.t(target === "stage" ? "changes.stagedLines" : "changes.unstagedLines", { range: rangeLabel })
+        : ctx.t(target === "stage" ? "changes.stagedHunk" : "changes.unstagedHunk")
+      props.onApplyPatch(patch, target, title, target === "stage" ? "unstage" : "stage")
+    }
+
+    const stageIconSvg = (unstage: boolean) =>
+      unstage ? (
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      ) : (
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      )
+
+    const discardIconSvg = () => (
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path
+          d="M5.5 3.5L2.5 6.5L5.5 9.5M3 6.5h6.25a3.25 3.25 0 1 1 0 6.5H7"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    )
+
+    const renderHunkActions = (hunk: HunkMeta) => {
+      const caps = partialCaps()
+      if (!caps.stage && !caps.discard) return null
+      const indices = () => {
+        const set = new Set<number>()
+        for (let i = hunk.from; i < hunk.to; i++) set.add(i)
+        return set
+      }
       return (
         <div
-          class="wcp-line"
-          data-kind={line().kind}
-          data-selected={isSelected(lineProps.index) ? "" : undefined}
-          onPointerEnter={() => props.onExtendSelect(lineProps.index, lines())}
+          class="wcp-hunk-actions"
+          data-visible={hoveredHunk() === hunk.id ? "" : undefined}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
         >
-          <span
-            class="wcp-num"
-            onPointerDown={(event) => {
-              if (event.button !== 0) return
-              event.preventDefault()
-              props.onStartSelect(lineProps.index, lines(), event.shiftKey)
-            }}
-          >
-            {line().kind === "del" ? line().old : line().new}
-          </span>
-          <span class="wcp-code" innerHTML={html()[lineProps.index] || " "} />
+          <Show when={caps.stage}>
+            {(target) => (
+              <ui.Tooltip value={ctx.t(target() === "stage" ? "changes.stageHunk" : "changes.unstageHunk")}>
+                <button
+                  type="button"
+                  class="wcp-hunk-btn wcp-hunk-stage"
+                  aria-label={ctx.t(target() === "stage" ? "changes.stageHunk" : "changes.unstageHunk")}
+                  onClick={() => runHunkAction(indices(), target())}
+                >
+                  {stageIconSvg(target() === "unstage")}
+                </button>
+              </ui.Tooltip>
+            )}
+          </Show>
+          <Show when={caps.discard}>
+            <ui.Tooltip value={ctx.t("changes.discardHunk")}>
+              <button
+                type="button"
+                class="wcp-hunk-btn wcp-hunk-discard"
+                aria-label={ctx.t("changes.discardHunk")}
+                onClick={() => runHunkAction(indices(), "discard")}
+              >
+                {discardIconSvg()}
+              </button>
+            </ui.Tooltip>
+          </Show>
         </div>
       )
     }
 
-    const Gap = (gapProps: { block: Extract<Block, { kind: "gap" }> }) => {
-      const state = () => open[gapProps.block.id]
-      const shown = () => {
-        const value = state()
-        if (value === "all") return { top: gapProps.block.to - gapProps.block.from, bottom: 0 }
-        return value ?? { top: 0, bottom: 0 }
+    const renderSelBar = () => {
+      const sel = props.selection()
+      if (!sel) return null
+      const all = lines()
+      const from = Math.min(sel.anchor, sel.focus)
+      const to = Math.max(sel.anchor, sel.focus)
+      const picked = all.slice(from, to + 1)
+      const numOf = (line: DiffLine | undefined) => (line ? (line.kind === "del" ? line.old : line.new) : undefined)
+      const isBlendedSingle = picked.length === 2 && picked[0].kind === "del" && picked[1].kind === "add"
+      const start = isBlendedSingle ? picked[1].new : numOf(picked[0])
+      const end = numOf(picked[picked.length - 1])
+      const rangeLabel =
+        start !== undefined && end !== undefined
+          ? start === end
+            ? `L${start}`
+            : `L${start}–${end}`
+          : `${picked.length}L`
+      const targetLabel = `${basename(props.file.path)}:${rangeLabel}`
+      const caps = partialCaps()
+      const changedIndices = new Set<number>()
+      for (let i = from; i <= to; i++) {
+        if (all[i] && all[i].kind !== "context") changedIndices.add(i)
       }
-      const hidden = () => gapProps.block.to - gapProps.block.from - shown().top - shown().bottom
-      const range = (from: number, to: number) =>
-        Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index)
-      const grow = (side: "top" | "bottom") => {
-        const current = shown()
-        const add = Math.min(EXPAND_STEP, hidden())
-        setOpen(
-          gapProps.block.id,
-          side === "top" ? { ...current, top: current.top + add } : { ...current, bottom: current.bottom + add },
+      const canPartial = changedIndices.size > 0 && (!!caps.stage || caps.discard)
+      // Worked out from this diff alone (no GitHub request): undefined when GitHub wouldn't take these lines.
+      const prPosition = props.prComment() && !props.ignoreWhitespace ? prCommentPosition(all, from, to) : undefined
+      // Stays a GitHub composer even if the PR stops matching meanwhile; posting is then disabled rather than the text
+      // going to the agent instead.
+      const toPr = () => composeFor() === "pr"
+      const submitComment = async () => {
+        const text = commentDraft().trim()
+        if (!text) return
+        if (!toPr()) return props.onComment(text)
+        if (!prPosition || posting()) return
+        setPosting(true)
+        try {
+          await props.onPrComment(text, prPosition)
+        } finally {
+          setPosting(false)
+        }
+      }
+      const openComposer = (target: "agent" | "pr") => {
+        setComposeFor(target)
+        props.setCommentOpen(true)
+      }
+      return (
+        <div
+          class="wcp-sel-bar-row"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Show
+            when={props.commentOpen()}
+            fallback={
+              <div class="wcp-sel-pill">
+                <span class="wcp-sel-tag">{targetLabel}</span>
+                <ui.Tooltip value={ctx.t("changes.commentHint")}>
+                  <button
+                    type="button"
+                    class="wcp-sel-btn wcp-sel-primary"
+                    disabled={!props.canChat()}
+                    onClick={() => openComposer("agent")}
+                  >
+                    {ctx.t("changes.comment")}
+                  </button>
+                </ui.Tooltip>
+                <Show when={props.prComment()}>
+                  {(pr) => (
+                    <ui.Tooltip
+                      value={
+                        prPosition
+                          ? ctx.t("changes.prCommentHint", { number: pr().number })
+                          : ctx.t("changes.prCommentOutside")
+                      }
+                    >
+                      {/* A disabled button gets no pointer events, so the wrapper keeps the tooltip explaining why. */}
+                      <span class="wcp-sel-btn-wrap">
+                        <button
+                          type="button"
+                          class="wcp-sel-btn wcp-sel-pr"
+                          disabled={!prPosition}
+                          onClick={() => openComposer("pr")}
+                        >
+                          <ui.Icon name={deps.icons.pr} size="small" />
+                          {ctx.t("changes.prComment", { number: pr().number })}
+                        </button>
+                      </span>
+                    </ui.Tooltip>
+                  )}
+                </Show>
+                <button type="button" class="wcp-sel-btn" disabled={!props.canChat()} onClick={props.onExplain}>
+                  {ctx.t("changes.explain")}
+                </button>
+                <button type="button" class="wcp-sel-btn" disabled={!props.canChat()} onClick={props.onAttach}>
+                  {ctx.t("changes.attach")}
+                </button>
+                <button type="button" class="wcp-sel-btn" onClick={props.onCopy}>
+                  {ctx.t("changes.copy")}
+                </button>
+                <Show when={canPartial}>
+                  <span class="wcp-sel-sep" />
+                  <Show when={caps.stage}>
+                    {(target) => (
+                      <ui.Tooltip value={ctx.t(target() === "stage" ? "changes.stageLines" : "changes.unstageLines")}>
+                        <button
+                          type="button"
+                          class="wcp-sel-btn wcp-sel-icon wcp-hunk-stage"
+                          aria-label={ctx.t(target() === "stage" ? "changes.stageLines" : "changes.unstageLines")}
+                          onClick={() => runHunkAction(changedIndices, target(), rangeLabel)}
+                        >
+                          {stageIconSvg(target() === "unstage")}
+                        </button>
+                      </ui.Tooltip>
+                    )}
+                  </Show>
+                  <Show when={caps.discard}>
+                    <ui.Tooltip value={ctx.t("changes.discardLines")}>
+                      <button
+                        type="button"
+                        class="wcp-sel-btn wcp-sel-icon wcp-hunk-discard"
+                        aria-label={ctx.t("changes.discardLines")}
+                        onClick={() => runHunkAction(changedIndices, "discard", rangeLabel)}
+                      >
+                        {discardIconSvg()}
+                      </button>
+                    </ui.Tooltip>
+                  </Show>
+                </Show>
+              </div>
+            }
+          >
+            <div class="wcp-inline-comment" data-target={toPr() ? "pr" : "agent"}>
+              <Show when={toPr()}>
+                <div class="wcp-inline-head">
+                  <ui.Icon name={deps.icons.pr} size="small" />
+                  <span class="wcp-inline-head-title">
+                    {ctx.t("changes.prCommentTitle", { number: props.prComment()?.number ?? "" })}
+                  </span>
+                  <span class="wcp-inline-head-note">{ctx.t("changes.prVisible")}</span>
+                </div>
+              </Show>
+              <textarea
+                ref={(el) => queueMicrotask(() => el.focus())}
+                class="wcp-inline-input"
+                rows={2}
+                value={commentDraft()}
+                disabled={posting()}
+                placeholder={
+                  toPr()
+                    ? ctx.t("changes.prCommentPlaceholder")
+                    : ctx.t("changes.commentPlaceholder", { target: targetLabel })
+                }
+                onInput={(event) => setCommentDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    event.preventDefault()
+                    void submitComment()
+                  } else if (event.key === "Escape") {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    props.setCommentOpen(false)
+                  }
+                }}
+              />
+              <div class="wcp-inline-actions">
+                <span class="wcp-sel-tag">{targetLabel}</span>
+                <span class="wcp-inline-hint">
+                  {ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
+                    ? "⌘↵"
+                    : "Ctrl+Enter"}
+                </span>
+                <span class="wcp-spacer" />
+                <button type="button" class="wcp-sel-btn" onClick={() => props.setCommentOpen(false)}>
+                  {ctx.t("changes.cancel")}
+                </button>
+                <button
+                  type="button"
+                  class="wcp-sel-btn wcp-sel-primary"
+                  disabled={!commentDraft().trim() || (toPr() ? !prPosition || posting() : !props.canChat())}
+                  onClick={() => void submitComment()}
+                >
+                  {toPr() ? ctx.t(posting() ? "changes.prPosting" : "changes.prPost") : ctx.t("changes.send")}
+                </button>
+              </div>
+            </div>
+          </Show>
+        </div>
+      )
+    }
+
+    const growGap = (block: Extract<Block, { kind: "gap" }>, side: "top" | "bottom") => {
+      const state = open[block.id]
+      if (state === "all") return
+      const current = state ?? { top: 0, bottom: 0 }
+      const hidden = block.to - block.from - current.top - current.bottom
+      const add = Math.min(EXPAND_STEP, hidden)
+      setOpen(
+        block.id,
+        side === "top" ? { ...current, top: current.top + add } : { ...current, bottom: current.bottom + add },
+      )
+    }
+
+    const renderMovePill = (index: number) => {
+      const info = moved().get(index)
+      if (!info || !info.isFirst) return null
+      return (
+        <button
+          type="button"
+          class="wcp-move-pill"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            jumpToLine(info.targetIndex)
+          }}
+        >
+          {ctx.t(info.role === "from" ? "changes.movedTo" : "changes.movedFrom", { line: info.targetLine })}
+        </button>
+      )
+    }
+
+    const renderRow = (row: RenderRow) => {
+      if (row.kind === "selbar") return renderSelBar()
+      if (row.kind === "gap") {
+        return (
+          <div class="wcp-gap">
+            <span class="wcp-gap-arrows">
+              <button type="button" aria-label={ctx.t("changes.expandDown")} onClick={() => growGap(row.block, "top")}>
+                <ui.Icon name="chevron-down" size="small" />
+              </button>
+              <button type="button" aria-label={ctx.t("changes.expandUp")} onClick={() => growGap(row.block, "bottom")}>
+                <ui.Icon name="chevron-down" size="small" class="wcp-flip" />
+              </button>
+            </span>
+            <button type="button" class="wcp-gap-label" onClick={() => setOpen(row.block.id, "all")}>
+              <span class="wcp-gap-text">
+                {ctx.t("changes.unmodified", { count: row.hidden })}
+                <Show when={row.block.scope}>{(scope) => <span class="wcp-gap-scope"> · {scope()}</span>}</Show>
+              </span>
+            </button>
+          </div>
+        )
+      }
+      if (row.kind === "blended") {
+        const nextLine = lines()[row.addIndex]
+        return (
+          <div
+            class="wcp-line"
+            data-kind="blended"
+            data-idx={row.addIndex}
+            data-idx-from={row.delIndex}
+            data-hunk={row.hunkId}
+          >
+            <span class="wcp-num">
+              {nextLine.new}
+              <span class="wcp-sr">{srLabels.blended}</span>
+            </span>
+            <span class="wcp-code" innerHTML={blendedHtmlOf(row.delIndex, row.addIndex) || " "} />
+            {row.hunkFirst ? renderHunkActions(row.hunkFirst) : null}
+          </div>
+        )
+      }
+      if (row.kind === "line") {
+        const line = lines()[row.index]
+        const moveInfo = moved().get(row.index)
+        return (
+          <div
+            class="wcp-line"
+            data-kind={line.kind}
+            data-moved={moveInfo?.role}
+            data-idx={row.index}
+            data-hunk={row.hunkId}
+          >
+            <span class="wcp-num">
+              {line.kind === "del" ? line.old : line.new}
+              <Show when={srLabelOf(line.kind, !!moveInfo)}>{(label) => <span class="wcp-sr">{label()}</span>}</Show>
+            </span>
+            <span class="wcp-code" innerHTML={htmlOf(row.index) || " "} />
+            {renderMovePill(row.index)}
+            {row.hunkFirst ? renderHunkActions(row.hunkFirst) : null}
+          </div>
+        )
+      }
+      const cell = (side: "left" | "right", item?: { line: DiffLine; index: number }, hunkFirst?: HunkMeta) => {
+        const moveInfo = item ? moved().get(item.index) : undefined
+        return (
+          <div
+            class="wcp-line wcp-split-cell"
+            data-side={side}
+            data-kind={item?.line.kind ?? "empty"}
+            data-moved={moveInfo?.role}
+            data-idx={item ? item.index : undefined}
+            data-hunk={row.hunkId}
+          >
+            <span class="wcp-num">
+              {item ? (side === "left" ? item.line.old : item.line.new) : undefined}
+              <Show when={item && srLabelOf(item.line.kind, !!moveInfo)}>
+                {(label) => <span class="wcp-sr">{label()}</span>}
+              </Show>
+            </span>
+            <span class="wcp-code" innerHTML={item ? htmlOf(item.index) || " " : " "} />
+            {item ? renderMovePill(item.index) : null}
+            {hunkFirst ? renderHunkActions(hunkFirst) : null}
+          </div>
         )
       }
       return (
         <>
-          <For each={range(gapProps.block.from, gapProps.block.from + shown().top)}>
-            {(index) => <Line index={index} />}
-          </For>
-          <Show when={hidden() > 0}>
-            <div class="wcp-gap">
-              <span class="wcp-gap-arrows">
-                <button type="button" aria-label={ctx.t("changes.expandDown")} onClick={() => grow("top")}>
-                  <ui.Icon name="chevron-down" size="small" />
-                </button>
-                <button type="button" aria-label={ctx.t("changes.expandUp")} onClick={() => grow("bottom")}>
-                  <ui.Icon name="chevron-down" size="small" class="wcp-flip" />
-                </button>
-              </span>
-              <button type="button" class="wcp-gap-label" onClick={() => setOpen(gapProps.block.id, "all")}>
-                <span class="wcp-gap-text">{ctx.t("changes.unmodified", { count: hidden() })}</span>
-              </button>
-            </div>
-          </Show>
-          <For each={range(gapProps.block.to - shown().bottom, gapProps.block.to)}>
-            {(index) => <Line index={index} />}
-          </For>
+          {cell("left", row.left)}
+          {cell("right", row.right, row.hunkFirst)}
         </>
       )
     }
 
     return (
-      <div class="wcp-file-body" style={{ "--wcp-mono": ctx.appearance.font("mono") }}>
-        <Show when={near()} fallback={<div ref={placeholder} class="wcp-placeholder" />}>
-          <Show when={!failed()} fallback={<div class="wcp-empty">{failed()}</div>}>
-            <Show when={diff()} fallback={<div class="wcp-placeholder wcp-empty">{ctx.t("changes.loading")}</div>}>
-              {(value) => (
-                <Show
-                  when={!value().binary && !value().tooLarge}
-                  fallback={
-                    <div class="wcp-empty">{ctx.t(value().binary ? "changes.binary" : "changes.tooLarge")}</div>
-                  }
+      <>
+        <Show when={stickyScope()}>
+          {(chain) => {
+            const inner = () => chain()[chain().length - 1]
+            return (
+              <div class="wcp-sticky-scope-wrap">
+                <button
+                  type="button"
+                  class="wcp-sticky-scope"
+                  disabled={inner().index < 0}
+                  onClick={() => jumpToLine(inner().index)}
                 >
-                  <div class="wcp-lines">
-                    <For each={blocks()}>
-                      {(block) =>
-                        block.kind === "gap" ? (
-                          <Gap block={block} />
-                        ) : (
-                          <For each={Array.from({ length: block.to - block.from }, (_, index) => block.from + index)}>
-                            {(index) => <Line index={index} />}
-                          </For>
-                        )
-                      }
+                  <span class="wcp-sticky-scope-icon" aria-hidden="true">
+                    ƒ
+                  </span>
+                  <span class="wcp-sticky-scope-text">
+                    <For each={chain().slice(0, -1)}>
+                      {(parent) => (
+                        <>
+                          <span class="wcp-sticky-scope-parent">{shortScope(parent.text)}</span>
+                          <span class="wcp-sticky-scope-sep" aria-hidden="true">
+                            ›
+                          </span>
+                        </>
+                      )}
                     </For>
-                  </div>
+                    {inner().text}
+                  </span>
+                </button>
+              </div>
+            )
+          }}
+        </Show>
+        <div class="wcp-file-body" ref={setBodyEl}>
+          <Show when={near()} fallback={<div ref={placeholder} class="wcp-placeholder" />}>
+            <Show
+              when={!gated()}
+              fallback={
+                <div class="wcp-empty wcp-empty-inline">
+                  <span>{gateLabel()}</span>
+                  <button type="button" class="wcp-empty-action" onClick={() => setForced(true)}>
+                    {ctx.t("changes.showDiff")}
+                  </button>
+                </div>
+              }
+            >
+              <Show when={!failed()} fallback={<div class="wcp-empty">{failed()}</div>}>
+                <Show when={diff()} fallback={<div class="wcp-placeholder wcp-empty">{ctx.t("changes.loading")}</div>}>
+                  {(value) => (
+                    <Show
+                      when={!value().binary && !value().tooLarge}
+                      fallback={
+                        <div class="wcp-empty">{ctx.t(value().binary ? "changes.binary" : "changes.tooLarge")}</div>
+                      }
+                    >
+                      <Show
+                        when={lines().length > 0 || !props.ignoreWhitespace}
+                        fallback={
+                          <div class="wcp-empty wcp-empty-inline">
+                            <span>{ctx.t("changes.whitespaceOnly")}</span>
+                            <button
+                              type="button"
+                              class="wcp-empty-action"
+                              onClick={() => deps.prefs.setIgnoreWhitespace(false)}
+                            >
+                              {ctx.t("changes.showWhitespace")}
+                            </button>
+                          </div>
+                        }
+                      >
+                        <div
+                          class="wcp-lines"
+                          ref={setLinesEl}
+                          style={gutterStyle()}
+                          data-wrap={props.wrap ? "" : undefined}
+                          data-split={props.layout === "split" ? "" : undefined}
+                          data-cva={!virtualized() && !wrapChunked() && rows().items.length > 20 ? "" : undefined}
+                          onPointerDown={onLinesPointerDown}
+                          onPointerMove={onLinesPointerMove}
+                          onPointerLeave={() => setHoveredHunk(-1)}
+                        >
+                          <Show
+                            when={!wrapChunked()}
+                            fallback={
+                              <For each={wrapChunks()}>
+                                {(chunk) => (
+                                  <div class="wcp-wrap-chunk">
+                                    <For each={chunk}>{(row) => renderRow(row)}</For>
+                                  </div>
+                                )}
+                              </For>
+                            }
+                          >
+                            <Show when={topSpacer() > 0}>
+                              <div class="wcp-vspacer" style={{ height: `${topSpacer()}px` }} aria-hidden="true" />
+                            </Show>
+                            <For each={visibleRows()}>{(row) => renderRow(row)}</For>
+                            <Show when={bottomSpacer() > 0}>
+                              <div class="wcp-vspacer" style={{ height: `${bottomSpacer()}px` }} aria-hidden="true" />
+                            </Show>
+                          </Show>
+                        </div>
+                      </Show>
+                    </Show>
+                  )}
                 </Show>
-              )}
+              </Show>
             </Show>
           </Show>
-        </Show>
-      </div>
+        </div>
+      </>
     )
   }
 

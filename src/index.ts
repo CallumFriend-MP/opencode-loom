@@ -1,9 +1,36 @@
 import { execFile, spawn } from "node:child_process"
+import { realpath } from "node:fs/promises"
 import { isAbsolute } from "node:path"
 import { Plugin } from "@opencode/plugin"
-import { branchPullRequests, pullRequestDetails, pullRequests } from "./github"
-import { branchCommits, fileDiff, listChanges, rangeFiles, revert, stage, unstage } from "./changes"
-import { type DiffMode, type GitBranch, type GitResult, type GitState, Loom } from "./rpc"
+import {
+  approvePullRequest,
+  branchPullRequests,
+  commentPullRequest,
+  commentPullRequestLines,
+  markPullRequestReady,
+  pullRequestDetails,
+  pullRequests,
+  replyReviewThread,
+  repoOf,
+  resolveReviewThread,
+  reviewBranchName,
+  reviewPullRequest,
+  searchReviewPullRequests,
+} from "./github"
+import {
+  applyPatch,
+  branchCommits,
+  commitChanges,
+  commitPromptContext,
+  fileDiff,
+  listChanges,
+  rangeFiles,
+  revert,
+  stage,
+  unstage,
+} from "./changes"
+import { DEFAULT_COMMIT_INSTRUCTIONS } from "./prompts"
+import { type DiffMode, type GitBranch, type GitResult, type GitState, Loom, type ReviewCheckout } from "./rpc"
 
 const STATUS_TIMEOUT_MS = 10_000
 const NETWORK_TIMEOUT_MS = 5 * 60_000
@@ -180,9 +207,9 @@ export default Plugin.define({
       },
 
       gitCommits: (input, context) => {
-        const { directory } = input as { directory: string }
+        const { directory, base, baseSha } = input as { directory: string; base?: string; baseSha?: string }
         if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
-        return branchCommits(directory, context.signal)
+        return branchCommits(directory, context.signal, base, baseSha)
       },
 
       gitRangeFiles: async (input, context) => {
@@ -198,6 +225,7 @@ export default Plugin.define({
           oldPath?: string
           mode: DiffMode
           untracked: boolean
+          ignoreWhitespace?: boolean
           from?: string
           to?: string
         }
@@ -220,6 +248,58 @@ export default Plugin.define({
         return mutate(directory, () => revert(directory, tracked, untracked))
       },
 
+      gitApplyPatch: (input) => {
+        const { directory, patch, target } = input as {
+          directory: string
+          patch: string
+          target: "stage" | "unstage" | "discard"
+        }
+        return mutate(directory, () => applyPatch(directory, patch, target))
+      },
+
+      gitCommit: async (input) => {
+        const { directory, message, push } = input as { directory: string; message: string; push?: boolean }
+        if (!isAbsolute(directory))
+          return { ok: false, committed: false, pushed: false, output: "Not an absolute path." }
+        const res = await queued(directory, () => commitChanges(directory, message, !!push))
+        if (res.committed) void registration.events.emit("changed", { directory })
+        if (res.pushed) await resumeFetching(directory, false)
+        return res
+      },
+
+      gitDraftCommit: async (input, context) => {
+        const { directory, instructions } = input as { directory: string; instructions?: string }
+        if (!isAbsolute(directory)) return { ok: false, message: "", output: "Not an absolute path." }
+        const info = await commitPromptContext(directory, context.signal)
+        if (!info) return { ok: false, message: "", output: "No changes to summarize." }
+        const prompt = [
+          instructions?.trim() || DEFAULT_COMMIT_INSTRUCTIONS,
+          info.recent ? `\nRecent commit subjects:\n${info.recent}` : "",
+          info.stat ? `\nChanged files (${info.scope}):\n${info.stat}` : "",
+          info.diff ? `\nDiff:\n${info.diff}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+        try {
+          const generated = await ctx.experimental.generate.text({ prompt })
+          const cleaned = generated.text
+            .trim()
+            .replace(/^```[^\n]*\n?/, "")
+            .replace(/\n?```$/, "")
+            .trim()
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .trim()
+          if (!cleaned) return { ok: false, message: "", output: "Model returned an empty commit message." }
+          return { ok: true, message: cleaned, output: "" }
+        } catch (cause: unknown) {
+          return {
+            ok: false,
+            message: "",
+            output: cause instanceof Error ? cause.message : String(cause),
+          }
+        }
+      },
+
       gitPull: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
         const result = await run(directory, runID, ["pull", "--progress"])
@@ -237,6 +317,38 @@ export default Plugin.define({
       githubPullRequest: (input) => {
         const { repo, number } = input as { repo: string; number: number }
         return pullRequestDetails(repo, number)
+      },
+
+      githubResolveThread: (input) => {
+        const { threadId, resolved } = input as { threadId: string; resolved: boolean }
+        return resolveReviewThread(threadId, resolved)
+      },
+
+      githubReplyThread: (input) => {
+        const { repo, number, replyTo, body } = input as {
+          repo: string
+          number: number
+          replyTo: number
+          body: string
+        }
+        return replyReviewThread(repo, number, replyTo, body)
+      },
+
+      githubMarkReady: (input) => {
+        const { prId } = input as { prId: string }
+        return markPullRequestReady(prId)
+      },
+
+      githubCommentLines: (input) => commentPullRequestLines(input as Parameters<typeof commentPullRequestLines>[0]),
+
+      githubApprovePullRequest: (input) => {
+        const { repo, number } = input as { repo: string; number: number }
+        return approvePullRequest(repo, number)
+      },
+
+      githubCommentPullRequest: (input) => {
+        const { repo, number, body } = input as { repo: string; number: number; body: string }
+        return commentPullRequest(repo, number, body)
       },
 
       githubPullRequests: (input) => {
@@ -299,6 +411,31 @@ export default Plugin.define({
           ? run(directory, runID, ["switch", "--track", branch])
           : run(directory, runID, ["switch", local])
       },
+
+      githubSearchReviewPrs: async (input) => {
+        const { directory, query } = input as { directory: string; query: string }
+        if (!isAbsolute(directory)) return { status: "error", message: "Not an absolute path.", items: [] }
+        return searchReviewPullRequests(directory, query)
+      },
+
+      githubReviewCheckout: async (input) => {
+        const { directory, runID, repo, number } = input as {
+          directory: string
+          runID: string
+          repo: string
+          number: number
+        }
+        if (!isAbsolute(directory)) return { ok: false, reason: "error", output: "Not an absolute path." }
+        if (busy.has(directory)) {
+          return { ok: false, reason: "error", output: "Another git action is still running here." }
+        }
+        busy.add(directory)
+        try {
+          return await reviewCheckout(directory, runID, repo, number)
+        } finally {
+          busy.delete(directory)
+        }
+      },
     })
 
     // A manual pull or push that worked proves the credentials, so background fetching may try again; a pull also
@@ -312,13 +449,14 @@ export default Plugin.define({
 
     const emit = (runID: string, text: string) => void registration.events.emit("output", { runID, text })
 
-    const run = (directory: string, runID: string, args: string[]) =>
+    // Runs a command in `directory`, streaming its output to the run's progress dialog.
+    const stream = (directory: string, runID: string, command: "git" | "gh", args: string[]) =>
       new Promise<GitResult>((resolve) => {
-        if (!isAbsolute(directory)) return resolve({ ok: false, output: "Not an absolute path." })
-        if (busy.has(directory)) return resolve({ ok: false, output: "Another git action is still running here." })
-        busy.add(directory)
         let output = ""
-        const child = spawn("git", ["-C", directory, ...args], { env: GIT_ENV })
+        const child =
+          command === "git"
+            ? spawn("git", ["-C", directory, ...args], { env: GIT_ENV })
+            : spawn("gh", args, { cwd: directory, env: { ...GIT_ENV, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } })
         const timer = setTimeout(() => child.kill(), NETWORK_TIMEOUT_MS)
         const onData = (chunk: Buffer) => {
           const text = chunk.toString()
@@ -329,11 +467,86 @@ export default Plugin.define({
         child.stderr.on("data", onData)
         const finish = (ok: boolean, extra?: string) => {
           clearTimeout(timer)
-          busy.delete(directory)
           resolve({ ok, output: extra ? `${output}${extra}` : output })
         }
-        child.on("error", (error) => finish(false, `\n${error.message}`))
+        child.on("error", (error) =>
+          finish(
+            false,
+            (error as NodeJS.ErrnoException).code === "ENOENT"
+              ? `\n${command} is not installed or not on the PATH.`
+              : `\n${error.message}`,
+          ),
+        )
         child.on("close", (code, signal) => finish(code === 0, signal ? `\nStopped (${signal}).` : undefined))
       })
+
+    const run = async (directory: string, runID: string, args: string[]): Promise<GitResult> => {
+      if (!isAbsolute(directory)) return { ok: false, output: "Not an absolute path." }
+      if (busy.has(directory)) return { ok: false, output: "Another git action is still running here." }
+      busy.add(directory)
+      try {
+        return await stream(directory, runID, "git", args)
+      } finally {
+        busy.delete(directory)
+      }
+    }
+
+    const samePath = async (a: string, b: string) => {
+      const [left, right] = await Promise.all([realpath(a).catch(() => a), realpath(b).catch(() => b)])
+      return left === right
+    }
+
+    // Checks a PR out in a clean folder for review: refuses uncommitted changes and branches open in other
+    // worktrees, checks out with `gh` (which handles forks and unfetched branches), then fetches the PR's base so the
+    // Changes panel can compare against it.
+    const reviewCheckout = async (
+      directory: string,
+      runID: string,
+      repo: string,
+      number: number,
+    ): Promise<ReviewCheckout> => {
+      const origin = await repoOf(directory)
+      if (!origin || origin.toLowerCase() !== repo.toLowerCase()) {
+        return { ok: false, reason: "mismatch", output: origin ?? "" }
+      }
+      const status = await capture(directory, ["status", "--porcelain", "--untracked-files=normal"])
+      if (status === undefined) return { ok: false, reason: "error", output: "Couldn't read git status." }
+      if (status.trim()) return { ok: false, reason: "dirty", output: status.trim() }
+
+      const info = await reviewPullRequest(repo, number)
+      if (!info.ok) return { ok: false, reason: "error", output: info.message }
+      const pr = info.pr
+      const branch = reviewBranchName(pr.branch, info.headOwner)
+      // for-each-ref also matches refs below the pattern (`a` lists `a/b`), so keep only the exact branch.
+      const ref = `refs/heads/${branch}`
+      const worktree = (await capture(directory, ["for-each-ref", "--format=%(refname)%00%(worktreepath)", ref]))
+        ?.split("\n")
+        .map((line) => line.split("\0"))
+        .find(([name]) => name === ref)?.[1]
+      if (worktree && !(await samePath(worktree, directory))) {
+        return { ok: false, reason: "worktree", output: "", branch, worktree }
+      }
+
+      const checkout = await stream(directory, runID, "gh", [
+        "pr",
+        "checkout",
+        String(number),
+        "--repo",
+        repo,
+        "--branch",
+        branch,
+      ])
+      if (!checkout.ok) return { ok: false, reason: "error", output: checkout.output, branch }
+      // A missing or protected base only costs the precise comparison, so a failed fetch doesn't fail the review.
+      const fetched = await stream(directory, runID, "git", [
+        "fetch",
+        "--quiet",
+        "origin",
+        `+refs/heads/${pr.base}:refs/remotes/origin/${pr.base}`,
+      ])
+      // Only the base was fetched, so the next background fetch still runs on schedule.
+      if (fetched.ok) await resumeFetching(directory, false)
+      return { ok: true, output: checkout.output, branch, base: pr.base }
+    }
   },
 })

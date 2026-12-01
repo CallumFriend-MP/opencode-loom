@@ -21,7 +21,7 @@ Loom is a plugin for OpenCode Desktop that replaces its session list. OpenCode s
 - **Click the counts.** ↓ pulls, ↑ pushes and ✱ opens that worktree's changes. Loom runs plain `git pull` and `git push`, so your own git config applies.
 - **Pin in two places.** Pin a session to the top of its folder, outside the five-row limit, or pin it globally into a Pinned section above every folder.
 - **See the PR at a glance.** A PR icon appears before the branch: grey for a draft, green when open, purple once merged. Click it to open that pull request beside the session.
-- **Git from the folder menu.** Right-click a folder for **Changes**, **Pull**, **Push**, **Switch branch** and **Hide folder**. Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes.
+- **Git from the folder menu.** Right-click a folder for **Changes**, **Review PR**, **Pull**, **Push**, **Switch branch** and **Hide folder**. Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes.
 
 Right-click a session for **Mark as unread**, **Rename**, **Fork**, **Changes**, **Pin**, **Pin globally** and **Archive**.
 
@@ -39,25 +39,36 @@ The display options in **Settings › Loom** apply as soon as you change them.
 | Folder order | Alphabetical | Or most recent activity first |
 | Sessions per folder | 5 | 3, 5, 10 or 20 before **Show more** |
 
-The same page also covers: showing Loom in the left sidebar, scrolling long names on hover, what happens after creating or archiving a session, model aliases, which tab the pop-up opens on, Shift+Tab, background fetch, and hidden folders.
+The same page also covers: showing Loom in the left sidebar, scrolling long names on hover, what happens after creating or archiving a session, model aliases, which tab the pop-up opens on, Shift+Tab, background fetch, hidden folders, and **Agent prompts**: the instructions behind Explain, Draft, Ask, Fix, Fix CI and Fix conflicts, each editable with **Reset to default**. Placeholders such as `{{branch}}` are filled in when sent, and the code, threads or checks an action is about are always attached.
 
 ## Git changes
 
 Review what the agent changed, file by file. The **Git changes** panel opens beside the conversation and is laid out like Cursor's Changes view. Open it with **Changes** or ✱.
 
-- **Four views.** **Unstaged**, **Staged**, **Uncommitted**, or **Commits**. Commits shows every commit since the branch left its base, or one commit at a time, read-only.
-- **Stage from the file tree.** Check a file or a folder to stage it. A dash means it's partly staged.
-- **Discard only what's unstaged.** Discard asks first and uses `git restore --worktree` or `git clean -f` on the listed paths only. Staged work and ignored files are never touched.
-- **Room to read.** Expand hides the conversation so the diff gets the full width. Drag to resize the file list. The panel refreshes every five seconds while it's on screen.
+- **Four views.** **Unstaged**, **Staged**, **Uncommitted**, or **Commits**. Commits shows every commit since the branch left its base, or one commit at a time with short SHAs and how long ago each was made (`5m`, `3h`, `2d`), read-only. The base is the branch's PR target when it has one (such as `release/2.4`), else the repo's default branch, and the Commits menu names it. Each session remembers its view across reloads.
+- **Readable diffs by default.** Clean bars-only gutter indicators sized to each file's line numbers, intra-line word diff highlights that merge across single-character gaps (with whitespace dots on whitespace-only edits), subtle vertical indent guides, blended single-line edits in unified view (hover a row to clear the strike-through on removed text), violet moved-code detection with jump pills (`↗ Moved to L…`), enclosing function scopes inside collapsed gap bars, and a clickable change overview minimap rail along the right edge.
+- **Keep your place.** When a function's signature scrolls out of view, it stays pinned under the file header along with its enclosing class (for example `RefundLedger › settle(entry)`); click it to jump back to the declaration, even when it's inside collapsed lines. Hover any identifier to highlight every use of it in that file. Deleted files and lockfiles start as a one-line summary with **Show diff**.
+- **Accessible.** Screen readers announce added, removed, modified, and moved lines, and jumps respect your system's reduced-motion setting.
+- **Unified or split diffs.** Toggle side-by-side split view from the toolbar, adjust context lines (`−` / `+` saved across sessions, plus a reversible **Show all unmodified lines** toggle), and toggle **Word wrap** or **Ignore whitespace** in the `…` menu.
+- **Ask the agent, Explain & line actions.** Click or drag line numbers in the gutter to highlight a range and open an inline bar right below it: **Ask agent** to send a question or instruction about those lines to this session's agent (nothing is posted to GitHub), **Explain** for a brief summary in chat, **Attach** to quote them in the composer, **Copy** (or <kbd>⌘C</kbd>), or stage/unstage/discard just the selected lines.
+- **Comment on the PR from Changes.** In **Commits › All commits** on a branch with an open PR, the line-selection bar adds **Comment on PR #N**. It posts a single review comment to GitHub (visible to everyone, unlike **Ask agent**) and only appears when your local branch is exactly the PR's latest commit and **Ignore whitespace** is off. Lines GitHub won't take (more than 3 unchanged lines from a change) keep the button disabled with the reason in its tooltip. Posted comments show up in the PR panel's threads. PRs from forks aren't supported yet.
+- **Per-hunk stage & discard.** Hover any hunk to stage or unstage just that hunk (with a one-click **Undo** toast) or discard it cleanly without touching the rest of the file.
+- **Stage, filter & commit from the file tree.** Check a file or a folder to stage it (a dash means it's partly staged), search by path, or filter out deleted files, test files, and lock & generated files. A collapsible commit box at the bottom of the file list (saved across sessions) includes a quick **Stage all** link when nothing is staged, **Draft** to generate a commit message matching the repo's recent style, and separate **Commit** and **Commit & Push** buttons.
+- **Discard only what's unstaged.** Discard asks first (per file, per folder, or via **Discard all changes** in `…`) and uses `git restore --worktree` or `git clean -f` on the listed paths only. Staged work and ignored files are never touched.
+- **Room to read.** Collapse or expand all files from the toolbar, expand the panel to full width, drag to resize the file list, or copy the file list and open the folder in your editor from `…`. The panel refreshes every five seconds while it's on screen.
+- **Works in a narrow panel.** When the toolbar runs out of room, the context-line buttons and then Split, Collapse all and Expand move into `…`, the change-view picker shrinks to its counts, and long branch names keep their ending. Below 640px the file list gives way to a files menu (search, jump, stage) and the commit box docks under the diffs; below 560px split view shows as unified until the panel widens.
 
 ## Pull requests
 
-Review comments go straight to your agent. Open a pull request from the pop-up's **PRs** tab, and its unresolved threads appear in a side panel on a session in the PR's worktree.
+Review threads, CI checks, and conversation live in a calm, tabbed side panel beside your session. Open a pull request from the pop-up's **PRs** tab or by clicking a worktree's PR icon.
 
-- **Ask agent** sends the thread to the agent as a quote with the PR, file, line and every comment. The agent explains each comment, judges whether it's valid and suggests options, without changing code.
-- **Fix** has the agent make the smallest fix on the PR's branch, run the checks, commit and push, then reply as you and resolve the thread. If it disagrees with a comment, it explains instead.
-- **New is marked new.** While the panel is on screen, Loom checks GitHub every 30 seconds. Threads and replies that arrive after you opened the PR get a **New** badge; **Mark as seen** clears them.
-- **The branch is checked.** If the folder isn't on the PR's branch, an amber note says so, with a **Switch branch** button next to it.
+- **Review someone's PR.** Right-click a folder and pick **Review PR**. Search the repo's open pull requests, or type a number or paste a PR URL. Loom checks the PR out with `gh pr checkout` (forks included), then opens a new session with the PR panel and **Changes** showing all the PR's commits, compared with the PR's base branch. The folder must have no uncommitted changes, and a branch that's already checked out in another worktree is refused rather than moved.
+
+- **Calm header & unified blockers.** A borderless eyebrow bar (`[…] [View Changes] [Refresh] [Expand]`) flows directly into the PR icon, title, and two structured metadata rows (`branch → base` + diff stats, which open the PR's commits in Changes; `@author · age · status` + quiet `✓`/`×` reviewers). Active blockers (wrong branch with **Checkout**, merge conflicts with **Fix conflicts**, failing CI with **Fix CI**, or draft status with **Mark ready**) appear in one compact strip—collapsed to a single summary bar whenever 2+ blockers are active.
+- **Approve from the panel.** On someone else's open pull request, **Approve** next to the review status submits an approving review after you confirm (no comment). Once you've approved, it gives way to your ✓ in the reviewer list; it's hidden on your own PRs, drafts, and closed or merged PRs.
+- **Three focused tabs (`Threads` | `Checks` | `Conversation`).** Switch cleanly between review threads, CI checks (silent when passing, dot only on failures/pending, passing jobs folded behind a toggle, with log links and **Fix CI**), and general PR conversation (with direct **Comment**, **Ask**, and **Fix**).
+- **Full-bleed review threads grouped by file.** Threads, CI checks, and conversation span edge-to-edge with clean hairline separators—matching the Changes diff list with zero nested box borders. Multiple threads on the same file group under one file header with single-line left-truncating paths (`…/dir/file.ts`), Seti badges, clickable filenames (jump straight to that file in Changes), quiet 3-line diff hunks, author/bot tags (verbose bot comments clamped behind **Show more**), GitHub comment links, and hover-softened **Reply**, **Reply & resolve**, **Resolve**, **Fix**, and **Ask** controls (with `⌘↵` keyboard hints). When expanded wide (`≥ 720px`), a right-side file index lets you jump between commented files.
+- **Live, flicker-free updates.** While an open PR is on screen, Loom polls GitHub every 30 seconds in place (preserving draft replies and scroll), ticks relative ages every minute, marks newly arrived thread and conversation comments with a **New** dot/badge (**Mark seen** clears them), and keeps the loaded PR visible with a **Retry** row if a refresh fails.
 
 ## Keyboard
 
@@ -67,12 +78,14 @@ Review comments go straight to your agent. Open a pull request from the pop-up's
 | --- | --- |
 | All | The same list as the sidebar |
 | Active | Only sessions that are waiting for you, running or unread, with a count on the tab |
-| New | Every folder, most recently active first. Pick one to start a session there, reusing an empty session if the folder has one |
-| PRs | Your open and draft pull requests across the GitHub repos behind your folders, with review state, unresolved threads and checks |
+| New | Every folder, most recently active first, with its session count and last activity. Pick one to start a session there, reusing an empty session if the folder has one |
+| PRs | **Mine** lists your open and draft pull requests across the GitHub repos behind your folders; **Review requested** lists others' PRs waiting on your review. Rows show review state, unresolved threads, checks and the folder that has the PR's branch checked out (or "not checked out"). Opening a review-requested PR that isn't checked out runs **Review PR** in the repo's folder. A red count on the tab means your PRs have failing checks or requested changes; it refreshes in the background when you open the pop-up. If a refresh fails, the last list stays with a **Retry** banner |
 
-In the pop-up: <kbd>⇥</kbd> switches tab, <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>↵</kbd> opens, <kbd>⌘F</kbd> searches and <kbd>esc</kbd> goes back or closes.
+Each tab keeps its own search, and the pop-up opens with every search cleared. Search matches session titles, folder names and branches, and `#123` finds the folder whose branch has that pull request.
 
-**Model aliases** name the setups you use, such as *Review* or *Coding*, each with a model and a reasoning level. With **After creating a session** set to **Pick a model alias**, a new session starts by asking which one to use.
+In the pop-up: <kbd>⇥</kbd> or <kbd>←</kbd> <kbd>→</kbd> switch tab, <kbd>⌘1</kbd>–<kbd>⌘4</kbd> jump to one, <kbd>↑</kbd> <kbd>↓</kbd> move (the pointer moves the same highlight), <kbd>Home</kbd> <kbd>End</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> jump, <kbd>↵</kbd> opens, <kbd>⌘.</kbd> or <kbd>⇧F10</kbd> opens the highlighted row's menu, <kbd>⌘F</kbd> searches and <kbd>esc</kbd> clears the search, then goes back or closes. Typing a search highlights the first match, so <kbd>↵</kbd> opens it; <kbd>Space</kbd> opens the highlighted row only while the search is empty. A one-line footer shows the main shortcuts until you've used the keyboard in the pop-up a few times; the keyboard button's tooltip lists them all.
+
+**Model aliases** name the setups you use, such as _Review_ or _Coding_, each with a model and a reasoning level. With **After creating a session** set to **Pick a model alias**, a new session starts by asking which one to use.
 
 ## Details
 
@@ -80,7 +93,7 @@ In the pop-up: <kbd>⇥</kbd> switches tab, <kbd>↑</kbd> <kbd>↓</kbd> move, 
 - **Fork from any prompt.** The new session keeps the history before that prompt and puts its text back in the message box.
 - **Archive with Undo.** Archiving the open session takes you back to the one you had open before, even when you archive with OpenCode's own shortcut.
 - **Hide folders you don't use.** A hidden folder leaves the tree and the git checks. Bring it back from **Settings › Loom**.
-- **Open in your editor.** Pick an app under **Settings › Loom › Open folder in** (such as Cursor, VS Code, Zed, a terminal or Finder) to add **Open in…** to each folder's right-click menu.
+- **Open in your editor.** Pick an app under **Settings › Loom › Open folder in** (such as Cursor, VS Code, Zed, a terminal or Finder) to add **Open in `<App>`** to each folder's right-click menu and the Git changes `…` menu.
 - **Long names stay readable.** Long folder and branch names are shortened in the middle. Hover a cut-off name and it scrolls to show the rest.
 - **Counts that stay current.** Each repo is fetched every three minutes while OpenCode is focused, the way VS Code's autofetch works. Worktrees of a repo share one fetch. Loom never pulls, pushes or prunes on its own.
 - **Never blocks your git.** Status is read without taking git's lock.
