@@ -2728,7 +2728,7 @@ export default Plugin.define({
                     type="button"
                     class="wts-worktree-toggle"
                     classList={{
-                      "wts-empty": sessions().length === 0,
+                      "wts-folder-empty": sessions().length === 0,
                       "wts-unread": unreadCount() > 0,
                     }}
                     onClick={() => toggleCollapsed(key)}

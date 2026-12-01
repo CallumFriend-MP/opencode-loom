@@ -175,8 +175,9 @@
 }
 
 /* Empty, loading and error messages, with their actions. */
-.wts-empty {
+.wts-status.wts-empty {
   flex-wrap: wrap;
+  opacity: 0.55;
 }
 
 .wts-empty-message {
@@ -409,11 +410,11 @@
   cursor: pointer;
 }
 
-.wts-empty {
+.wts-folder-empty {
   opacity: 0.55;
 }
 
-.wts-empty .wts-chevron {
+.wts-folder-empty .wts-chevron {
   visibility: hidden;
 }
 
