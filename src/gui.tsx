@@ -730,9 +730,15 @@ export default Plugin.define({
       "changes.expandDown": "Show more lines below",
       "changes.expandUp": "Show more lines above",
       "changes.revert": "Discard changes",
+      "changes.copyPath": "Copy path",
+      "changes.copied": "Copied",
+      "changes.copiedRange": "Copied {{range}}",
       "changes.explain": "Explain",
+      "changes.explainLines": "Explain {{range}}",
       "changes.explainPrompt":
-        "Explain the changes in this file: what changed, why it matters, and any edge cases or risks to watch for. Don't make any code changes.",
+        "Briefly explain the changes in this file in a few plain sentences, like a teammate summarizing a diff. Skip headings and boilerplate—I'll ask follow-ups if needed. Don't make any code changes.",
+      "changes.explainLinesPrompt":
+        "Briefly explain only the selected lines above in a few plain sentences, like a teammate summarizing a diff. Skip headings and boilerplate—I'll ask follow-ups if needed. Don't make any code changes.",
       "changes.revertAll": "Discard all changes",
       "changes.revertFolder": "Discard changes in this folder",
       "changes.revertOne": "Discard changes in {{file}}?",

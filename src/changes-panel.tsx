@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX 
 import { createStore, reconcile } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
-import { type Block, blocksOf, parsePatch } from "./diff"
+import { type Block, blocksOf, type DiffLine, parsePatch } from "./diff"
 import { highlightLines, languageOf } from "./highlight"
 import type { BranchCommits, ChangedFile, Changes, DiffMode, FileDiff, GitResult, Loom } from "./rpc"
 
@@ -289,6 +289,67 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     })
     const [error, setError] = createSignal<string>()
     const [selected, setSelected] = createSignal<string>()
+    type LineSelection = { path: string; anchor: number; focus: number; lines: readonly DiffLine[] }
+    const [lineSelection, setLineSelection] = createSignal<LineSelection>()
+    let draggingPath: string | undefined
+    const stopDrag = () => {
+      draggingPath = undefined
+    }
+    window.addEventListener("pointerup", stopDrag)
+    window.addEventListener("pointercancel", stopDrag)
+    onCleanup(() => {
+      window.removeEventListener("pointerup", stopDrag)
+      window.removeEventListener("pointercancel", stopDrag)
+    })
+    const lineRangeOf = (sel: LineSelection) => {
+      const from = Math.min(sel.anchor, sel.focus)
+      const to = Math.max(sel.anchor, sel.focus)
+      const picked = sel.lines.slice(from, to + 1)
+      const numOf = (line: DiffLine | undefined) => (line ? (line.kind === "del" ? line.old : line.new) : undefined)
+      const start = numOf(picked[0])
+      const end = numOf(picked[picked.length - 1])
+      const label =
+        start !== undefined && end !== undefined
+          ? start === end
+            ? `L${start}`
+            : `L${start}–${end}`
+          : `${picked.length}L`
+      return { from, to, picked, label }
+    }
+    const selectionFor = (path: string) => {
+      const sel = lineSelection()
+      return sel && sel.path === path ? sel : undefined
+    }
+    let panelRef: HTMLDivElement | undefined
+    const startLineSelect = (path: string, index: number, all: readonly DiffLine[], shift: boolean) => {
+      window.getSelection()?.removeAllRanges()
+      panelRef?.focus({ preventScroll: true })
+      const current = selectionFor(path)
+      if (shift && current) {
+        setLineSelection({ ...current, focus: index, lines: all })
+        return
+      }
+      if (!shift && current && current.anchor === index && current.focus === index) {
+        setLineSelection(undefined)
+        return
+      }
+      draggingPath = path
+      setLineSelection({ path, anchor: index, focus: index, lines: all })
+    }
+    const extendLineSelect = (path: string, index: number, all: readonly DiffLine[]) => {
+      if (draggingPath !== path) return
+      const current = selectionFor(path)
+      if (!current || current.focus === index) return
+      setLineSelection({ ...current, focus: index, lines: all })
+    }
+    const clearLineSelection = (path?: string) =>
+      setLineSelection((current) => (!current || (path && current.path !== path) ? current : undefined))
+    createEffect(() => {
+      void props.directory
+      void workMode()
+      void commitView()
+      setLineSelection(undefined)
+    })
     const [query, setQuery] = createSignal("")
     const [folded, setFolded] = createStore<Record<string, boolean>>({})
     const [busy, setBusy] = createSignal(false)
@@ -508,12 +569,54 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const closeMenu = (event: PointerEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest(".wcp-mode")) setMenuOpen(false)
     }
-    const escape = (event: KeyboardEvent) => event.key === "Escape" && setMenuOpen(false)
+    let lastCopyAt = 0
+    const copySelectedLines = (clipboard?: DataTransfer | null) => {
+      if (!visible()) return false
+      const sel = lineSelection()
+      if (!sel) return false
+      const active = document.activeElement
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable)
+      ) {
+        return false
+      }
+      if (window.getSelection()?.toString()) return false
+      const now = Date.now()
+      if (now - lastCopyAt < 150) return true
+      lastCopyAt = now
+      const { picked, label } = lineRangeOf(sel)
+      const text = picked.map((line) => line.text).join("\n")
+      clipboard?.setData("text/plain", text)
+      void ctx.system
+        .copy(text)
+        .then(() => ctx.toast.show({ title: ctx.t("changes.copiedRange", { range: label }) }))
+        .catch(() => {})
+      return true
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false)
+        setLineSelection(undefined)
+        return
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "c") return
+      if (!copySelectedLines()) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    const onCopy = (event: ClipboardEvent) => {
+      if (!copySelectedLines(event.clipboardData)) return
+      event.preventDefault()
+    }
     document.addEventListener("pointerdown", closeMenu, true)
-    document.addEventListener("keydown", escape)
+    document.addEventListener("keydown", onKeyDown, true)
+    document.addEventListener("copy", onCopy, true)
     onCleanup(() => {
       document.removeEventListener("pointerdown", closeMenu, true)
-      document.removeEventListener("keydown", escape)
+      document.removeEventListener("keydown", onKeyDown, true)
+      document.removeEventListener("copy", onCopy, true)
     })
 
     const Label = (labelProps: { icon: IconName; name: string; added: number; deleted: number }) => (
@@ -556,6 +659,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       setMenuOpen(false)
     }
 
+    const [copiedPath, setCopiedPath] = createSignal<string>()
+    let copyTimer: ReturnType<typeof setTimeout> | undefined
+    onCleanup(() => clearTimeout(copyTimer))
+    const copyPath = async (path: string) => {
+      try {
+        await ctx.system.copy(path)
+        setCopiedPath(path)
+        clearTimeout(copyTimer)
+        copyTimer = setTimeout(() => setCopiedPath((current) => (current === path ? undefined : current)), 1500)
+      } catch {
+        // Ignore clipboard errors if the window lost focus.
+      }
+    }
+
     const composer = () => ctx.screen.current()?.composer
     const canExplain = () => !!composer()?.delivery() && !!composer()?.quotable()
     const explainScope = (file: ChangedFile) => {
@@ -576,14 +693,34 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const target = composer()
       if (!target) return
       collapse()
+      const sel = selectionFor(file.path)
       const commentID = `${ctx.id}:explain-${Date.now()}`
-      target.attach({
-        type: "quote",
-        commentID,
-        text: explainScope(file),
-        comment: ctx.t("changes.explainPrompt"),
-        source: { label: basename(file.path), icon: "file-document", subject: file.path },
-      })
+      if (sel) {
+        const { picked, label } = lineRangeOf(sel)
+        const snippet = picked
+          .map((line) => {
+            const num = line.kind === "del" ? line.old : line.new
+            const mark = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "
+            return `${num ?? ""} ${mark}${line.text}`
+          })
+          .join("\n")
+        target.attach({
+          type: "quote",
+          commentID,
+          text: `${explainScope(file)} (${label})\n\n\`\`\`diff\n${snippet}\n\`\`\``,
+          comment: ctx.t("changes.explainLinesPrompt"),
+          source: { label: `${basename(file.path)}:${label}`, icon: "file-document", subject: `${file.path}:${label}` },
+        })
+        setLineSelection(undefined)
+      } else {
+        target.attach({
+          type: "quote",
+          commentID,
+          text: explainScope(file),
+          comment: ctx.t("changes.explainPrompt"),
+          source: { label: basename(file.path), icon: "file-document", subject: file.path },
+        })
+      }
       target.send(commentID)
     }
 
@@ -683,7 +820,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     return (
       <div
-        ref={observeWidth}
+        ref={(el) => {
+          panelRef = el
+          observeWidth(el)
+        }}
+        tabIndex={-1}
         class="wcp"
         classList={{ "wcp-busy": busy() }}
         data-expanded={expanded() && visible() ? "" : undefined}
@@ -898,6 +1039,23 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                             <span class="wcp-path" title={file.path}>
                               {file.path}
                             </span>
+                            <span
+                              class="wcp-copy-path"
+                              data-copied={copiedPath() === file.path ? "" : undefined}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <ui.Tooltip
+                                value={ctx.t(copiedPath() === file.path ? "changes.copied" : "changes.copyPath")}
+                              >
+                                <ui.IconButton
+                                  icon={copiedPath() === file.path ? "check" : "copy"}
+                                  size="small"
+                                  variant="ghost-muted"
+                                  label={ctx.t("changes.copyPath")}
+                                  onClick={() => void copyPath(file.path)}
+                                />
+                              </ui.Tooltip>
+                            </span>
                             <Show when={counts().added}>
                               <span class="wcp-added">+{counts().added}</span>
                             </Show>
@@ -906,14 +1064,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                             </Show>
                             <span class="wcp-spacer" />
                             <span class="wcp-head-actions" onClick={(event) => event.stopPropagation()}>
-                              <ui.Button
-                                size="small"
-                                variant="ghost"
-                                disabled={!canExplain()}
-                                onClick={() => explain(file)}
-                              >
-                                {ctx.t("changes.explain")}
-                              </ui.Button>
+                              <span class="wcp-explain-wrap" data-targeted={selectionFor(file.path) ? "" : undefined}>
+                                <ui.Button
+                                  size="small"
+                                  variant="ghost"
+                                  disabled={!canExplain()}
+                                  onClick={() => explain(file)}
+                                >
+                                  {selectionFor(file.path)
+                                    ? ctx.t("changes.explainLines", {
+                                        range: lineRangeOf(selectionFor(file.path)!).label,
+                                      })
+                                    : ctx.t("changes.explain")}
+                                </ui.Button>
+                              </span>
                               <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
                                 <ui.Tooltip value={ctx.t("changes.revert")}>
                                   <ui.IconButton
@@ -934,6 +1098,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                               mode={mode()}
                               range={range()}
                               root={scroller()}
+                              selection={() => selectionFor(file.path)}
+                              onStartSelect={(index, all, shift) => startLineSelect(file.path, index, all, shift)}
+                              onExtendSelect={(index, all) => extendLineSelect(file.path, index, all)}
+                              onResetSelect={() => clearLineSelection(file.path)}
                             />
                           </Show>
                         </div>
@@ -1007,6 +1175,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     mode: DiffMode
     range: { from: string; to: string } | undefined
     root: HTMLElement | undefined
+    selection: () => { anchor: number; focus: number } | undefined
+    onStartSelect: (index: number, all: readonly DiffLine[], shift: boolean) => void
+    onExtendSelect: (index: number, all: readonly DiffLine[]) => void
+    onResetSelect: () => void
   }): JSX.Element {
     const [near, setNear] = createSignal(false)
     let placeholder: HTMLDivElement | undefined
@@ -1064,6 +1236,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     createEffect(() => {
       void blocks()
       setOpen({})
+      props.onResetSelect()
     })
 
     // Old and new versions are highlighted as whole texts, then each diff line takes its version's line.
@@ -1095,11 +1268,31 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const counts = () => countsIn(props.file, props.mode)
 
+    const isSelected = (index: number) => {
+      const sel = props.selection()
+      if (!sel) return false
+      return index >= Math.min(sel.anchor, sel.focus) && index <= Math.max(sel.anchor, sel.focus)
+    }
+
     const Line = (lineProps: { index: number }) => {
       const line = () => lines()[lineProps.index]
       return (
-        <div class="wcp-line" data-kind={line().kind}>
-          <span class="wcp-num">{line().kind === "del" ? line().old : line().new}</span>
+        <div
+          class="wcp-line"
+          data-kind={line().kind}
+          data-selected={isSelected(lineProps.index) ? "" : undefined}
+          onPointerEnter={() => props.onExtendSelect(lineProps.index, lines())}
+        >
+          <span
+            class="wcp-num"
+            onPointerDown={(event) => {
+              if (event.button !== 0) return
+              event.preventDefault()
+              props.onStartSelect(lineProps.index, lines(), event.shiftKey)
+            }}
+          >
+            {line().kind === "del" ? line().old : line().new}
+          </span>
           <span class="wcp-code" innerHTML={html()[lineProps.index] || " "} />
         </div>
       )
