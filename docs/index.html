@@ -455,8 +455,8 @@ footer img { display: block; height: 20px; }
 .prrow { align-items: flex-start; padding: 6px 8px; }
 .prrow .pt { flex: 1; min-width: 0; }
 .prrow .pt div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prrow .ps { display: flex; gap: 6px; align-items: center; font-size: 11px; margin-top: 2px; }
-.prrow .ps .o { opacity: .5; }
+.prrow .pr-sub { display: flex; gap: 6px; align-items: center; font-size: 11px; margin-top: 2px; }
+.prrow .pr-sub .o { opacity: .5; }
 .dchip { padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); }
 .prm { display: flex; align-items: center; gap: 8px; font-size: 12px; flex: none; margin-top: 2px; }
 .prm .cc { display: inline-flex; align-items: center; gap: 3px; opacity: .75; }
@@ -477,11 +477,16 @@ footer img { display: block; height: 20px; }
 /* flat default sidebar for comparison */
 .oc-flat { font-size: 13px; }
 .oc-flat .b { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: 6px; color: var(--mut); }
-.oc-flat .grp { padding: 12px 9px 4px; font-size: 11px; color: var(--mut); opacity: .7; }
-.oc-flat .r { display: flex; justify-content: space-between; gap: 10px; height: 28px; align-items: center; padding: 0 9px; border-radius: 6px; }
-.oc-flat .r span:first-child { opacity: .72; }
+.oc-flat .gap-sm { height: 10px; }
+.oc-flat .r { display: flex; gap: 9px; height: 30px; align-items: center; padding: 0 9px; border-radius: 6px; }
+.oc-flat .r > span:last-child { opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .oc-flat .r.on { background: color-mix(in srgb, currentColor 12%, transparent); }
-.oc-flat .r.on span:first-child { opacity: 1; }
+.oc-flat .r.on > span:last-child { opacity: 1; }
+.av { width: 16px; height: 16px; border-radius: 4px; flex: none; display: grid; place-items: center; font: 600 10.5px/1 var(--sans); color: #fff; }
+.av.c { background: #2f6283; }
+.av.w { background: #5c5c5c; }
+.av.d { color: var(--mut); }
+.av.d .ic { width: 15px; height: 15px; }
 .cmp .app { border-radius: 10px; box-shadow: var(--elev); }
 
 /* ---------- Presentation mode ---------- */
@@ -624,6 +629,8 @@ html.presenting, html.presenting body { overflow: hidden; }
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8"/><path d="M10.5 5.5v-3h-8v8h3"/></symbol>
   <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" stroke-linejoin="round"/></symbol>
   <symbol id="i-expand-screen" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-new" viewBox="0 0 16 16"><path d="M7.5 2.5h-5v11h11v-5M12 2l2 2-6 6H6V8z" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-github" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M8 1.5a6.5 6.5 0 0 0-2.05 12.67c.32.06.44-.14.44-.31v-1.1c-1.8.39-2.18-.87-2.18-.87-.3-.75-.72-.95-.72-.95-.59-.4.04-.4.04-.4.65.05 1 .67 1 .67.58 1 1.52.71 1.89.54.06-.42.23-.71.41-.87-1.44-.16-2.95-.72-2.95-3.2 0-.71.25-1.29.67-1.74-.07-.16-.29-.82.06-1.71 0 0 .55-.18 1.79.66a6.2 6.2 0 0 1 3.26 0c1.24-.84 1.79-.66 1.79-.66.35.89.13 1.55.06 1.71.42.45.67 1.03.67 1.74 0 2.49-1.51 3.04-2.96 3.2.23.2.44.6.44 1.2v1.78c0 .17.12.37.44.31A6.5 6.5 0 0 0 8 1.5z"/></symbol>
   <symbol id="loom" viewBox="0 0 20 20">
@@ -663,7 +670,7 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div class="sec-num"><b>[01]</b> Sidebar</div>
       <div>
         <h1>Sessions live next to their code.</h1>
-        <p class="lede">Loom is a plugin for OpenCode Desktop that replaces its date-sorted session list. Each worktree becomes a folder showing its branch, pull request and git counts, and sessions sit under the folder they run in, so ten agents on five branches stay easy to read.</p>
+        <p class="lede">Loom is a plugin for OpenCode Desktop that replaces its session list. Each worktree becomes a folder showing its branch, pull request and git counts, and sessions sit under the folder they run in, so ten agents on five branches stay easy to read.</p>
       </div>
     </div>
 
@@ -671,23 +678,26 @@ html.presenting, html.presenting body { overflow: hidden; }
     <p class="try" >The same sessions in two sidebars. The Loom side is live, so try right-clicking a row</p>
     <div class="cmp" data-present="cmp" style="margin-top:0">
       <div>
-        <div class="cmp-h"><b>Built-in list</b><span>By date</span></div>
+        <div class="cmp-h"><b>OpenCode default</b><span>One list</span></div>
         <div class="app oc-flat" style="padding:10px 6px">
-          <div class="b"><svg class="ic"><use href="#i-plus"/></svg>New session</div>
-          <div class="b"><svg class="ic"><use href="#i-search"/></svg>Search</div>
-          <div class="grp">Today</div>
-          <div class="r on"><span>Partial refunds</span><span class="tm">1m</span></div>
-          <div class="r"><span>Webhook retries</span><span class="tm">14m</span></div>
-          <div class="r"><span>Round sub-cent deltas</span><span class="tm">20m</span></div>
-          <div class="r"><span>Flaky ledger test</span><span class="tm">32m</span></div>
-          <div class="r"><span>Semantic surface tokens</span><span class="tm">2h</span></div>
-          <div class="grp">Yesterday</div>
-          <div class="r"><span>Refund state machine spec</span><span class="tm">1d</span></div>
-          <div class="r"><span>Backport refund fix to 2.4</span><span class="tm">1d</span></div>
-          <div class="grp">Previous 7 days</div>
-          <div class="r"><span>Release checklist</span><span class="tm">4d</span></div>
+          <div class="b"><svg class="ic"><use href="#i-sessions"/></svg>Home</div>
+          <div class="b"><svg class="ic"><use href="#i-search"/></svg>Search sessions</div>
+          <div class="b"><svg class="ic"><use href="#i-clock"/></svg>Automations</div>
+          <div class="b"><svg class="ic"><use href="#i-new"/></svg>New session</div>
+          <div class="gap-sm"></div>
+          <div class="r on"><span class="av c">C</span><span>Partial refunds</span></div>
+          <div class="r"><span class="av c">C</span><span>Webhook retries</span></div>
+          <div class="r"><span class="av c">C</span><span>Round sub-cent deltas</span></div>
+          <div class="r"><span class="av d"><svg class="ic"><use href="#i-edit"/></svg></span><span>Session</span></div>
+          <div class="r"><span class="av c">C</span><span>Flaky ledger test</span></div>
+          <div class="r"><span class="av w">W</span><span>Semantic surface tokens</span></div>
+          <div class="r"><span class="av d"><svg class="ic"><use href="#i-edit"/></svg></span><span>Session</span></div>
+          <div class="r"><span class="av c">C</span><span>Refund state machine spec</span></div>
+          <div class="r"><span class="av c">C</span><span>Backport refund fix to 2.4</span></div>
+          <div class="r"><span class="av d"><svg class="ic"><use href="#i-edit"/></svg></span><span>Session</span></div>
+          <div class="r"><span class="av w">W</span><span>Release checklist</span></div>
         </div>
-        <p class="cmp-foot">No folders, branches, git status or markers for which agent needs you. Every repo and worktree shares one timeline.</p>
+        <p class="cmp-foot">Every worktree of a repo gets the same letter, and nothing shows its branch, git status or pull request. Untitled drafts pile up as rows called Session.</p>
       </div>
       <div>
         <div class="cmp-h"><b>With Loom</b><span>By worktree</span></div>
@@ -986,6 +996,8 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div><h3>Pins and marks are stored by Loom</h3><p>Pins, unread marks, hidden and collapsed folders and Loom's settings survive restarts. OpenCode's built-in list doesn't see them.</p></div>
       <div><h3>Only git and gh talk to the network</h3><p>Loom runs your local git and GitHub CLI with your existing credentials. It has no account, server or analytics of its own.</p></div>
       <div><h3>Your git config is respected</h3><p>Pull and push are plain <code>git pull</code> and <code>git push</code>, so merge or rebase settings and upstreams behave as they do in a terminal. A folder runs one git action at a time.</p></div>
+      <div><h3>OpenCode has its own layouts too</h3><p>Under <strong>Settings › Experimental</strong>, OpenCode can group sessions by project or sort them by status in an Inbox. A project covers the whole repo, so its worktrees share one group. Loom goes a level deeper: each worktree gets its own folder with its branch, pull request and git counts, and the counts are buttons.</p></div>
+      <div><h3>Turn it off without uninstalling</h3><p>Switch off <strong>Show in left sidebar</strong> in <strong>Settings › Loom</strong> and OpenCode's own list comes back, in whichever layout you picked. The <kbd data-keys="mod shift E">⌘⇧E</kbd> pop-up keeps working.</p></div>
       <div><h3>Faster refreshes on big repos</h3><p>Run this once in each repo's main checkout. Worktrees share the setting.</p><pre>git config core.fsmonitor true
 git config core.untrackedCache true</pre></div>
     </div>
@@ -1779,7 +1791,7 @@ function popBody() {
   const l = PRS.filter(p => (p.t + ' ' + p.repo + ' ' + p.n).toLowerCase().includes(q))
   let h = `<div class="prbar"><span>2 GitHub repos</span><span class="sp"></span><button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic('refresh')}</button></div>`
   if (!l.length) return h + `<div class="pop-empty">No matching pull requests</div>`
-  return h + l.map(p => `<div class="row prrow" data-nav data-prn="${p.n}"><div class="pt"><div>${esc(p.t)}</div><div class="ps"><span class="o">${p.repo} #${p.n}</span>${p.draft ? '<span class="dchip">Draft</span>' : ''}${p.review ? `<span style="${p.review === 'Approved' ? 'color:var(--add)' : 'opacity:.5'}">${p.review}</span>` : ''}</div></div><div class="prm"><span class="cc" data-tip="${p.comments} comments">${ic('comment')}${p.comments}</span>${p.open ? `<span class="uo" data-tip="${p.open} unresolved review threads">${p.open} open</span>` : ''}<span class="cdot ${p.checks}" data-tip="${p.checks === 'ok' ? 'Checks passed' : 'Checks running'}"></span></div></div>`).join('')
+  return h + l.map(p => `<div class="row prrow" data-nav data-prn="${p.n}"><div class="pt"><div>${esc(p.t)}</div><div class="pr-sub"><span class="o">${p.repo} #${p.n}</span>${p.draft ? '<span class="dchip">Draft</span>' : ''}${p.review ? `<span style="${p.review === 'Approved' ? 'color:var(--add)' : 'opacity:.5'}">${p.review}</span>` : ''}</div></div><div class="prm"><span class="cc" data-tip="${p.comments} comments">${ic('comment')}${p.comments}</span>${p.open ? `<span class="uo" data-tip="${p.open} unresolved review threads">${p.open} open</span>` : ''}<span class="cdot ${p.checks}" data-tip="${p.checks === 'ok' ? 'Checks passed' : 'Checks running'}"></span></div></div>`).join('')
 }
 function paintPop(keepFocus) {
   const n = activeList().length
@@ -1892,20 +1904,20 @@ $$('[data-copy]').forEach(b => b.addEventListener('click', async () => {
 const keys = spec => spec.split(' ').map(k => keyName[k] || k).join(isMac ? '' : '+')
 const SLIDES = [
   { cover: true, chapter: 'Loom for OpenCode' },
-  { chapter: 'The problem', title: 'Many agents, one flat list.', w: 1080,
-    text: 'Git worktrees let every task run on its own branch with its own agent. OpenCode’s sidebar still sorts every session by date, so once a few branches run at once, the list stops answering the questions you actually have.',
+  { chapter: 'The problem', title: 'Many worktrees, one flat list.', w: 1080,
+    text: 'Git worktrees let every task run on its own branch with its own agent. OpenCode’s default sidebar is a flat list of tabs with a letter for each project, so every worktree of a repo looks the same and none of them show their git state.',
     build: () => {
       const list = $('[data-present="cmp"] .oc-flat').cloneNode(true)
       list.style.cssText = 'padding:10px 6px;border-radius:10px;box-shadow:var(--elev)'
       const wrap = document.createElement('div')
       wrap.className = 'ps-split'
-      wrap.innerHTML = `<div></div><ul class="ps-q"><li><span>?</span>Which agent is waiting for me?</li><li><span>?</span>Which branch is this session on?</li><li><span>?</span>Did that run finish?</li><li><span>?</span>What did it change?</li></ul>`
+      wrap.innerHTML = `<div></div><ul class="ps-q"><li><span>?</span>Which worktree is this session in?</li><li><span>?</span>What branch is it on, and is there a PR?</li><li><span>?</span>Is anything waiting to pull or push?</li><li><span>?</span>What did the agent change?</li></ul>`
       wrap.firstElementChild.appendChild(list)
       return [wrap]
     } },
   { chapter: 'The idea', title: 'Sort sessions by where they run.', parts: ['cmp'],
     text: 'Loom replaces the list with one folder per worktree, showing its branch, pull request and git status. The sessions are the same; now each one sits next to its code. The Loom side is live, so try right-clicking a row.' },
-  { chapter: 'At a glance', title: 'See which agent needs you.', w: 1080,
+  { chapter: 'At a glance', title: 'Status that rolls up to the worktree.', w: 1080,
     build: () => {
       const legend = document.createElement('div')
       legend.className = 'ps-legend'
@@ -1914,7 +1926,7 @@ const SLIDES = [
       g.append(glanceEl, legend)
       return [g]
     },
-    text: 'Every session shows its state, and a collapsed folder shows the most urgent one inside. You stop clicking through sessions to find the one that is blocked.' },
+    text: 'Every session shows whether it is waiting, running or unread. Loom adds the folder level: a collapsed worktree shows the most urgent session inside, so a blocked agent never hides.' },
   { chapter: 'Act from the sidebar', title: 'Git without a terminal.', parts: ['git'],
     text: 'The counts under each folder are buttons. <strong>↓</strong> pulls, <strong>↑</strong> pushes and <strong>✱</strong> opens the changes. The folder menu adds Switch branch, and long git runs can be sent to the background.' },
   { chapter: 'Settings', title: 'Shape the list around how you work.', parts: ['settings'],

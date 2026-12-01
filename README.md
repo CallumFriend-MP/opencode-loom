@@ -4,7 +4,7 @@
 
 **Every agent, every worktree, one sidebar.**
 
-Loom is a plugin for OpenCode Desktop that replaces its date-sorted session list. Each git worktree becomes a folder showing its branch, pull request and git counts, and sessions sit under the folder they run in, so ten agents on five branches stay easy to read.
+Loom is a plugin for OpenCode Desktop that replaces its session list. OpenCode shows sessions as a flat list with a letter for each project, so every worktree of a repo looks the same. With Loom, each git worktree becomes a folder showing its branch, pull request and git counts, and sessions sit under the folder they run in, so ten agents on five branches stay easy to read.
 
 **See it live: [koskokos2.github.io/opencode-loom](https://koskokos2.github.io/opencode-loom/)**. The site has working demos of everything below and a presentation mode.
 
@@ -114,6 +114,8 @@ OpenCode picks it up without a restart. Press <kbd>⌘⇧E</kbd> to open the pop
 
 ## Good to know
 
+- **OpenCode has its own layouts too.** Under **Settings › Experimental**, OpenCode can group sessions by project or sort them by status in an Inbox. A project covers the whole repo, so its worktrees share one group. Loom goes a level deeper: each worktree gets its own folder with its branch, pull request and git counts, and the counts are buttons.
+- **Turn it off without uninstalling.** Switch off **Show in left sidebar** in **Settings › Loom** and OpenCode's own list comes back, in whichever layout you picked. The ⌘⇧E pop-up keeps working.
 - **Pins and marks are stored by Loom.** Pins, unread marks, hidden and collapsed folders and Loom's settings survive restarts. OpenCode's built-in list doesn't see them.
 - **Only git and gh talk to the network.** Loom runs your local git and GitHub CLI with your existing credentials. It has no account, server or analytics of its own.
 - **Faster refreshes on big repos.** Folders refresh every 60 seconds, or every 10 seconds with git's file watcher on. Run this once in each repo's main checkout (worktrees share the setting), then run `git status` once in each worktree so the watcher saves its first snapshot:
