@@ -21,9 +21,9 @@ Loom is a plugin for OpenCode Desktop that replaces its session list. OpenCode s
 - **Click the counts.** ↓ pulls, ↑ pushes and ✱ opens that worktree's changes. Loom runs plain `git pull` and `git push`, so your own git config applies.
 - **Pin in two places.** Pin a session to the top of its folder, outside the five-row limit, or pin it globally into a Pinned section above every folder.
 - **See the PR at a glance.** A PR icon appears before the branch: grey for a draft, green when open, purple once merged. Click it to open that pull request beside the session.
-- **Git from the folder menu.** Right-click a folder for **Changes…**, **Pull…**, **Push…**, **Switch branch…** and **Hide folder**. Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes.
+- **Git from the folder menu.** Right-click a folder for **Changes**, **Pull**, **Push**, **Switch branch** and **Hide folder**. Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes.
 
-Right-click a session for **Mark as unread**, **Rename…**, **Fork…**, **Changes…**, **Pin**, **Pin globally** and **Archive**.
+Right-click a session for **Mark as unread**, **Rename**, **Fork**, **Changes**, **Pin**, **Pin globally** and **Archive**.
 
 ## Settings
 
@@ -43,7 +43,7 @@ The same page also covers: showing Loom in the left sidebar, scrolling long name
 
 ## Git changes
 
-Review what the agent changed, file by file. The **Git changes** panel opens beside the conversation and is laid out like Cursor's Changes view. Open it with **Changes…** or ✱.
+Review what the agent changed, file by file. The **Git changes** panel opens beside the conversation and is laid out like Cursor's Changes view. Open it with **Changes** or ✱.
 
 - **Four views.** **Unstaged**, **Staged**, **Uncommitted**, or **Commits**. Commits shows every commit since the branch left its base, or one commit at a time, read-only.
 - **Stage from the file tree.** Check a file or a folder to stage it. A dash means it's partly staged.
@@ -57,7 +57,7 @@ Review comments go straight to your agent. Open a pull request from the pop-up's
 - **Ask agent** sends the thread to the agent as a quote with the PR, file, line and every comment. The agent explains each comment, judges whether it's valid and suggests options, without changing code.
 - **Fix** has the agent make the smallest fix on the PR's branch, run the checks, commit and push, then reply as you and resolve the thread. If it disagrees with a comment, it explains instead.
 - **New is marked new.** While the panel is on screen, Loom checks GitHub every 30 seconds. Threads and replies that arrive after you opened the PR get a **New** badge; **Mark as seen** clears them.
-- **The branch is checked.** If the folder isn't on the PR's branch, an amber note says so, with a **Switch branch…** button next to it.
+- **The branch is checked.** If the folder isn't on the PR's branch, an amber note says so, with a **Switch branch** button next to it.
 
 ## Keyboard
 
@@ -80,6 +80,7 @@ In the pop-up: <kbd>⇥</kbd> switches tab, <kbd>↑</kbd> <kbd>↓</kbd> move, 
 - **Fork from any prompt.** The new session keeps the history before that prompt and puts its text back in the message box.
 - **Archive with Undo.** Archiving the open session takes you back to the one you had open before, even when you archive with OpenCode's own shortcut.
 - **Hide folders you don't use.** A hidden folder leaves the tree and the git checks. Bring it back from **Settings › Loom**.
+- **Open in your editor.** Pick an app under **Settings › Loom › Open folder in** (such as Cursor, VS Code, Zed, a terminal or Finder) to add **Open in…** to each folder's right-click menu.
 - **Long names stay readable.** Long folder and branch names are shortened in the middle. Hover a cut-off name and it scrolls to show the rest.
 - **Counts that stay current.** Each repo is fetched every three minutes while OpenCode is focused, the way VS Code's autofetch works. Worktrees of a repo share one fetch. Loom never pulls, pushes or prunes on its own.
 - **Never blocks your git.** Status is read without taking git's lock.

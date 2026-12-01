@@ -724,7 +724,7 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div>
         <div class="shot">
           <div class="amenu menu-static" role="presentation">
-            <button>Changes…</button><div class="sep"></div><button>Pull…</button><button>Push…</button><button>Switch branch…</button><div class="sep"></div><button>Hide folder</button>
+            <button>Changes</button><div class="sep"></div><button>Pull</button><button>Push</button><button>Switch branch</button><div class="sep"></div><button>Hide folder</button>
           </div>
         </div>
         <div><h3>Git from the folder menu</h3><p>Pull, push and switch branch on any worktree. Loom asks first if a session in that folder is running.</p></div>
@@ -882,7 +882,7 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div><h3>Ask agent</h3><p>Sends the thread to the agent as a quote with the PR, file, line and every comment. The agent explains each comment, judges whether it's valid and suggests options, without changing code.</p></div>
       <div><h3>Fix</h3><p>The agent makes the smallest fix on the PR's branch, runs the checks, commits and pushes, then replies as you and resolves the thread. If it disagrees with a comment, it explains instead.</p></div>
       <div><h3>New is marked new</h3><p>Threads and replies that arrive after you opened the PR get a blue <strong>New</strong> badge, with a count by the heading and <strong>Mark as seen</strong> to clear them.</p></div>
-      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so, with a <strong>Switch branch…</strong> button next to it.</p></div>
+      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so, with a <strong>Switch branch</strong> button next to it.</p></div>
     </div>
   </div>
 </section>
@@ -1152,9 +1152,9 @@ function prIcon(f) {
 }
 function chips(f) {
   let h = ''
-  if (f.down) h += `<button type="button" class="chip" data-act="pull" data-tip="${f.down} to pull (as of the last fetch) · Pull…">${ic('up', 'dn')}${f.down}</button>`
-  if (f.up) h += `<button type="button" class="chip" data-act="push" data-tip="${f.up} to push · Push…">${ic('up')}${f.up}</button>`
-  if (f.changed) h += `<button type="button" class="chip" data-act="changes" data-tip="${f.changed} changed files · Changes…">${ic('changes')}${f.changed}</button>`
+  if (f.down) h += `<button type="button" class="chip" data-act="pull" data-tip="${f.down} to pull (as of the last fetch) · Pull">${ic('up', 'dn')}${f.down}</button>`
+  if (f.up) h += `<button type="button" class="chip" data-act="push" data-tip="${f.up} to push · Push">${ic('up')}${f.up}</button>`
+  if (f.changed) h += `<button type="button" class="chip" data-act="changes" data-tip="${f.changed} changed files · Changes">${ic('changes')}${f.changed}</button>`
   return h
 }
 const AGO_UNIT = { m: 1, h: 60, d: 1440 }
@@ -1302,8 +1302,8 @@ function bindTree(root, m, render, opts = {}) {
     if (row.classList.contains('fold')) {
       const fi = +row.dataset.f, f = m.folders[fi]
       return openMenu(e.clientX, e.clientY, [
-        ['Changes…', () => gitAction(f, 'changes')], '-',
-        ['Pull…', () => gitAction(f, 'pull')], ['Push…', () => gitAction(f, 'push')], ['Switch branch…', () => gitAction(f, 'switch')], '-',
+        ['Changes', () => gitAction(f, 'changes')], '-',
+        ['Pull', () => gitAction(f, 'pull')], ['Push', () => gitAction(f, 'push')], ['Switch branch', () => gitAction(f, 'switch')], '-',
         ['Hide folder', () => { f.hidden = true; rerender(); toast(`Hid ${esc(f.name)}. Show it again under Settings › Loom.`, 'Undo', () => { f.hidden = false; rerender() }, 5000) }],
       ])
     }
@@ -1313,9 +1313,9 @@ function bindTree(root, m, render, opts = {}) {
     const unread = s.status === 'unread'
     openMenu(e.clientX, e.clientY, [
       [unread ? 'Mark as read' : 'Mark as unread', () => { if (s.status !== 'running' && s.status !== 'waiting') s.status = unread ? null : 'unread'; rerender() }], '-',
-      ['Rename…', () => toast('Rename session: the new title shows everywhere in OpenCode')],
-      ['Fork…', () => toast('Fork from message: pick the prompt where the fork starts')],
-      ['Changes…', () => document.getElementById('changes').scrollIntoView()], '-',
+      ['Rename', () => toast('Rename session: the new title shows everywhere in OpenCode')],
+      ['Fork', () => toast('Fork from message: pick the prompt where the fork starts')],
+      ['Changes', () => document.getElementById('changes').scrollIntoView()], '-',
       pg != null ? ['Pin', null] : [s.pinned ? 'Unpin' : 'Pin', () => { s.pinned = !s.pinned; rerender() }],
       pg != null
         ? ['Unpin globally', () => { const it = m.pinned.splice(pg, 1)[0]; const f = m.folders.find(x => x.name === it.folder); if (f) f.sessions.push({ title: it.title, time: it.time }); rerender() }]
@@ -1655,7 +1655,7 @@ function paintPR() {
   let h = `<div class="repo">acme/checkout-api #481<button type="button" class="ibtn" data-pr-refresh data-tip="Refresh">${ic('refresh')}</button></div>
     <h4><a href="#prs" data-tip="Open on GitHub" style="text-decoration:none">feat(refunds): support partial refunds</a></h4>
     <div class="badges"><span class="pb g">Open</span><span class="pb">Review required</span><span class="pb g">Checks passed</span></div>
-    ${PR.notice ? `<div class="note"><span>This folder is on <code>main</code>, not the PR's branch <code>feat/partial-refunds</code>.</span><button type="button" class="gbtn" data-pr-switch>Switch branch…</button></div>` : ''}
+    ${PR.notice ? `<div class="note"><span>This folder is on <code>main</code>, not the PR's branch <code>feat/partial-refunds</code>.</span><button type="button" class="gbtn" data-pr-switch>Switch branch</button></div>` : ''}
     <dl class="facts"><dt>Author</dt><dd>alex</dd><dt>Branch</dt><dd><code>feat/partial-refunds → main</code></dd><dt>Changes</dt><dd>7 files <span class="n a">+214</span> <span class="n r">−38</span></dd><dt>Updated</dt><dd>2m</dd></dl>
     <div class="psec"><div class="psec-h">Unresolved comments <span class="cnt">${open.length}</span>${nn ? `<span class="cnt b">${nn} new</span>` : ''}
       <span class="end">${nn ? `<button type="button" class="gbtn" data-pr-seen>Mark as seen</button>` : ''}${open.length > 1 ? `<button type="button" class="gbtn" data-pr-fix="all" data-tip="Ask the agent to fix every unresolved thread, push, reply on each and resolve them" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix all</button><button type="button" class="gbtn" data-pr-ask="all" data-tip="Send every unresolved thread to the agent and ask it to assess each and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent about all</button>` : ''}</span></div>`
@@ -1837,7 +1837,7 @@ pop.addEventListener('click', e => {
   if (q('[data-act="pr"],[data-act="pull"],[data-act="push"],[data-act="changes"],[data-act="new"]')) {
     const a = q('[data-act]').dataset.act
     if (a === 'new') { const f = popM.folders[+q('.row').dataset.f]; P.step = f.name; P.hl = 0; return paintPop(true) }
-    return toast({ pr: 'Opens the pull request panel', pull: 'Pull… runs git pull', push: 'Push… runs git push', changes: 'Opens the Git changes panel' }[a])
+    return toast({ pr: 'Opens the pull request panel', pull: 'Pull runs git pull', push: 'Push runs git push', changes: 'Opens the Git changes panel' }[a])
   }
   if (q('[data-act="archive"]')) { const r = q('.row'); const s = popM.folders[+r.dataset.f].sessions.splice(+r.dataset.s, 1)[0]; paintPop(true); return toast(`Archived “${esc(s.title)}”`) }
   const row = q('[data-nav]')

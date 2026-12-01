@@ -132,6 +132,46 @@ const FOLDER_SIZES = [13, 13.5, 14, 14.5, 15, 15.5, 16, 16.5, 17, 17.5, 18] as c
 const [folderFontSize, setFolderFontSize] = createSignal(14)
 const TOOLTIP_DELAY_MS = 500
 
+type OpenApp = { id: string; label: string; openWith?: string; reveal?: true }
+
+const openAppsFor = (os: "macos" | "windows" | "linux"): OpenApp[] => {
+  if (os === "macos") {
+    return [
+      { id: "cursor", label: "Cursor", openWith: "Cursor" },
+      { id: "vscode", label: "VS Code", openWith: "Visual Studio Code" },
+      { id: "zed", label: "Zed", openWith: "Zed" },
+      { id: "sublime-text", label: "Sublime Text", openWith: "Sublime Text" },
+      { id: "textmate", label: "TextMate", openWith: "TextMate" },
+      { id: "antigravity", label: "Antigravity", openWith: "Antigravity" },
+      { id: "xcode", label: "Xcode", openWith: "Xcode" },
+      { id: "android-studio", label: "Android Studio", openWith: "Android Studio" },
+      { id: "terminal", label: "Terminal", openWith: "Terminal" },
+      { id: "iterm2", label: "iTerm", openWith: "iTerm" },
+      { id: "ghostty", label: "Ghostty", openWith: "Ghostty" },
+      { id: "warp", label: "Warp", openWith: "Warp" },
+      { id: "finder", label: "Finder", reveal: true },
+    ]
+  }
+  if (os === "windows") {
+    return [
+      { id: "cursor", label: "Cursor", openWith: "cursor" },
+      { id: "vscode", label: "VS Code", openWith: "code" },
+      { id: "zed", label: "Zed", openWith: "zed" },
+      { id: "sublime-text", label: "Sublime Text", openWith: "Sublime Text" },
+      { id: "windows-terminal", label: "Windows Terminal", openWith: "wt" },
+      { id: "powershell", label: "PowerShell", openWith: "powershell" },
+      { id: "finder", label: "File Explorer", reveal: true },
+    ]
+  }
+  return [
+    { id: "cursor", label: "Cursor", openWith: "cursor" },
+    { id: "vscode", label: "VS Code", openWith: "code" },
+    { id: "zed", label: "Zed", openWith: "zed" },
+    { id: "sublime-text", label: "Sublime Text", openWith: "Sublime Text" },
+    { id: "finder", label: "File Manager", reveal: true },
+  ]
+}
+
 let measureCtx: CanvasRenderingContext2D | null | undefined
 
 const textWidth = (text: string, font: string, letterSpacing: number) => {
@@ -388,6 +428,7 @@ export default Plugin.define({
     gitLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     activityTime: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
+    openIn: Store.global(Schema.Struct({ app: Schema.String }), { app: "none" }),
     folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
     afterArchive: Store.global(Schema.Struct({ go: Schema.Literals(["previous", "next", "stay"]) }), {
       go: "previous",
@@ -458,7 +499,7 @@ export default Plugin.define({
       "prs.open": "{{count}} open",
       "pr.title": "Pull request",
       "pr.otherBranch": "This folder is on {{current}}, not the PR's branch {{branch}}.",
-      "pr.switchBranch": "Switch branch…",
+      "pr.switchBranch": "Switch branch",
       "pr.openOnGitHub": "Open on GitHub",
       "pr.fixOne": "Fix",
       "pr.fixOneHint": "Ask the agent to fix this, push, reply on the thread and resolve it",
@@ -543,12 +584,17 @@ export default Plugin.define({
       "settings.branchLineDescription": "The folder's current git branch, under its name.",
       "settings.gitLine": "Show git counts under folders",
       "settings.gitLineDescription":
-        "Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull…, Push… or Changes….",
+        "Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull, Push or Changes.",
       "settings.activityTime": "Show last activity time",
       "settings.activityTimeDescription":
         "How long ago each session last ran, in the left sidebar. Always shown in the pop-up.",
       "settings.folderSize": "Folder name size",
       "settings.folderSizeDescription": "Text size for folder names in the left sidebar and the pop-up's All tab.",
+      "settings.openIn": "Open folder in",
+      "settings.openInDescription": "Adds an Open in… item to each folder's right-click menu.",
+      "settings.openIn.none": "Off",
+      "openIn.menu": "Open in {{app}}",
+      "openIn.failed": "Couldn't open in {{app}}",
       "settings.folderOrder": "Folder order",
       "settings.folderOrderDescription":
         "How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the folder whose session last worked first.",
@@ -603,15 +649,15 @@ export default Plugin.define({
       "command.leftHide": "Hide Loom from left sidebar",
       "left.failed": "Sessions sidebar couldn't load",
       "left.failedDescription": "The built-in sidebar is shown instead. The ⌘⇧E pop-up still works.",
-      rename: "Rename…",
+      rename: "Rename",
       "rename.title": "Rename session",
       "rename.failed": "Couldn't rename session",
       markUnread: "Mark as unread",
       markRead: "Mark as read",
       hideFolder: "Hide folder",
-      "git.pull": "Pull…",
-      "git.push": "Push…",
-      "git.switch": "Switch branch…",
+      "git.pull": "Pull",
+      "git.push": "Push",
+      "git.switch": "Switch branch",
       "git.switchTitle": "Switch branch in {{folder}}",
       "git.switchPlaceholder": "Search branches",
       "git.localBranches": "Local branches",
@@ -651,9 +697,9 @@ export default Plugin.define({
       "git.behind": "{{count}} to pull (as of the last fetch)",
       "git.ahead": "{{count}} to push",
       "git.changes": "{{count}} changed files",
-      fork: "Fork…",
+      fork: "Fork",
       archive: "Archive",
-      changes: "Changes…",
+      changes: "Changes",
       "changes.title": "Git changes",
       "changes.modeLabel": "Which changes",
       "changes.mode.unstaged": "Unstaged",
@@ -1616,15 +1662,61 @@ export default Plugin.define({
       })
     }
 
-    const folderMenu = (directory: string): MenuEntry[] => [
-      { label: ctx.t("changes"), run: () => void showChanges({ directory }) },
-      "separator",
-      { label: ctx.t("git.pull"), run: () => void pull(directory) },
-      { label: ctx.t("git.push"), run: () => push(directory) },
-      { label: ctx.t("git.switch"), run: () => void switchBranch(directory) },
-      "separator",
-      { label: ctx.t("hideFolder"), run: () => setHidden(directory, true) },
-    ]
+    const desktopApps = ctx.desktop ? openAppsFor(ctx.desktop.os) : []
+    const [installedApps, setInstalledApps] = createSignal<Set<string>>()
+    if (ctx.desktop) {
+      const desktop = ctx.desktop
+      void Promise.all(
+        desktopApps.map(async (app) =>
+          app.reveal || !app.openWith
+            ? app.id
+            : (await desktop.installed(app.openWith).catch(() => false))
+              ? app.id
+              : undefined,
+        ),
+      ).then((ids) => setInstalledApps(new Set(ids.filter((id): id is string => !!id))))
+    }
+    const availableOpenApps = createMemo(() => {
+      const installed = installedApps()
+      const selected = ctx.stores.openIn.value.app
+      if (!installed) return desktopApps
+      return desktopApps.filter((app) => installed.has(app.id) || app.id === selected)
+    })
+    const selectedOpenApp = () => desktopApps.find((app) => app.id === ctx.stores.openIn.value.app)
+    const openInApp = async (directory: string, app: OpenApp) => {
+      const desktop = ctx.desktop
+      if (!desktop) return
+      try {
+        if (app.reveal) {
+          const ok = await desktop.reveal(directory)
+          if (!ok) ctx.toast.show({ variant: "error", title: ctx.t("openIn.failed", { app: app.label }) })
+        } else {
+          await desktop.launch(directory, app.openWith)
+        }
+      } catch (cause) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("openIn.failed", { app: app.label }),
+          description: cause instanceof Error ? cause.message : undefined,
+        })
+      }
+    }
+
+    const folderMenu = (directory: string): MenuEntry[] => {
+      const app = selectedOpenApp()
+      return [
+        { label: ctx.t("changes"), run: () => void showChanges({ directory }) },
+        ...(app && ctx.desktop
+          ? [{ label: ctx.t("openIn.menu", { app: app.label }), run: () => void openInApp(directory, app) }]
+          : []),
+        "separator",
+        { label: ctx.t("git.pull"), run: () => void pull(directory) },
+        { label: ctx.t("git.push"), run: () => push(directory) },
+        { label: ctx.t("git.switch"), run: () => void switchBranch(directory) },
+        "separator",
+        { label: ctx.t("hideFolder"), run: () => setHidden(directory, true) },
+      ]
+    }
 
     const ContextMenu = () => {
       const close = () => setMenu(undefined)
@@ -3000,6 +3092,16 @@ export default Plugin.define({
           description: ctx.t("settings.perFolderDescription"),
           keywords: "sessions per folder show more count limit loom",
         },
+        ...(ctx.desktop
+          ? [
+              {
+                id: "open-in",
+                title: ctx.t("settings.openIn"),
+                description: ctx.t("settings.openInDescription"),
+                keywords: "open in cursor vscode zed sublime editor terminal finder explorer folder loom",
+              },
+            ]
+          : []),
         {
           id: "after-archive",
           title: ctx.t("settings.afterArchive"),
@@ -3148,6 +3250,23 @@ export default Plugin.define({
                 }}
               />
             </ui.SettingsRow>
+            <Show when={ctx.desktop}>
+              <ui.SettingsRow
+                id="open-in"
+                title={ctx.t("settings.openIn")}
+                description={ctx.t("settings.openInDescription")}
+              >
+                <ui.Select
+                  label={ctx.t("settings.openIn")}
+                  options={[
+                    { value: "none", label: ctx.t("settings.openIn.none") },
+                    ...availableOpenApps().map((app) => ({ value: app.id, label: app.label })),
+                  ]}
+                  value={ctx.stores.openIn.value.app}
+                  onChange={(app) => ctx.stores.openIn.set({ app })}
+                />
+              </ui.SettingsRow>
+            </Show>
           </ui.SettingsSection>
           <ui.SettingsSection title={ctx.t("settings.sessions")}>
             <ui.SettingsRow

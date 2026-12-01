@@ -77,7 +77,10 @@ function buildTree(files: readonly ChangedFile[]): TreeNode {
 
 const filesUnder = (node: TreeNode): ChangedFile[] => [...node.files, ...node.dirs.flatMap(filesUnder)]
 
-const pathsOf = (node: TreeNode) => filesUnder(node).map((file) => file.path).join("\n")
+const pathsOf = (node: TreeNode) =>
+  filesUnder(node)
+    .map((file) => file.path)
+    .join("\n")
 
 type StageState = "none" | "partial" | "all"
 const stageStateOf = (files: readonly ChangedFile[]): StageState => {
@@ -101,7 +104,11 @@ const countsIn = (file: ChangedFile, mode: DiffMode) =>
 
 const statusOf = (file: ChangedFile, mode: DiffMode) => {
   const letter =
-    mode === "staged" || mode === "range" ? file.staged : mode === "unstaged" ? file.unstaged : (file.unstaged ?? file.staged)
+    mode === "staged" || mode === "range"
+      ? file.staged
+      : mode === "unstaged"
+        ? file.unstaged
+        : (file.unstaged ?? file.staged)
   return letter === "?" ? "A" : (letter ?? "M")
 }
 
@@ -167,12 +174,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [commits, setCommits] = createSignal<BranchCommits>()
     const [rangeFiles, setRangeFiles] = createStore<{ key?: string; files: ChangedFile[] }>({ files: [] })
     // The commits a commit view compares; undefined until the commit list has loaded.
-    const range = createMemo(() => {
-      const view = commitView()
-      const list = commits()
-      if (!view || !list?.from || !list.head) return undefined
-      return view === "all" ? { from: list.from, to: list.head } : { from: `${view}^`, to: view }
-    }, undefined, { equals: (a, b) => a?.from === b?.from && a?.to === b?.to })
+    const range = createMemo(
+      () => {
+        const view = commitView()
+        const list = commits()
+        if (!view || !list?.from || !list.head) return undefined
+        return view === "all" ? { from: list.from, to: list.head } : { from: `${view}^`, to: view }
+      },
+      undefined,
+      { equals: (a, b) => a?.from === b?.from && a?.to === b?.to },
+    )
     // Refreshes are reconciled by path, so unchanged files keep their rows and loaded diffs instead of re-rendering.
     const [changes, setChanges] = createStore<{ loaded: boolean; branch?: string; files: ChangedFile[] }>({
       loaded: false,
@@ -206,7 +217,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const rpc = deps.rpc()
       if (!rpc) return
       const current = ++commitsGeneration
-      const result = (await rpc.gitCommits({ directory: props.directory }).catch(() => undefined)) as BranchCommits | undefined
+      const result = (await rpc.gitCommits({ directory: props.directory }).catch(() => undefined)) as
+        BranchCommits | undefined
       if (current !== commitsGeneration || !result) return
       setCommits(result)
       // A commit that left the branch (amend, rebase) falls back to all commits, and no commits to the working copy.
@@ -318,7 +330,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       setBusy(true)
       try {
         const result = await action()
-        if (result && !result.ok) ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: result.output })
+        if (result && !result.ok)
+          ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: result.output })
       } catch (cause) {
         ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: String(cause) })
       } finally {
@@ -350,7 +363,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const untracked = targets.filter((file) => file.unstaged === "?").map((file) => file.path)
       const tracked = targets.filter((file) => file.unstaged !== "?").map((file) => file.path)
       const ok = await ctx.dialogs.confirm({
-        title: targets.length === 1 ? ctx.t("changes.revertOne", { file: basename(targets[0].path) }) : ctx.t("changes.revertMany", { count: targets.length }),
+        title:
+          targets.length === 1
+            ? ctx.t("changes.revertOne", { file: basename(targets[0].path) })
+            : ctx.t("changes.revertMany", { count: targets.length }),
         description: ctx.t(untracked.length ? "changes.revertUntracked" : "changes.revertDescription"),
         confirm: ctx.t("changes.revert"),
         danger: true,
@@ -452,7 +468,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     style={{ "padding-left": `${8 + rowProps.depth * 12}px` }}
                     onClick={() => setFolded(dir.path, !folded[dir.path])}
                   >
-                    <ui.Icon name={folded[dir.path] ? "chevron-right" : "chevron-down"} size="small" class="wcp-chevron" />
+                    <ui.Icon
+                      name={folded[dir.path] ? "chevron-right" : "chevron-down"}
+                      size="small"
+                      class="wcp-chevron"
+                    />
                     <Show when={!commitView()}>
                       <Checkbox state={stageStateOf(group())} label={dir.path} onToggle={() => toggle(group())} />
                     </Show>
@@ -597,7 +617,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                         when={(commits()?.commits.length ?? 0) > 0}
                         fallback={
                           <div class="wcp-menu-note">
-                            {commits()?.base ? ctx.t("changes.noCommits", { base: commits()?.base ?? "" }) : ctx.t("changes.noBase")}
+                            {commits()?.base
+                              ? ctx.t("changes.noCommits", { base: commits()?.base ?? "" })
+                              : ctx.t("changes.noBase")}
                           </div>
                         }
                       >
@@ -649,7 +671,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           </div>
           <Show when={changes.branch}>
             {(name) => (
-              <ui.Button variant="ghost" size="small" onClick={() => deps.switchBranch(props.directory)} class="wcp-branch">
+              <ui.Button
+                variant="ghost"
+                size="small"
+                onClick={() => deps.switchBranch(props.directory)}
+                class="wcp-branch"
+              >
                 {name()}
                 <ui.Icon name="chevron-down" size="small" />
               </ui.Button>
@@ -727,7 +754,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                               class="wcp-chevron"
                             />
                             <Show when={!commitView()}>
-                              <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
+                              <Checkbox
+                                state={stageStateOf([file])}
+                                label={file.path}
+                                onToggle={() => toggle([file])}
+                              />
                             </Show>
                             <span class="wcp-badge" style={{ color: badge.color }}>
                               {badge.label}
@@ -757,7 +788,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                             </Show>
                           </div>
                           <Show when={!collapsedFiles[file.path]}>
-                            <DiffBody directory={props.directory} file={file} mode={mode()} range={range()} root={scroller()} />
+                            <DiffBody
+                              directory={props.directory}
+                              file={file}
+                              mode={mode()}
+                              range={range()}
+                              root={scroller()}
+                            />
                           </Show>
                         </div>
                       )
@@ -780,11 +817,21 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   onDblClick={() => deps.fileList.setWidth(0)}
                 />
                 <div class="wcp-search">
-                  <ui.TextInput type="search" label={ctx.t("changes.search")} placeholder={ctx.t("changes.search")} value={query()} onInput={setQuery} />
+                  <ui.TextInput
+                    type="search"
+                    label={ctx.t("changes.search")}
+                    placeholder={ctx.t("changes.search")}
+                    value={query()}
+                    onInput={setQuery}
+                  />
                 </div>
                 <div class="wcp-row wcp-all">
                   <Show when={!commitView()}>
-                    <Checkbox state={stageStateOf(visibleFiles())} label={ctx.t("changes.stageAll")} onToggle={() => toggle(visibleFiles())} />
+                    <Checkbox
+                      state={stageStateOf(visibleFiles())}
+                      label={ctx.t("changes.stageAll")}
+                      onToggle={() => toggle(visibleFiles())}
+                    />
                   </Show>
                   <span class="wcp-name">{ctx.plural("changes.filesChanged", visibleFiles().length)}</span>
                   <span class="wcp-spacer" />
@@ -825,10 +872,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     let placeholder: HTMLDivElement | undefined
     createEffect(() => {
       if (near() || !placeholder) return
-      const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), {
-        root: props.root ?? null,
-        rootMargin: "800px 0px",
-      })
+      const observer = new IntersectionObserver(
+        (entries) => entries.some((entry) => entry.isIntersecting) && setNear(true),
+        {
+          root: props.root ?? null,
+          rootMargin: "800px 0px",
+        },
+      )
       observer.observe(placeholder)
       onCleanup(() => observer.disconnect())
     })
@@ -838,7 +888,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     // Reloads when the file, the mode or its line counts change, so edits on disk show up without a click.
     createEffect(() => {
-      const key = [props.directory, props.file.path, props.mode, JSON.stringify(countsIn(props.file, props.mode)), props.file.staged, props.file.unstaged]
+      const key = [
+        props.directory,
+        props.file.path,
+        props.mode,
+        JSON.stringify(countsIn(props.file, props.mode)),
+        props.file.staged,
+        props.file.unstaged,
+      ]
       void key
       const range = props.range
       const rpc = deps.rpc()
@@ -875,8 +932,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const all = lines()
       const oldLines = all.filter((line) => line.kind !== "add")
       const newLines = all.filter((line) => line.kind !== "del")
-      const oldHtml = highlightLines(oldLines.map((line) => line.text), language)
-      const newHtml = highlightLines(newLines.map((line) => line.text), language)
+      const oldHtml = highlightLines(
+        oldLines.map((line) => line.text),
+        language,
+      )
+      const newHtml = highlightLines(
+        newLines.map((line) => line.text),
+        language,
+      )
       const result: string[] = []
       let oldIndex = 0
       let newIndex = 0
@@ -910,15 +973,21 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         return value ?? { top: 0, bottom: 0 }
       }
       const hidden = () => gapProps.block.to - gapProps.block.from - shown().top - shown().bottom
-      const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index)
+      const range = (from: number, to: number) =>
+        Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index)
       const grow = (side: "top" | "bottom") => {
         const current = shown()
         const add = Math.min(EXPAND_STEP, hidden())
-        setOpen(gapProps.block.id, side === "top" ? { ...current, top: current.top + add } : { ...current, bottom: current.bottom + add })
+        setOpen(
+          gapProps.block.id,
+          side === "top" ? { ...current, top: current.top + add } : { ...current, bottom: current.bottom + add },
+        )
       }
       return (
         <>
-          <For each={range(gapProps.block.from, gapProps.block.from + shown().top)}>{(index) => <Line index={index} />}</For>
+          <For each={range(gapProps.block.from, gapProps.block.from + shown().top)}>
+            {(index) => <Line index={index} />}
+          </For>
           <Show when={hidden() > 0}>
             <div class="wcp-gap">
               <span class="wcp-gap-arrows">
@@ -930,11 +999,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 </button>
               </span>
               <button type="button" class="wcp-gap-label" onClick={() => setOpen(gapProps.block.id, "all")}>
-                {ctx.t("changes.unmodified", { count: hidden() })}
+                <span class="wcp-gap-text">{ctx.t("changes.unmodified", { count: hidden() })}</span>
               </button>
             </div>
           </Show>
-          <For each={range(gapProps.block.to - shown().bottom, gapProps.block.to)}>{(index) => <Line index={index} />}</For>
+          <For each={range(gapProps.block.to - shown().bottom, gapProps.block.to)}>
+            {(index) => <Line index={index} />}
+          </For>
         </>
       )
     }
@@ -947,7 +1018,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               {(value) => (
                 <Show
                   when={!value().binary && !value().tooLarge}
-                  fallback={<div class="wcp-empty">{ctx.t(value().binary ? "changes.binary" : "changes.tooLarge")}</div>}
+                  fallback={
+                    <div class="wcp-empty">{ctx.t(value().binary ? "changes.binary" : "changes.tooLarge")}</div>
+                  }
                 >
                   <div class="wcp-lines">
                     <For each={blocks()}>
