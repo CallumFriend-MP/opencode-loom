@@ -1814,8 +1814,19 @@
   text-decoration: underline;
 }
 
+/* The app's tooltip wrapper is the row's flex item, so it carries the shrinking and the button inside truncates.
+   This reaches into the app's markup; if that changes, long branch names just stop truncating. */
+.wpr-meta-row > [data-component="tooltip-v2-trigger"]:has(> .wpr-branch-inline) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.wpr-meta-row > [data-component="tooltip-v2-trigger"]:has(> .wpr-meta-stats) {
+  flex-shrink: 0;
+}
+
 .wpr-branch-inline {
-  flex: 1;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   padding: 0;

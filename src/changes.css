@@ -909,8 +909,15 @@
   gap: 6px;
 }
 
+/* Each button sits in a tooltip wrapper, which is the grid cell; the wrap grows to fill it so the button takes the
+   full half-width. */
+.wcp-commit-actions > * {
+  min-width: 0;
+}
+
 .wcp-commit-btn-wrap {
   display: flex;
+  flex: 1;
   min-width: 0;
 }
 
