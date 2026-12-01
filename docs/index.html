@@ -33,8 +33,8 @@ code, kbd, pre, .mono { font-family: var(--mono); font-feature-settings: "calt" 
 .nav { height: 76px; display: flex; align-items: center; gap: 32px; border-bottom: 1px solid var(--g5); }
 .brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; color: var(--g11); font: 400 17px var(--mono); }
 .brand small { font-size: 13px; color: var(--g8); }
-.nav-links { display: flex; gap: 22px; margin-left: auto; font: 400 14px var(--mono); }
-.nav-links a { text-decoration: none; color: var(--g9); }
+.nav-links { display: flex; gap: 18px; margin-left: auto; font: 400 14px var(--mono); }
+.nav-links a { text-decoration: none; color: var(--g9); white-space: nowrap; }
 .nav-links a span { color: var(--g7); }
 .nav-links a:hover { color: var(--g11); }
 .nav-present { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; font: 400 13.5px var(--mono); color: var(--g10); border: 1px solid var(--g5); }
@@ -194,7 +194,7 @@ footer img { display: block; height: 20px; }
 .row.unread .ttl { font-weight: 600; }
 .pin { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); opacity: .42; display: flex; }
 .pin .ic, .pin-i .ic { width: 12px; height: 12px; }
-.pin-i { display: flex; opacity: .42; }
+.pin-i { display: flex; opacity: .5; }
 .tm { font-size: 11px; opacity: .5; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 400; }
 .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; opacity: .8; margin-right: 2px; flex: none; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -206,36 +206,51 @@ footer img { display: block; height: 20px; }
 .fgroup + .fgroup { margin-top: 10px; }
 .fgroup.closed + .fgroup { margin-top: 3px; }
 .fold { align-items: flex-start; padding: 5px 8px; }
-.fold.empty { opacity: .55; }
-.ficon { display: flex; opacity: .6; margin-top: 2px; }
+.fold.empty .fstack { opacity: .55; }
+.fold.empty .ficon { opacity: .33; }
+.fold.empty:hover .ficon { opacity: .47; }
+.ficon { display: flex; opacity: .6; margin-top: var(--fit, 1.8px); }
 .fold:hover .ficon { opacity: .85; }
+.fold.single { align-items: center; }
+.fold.single .ficon { margin-top: 0; }
 .fstack { flex: 1; min-width: 0; display: flex; flex-direction: column; row-gap: 2px; line-height: 1.25; }
 .fline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .fname { flex: 1; min-width: 0; font-size: var(--fs, 14px); font-weight: 580; letter-spacing: var(--ftr, -.005em); line-height: var(--flh, 18px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fold .mini { display: grid; visibility: hidden; }
+/* As in the plugin: the + and the collapsed folder's marker float at the end of the name line, so the branch and counts keep the full width. */
+.fold .mini { display: grid; visibility: hidden; position: absolute; top: calc(5px + (var(--flh, 18px) - 14px) / 2); right: 8px; }
 .fold:hover .mini { visibility: visible; }
+.fold.has-st .mini { right: 28px; }
+.fstat { position: absolute; top: 5px; right: 8px; height: var(--flh, 18px); display: flex; align-items: center; }
+.fstat .udot { margin-right: 0; }
+.fold.has-st .fname, .fold:hover .fname { margin-right: 20px; }
+.fold.has-st:hover .fname { margin-right: 40px; }
+.fold.no-git .mini, .fold.no-git .fstat { top: 50%; transform: translateY(-50%); }
+.fold.no-git.has-st .meta, .fold.no-git:hover .meta { margin-right: 20px; }
+.fold.no-git.has-st:hover .meta { margin-right: 40px; }
 .meta { display: flex; align-items: center; column-gap: 8px; font-size: 11px; min-width: 0; font-weight: 400; }
-.br { opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.prico { display: flex; flex: none; }
+.br { flex: 1; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+[data-mq][data-scrolling] { text-overflow: clip; }
+.mq-in { display: inline-block; white-space: pre; }
+.prico { display: flex; flex: none; margin: -2px -8px -2px -3px; padding: 1px 2px; border: 1px solid transparent; border-radius: 4px; }
+.prico:hover { border-color: color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); }
 .prico .ic { width: 12px; height: 12px; }
 .prico.open { color: var(--green); }
 .prico.merged { color: var(--purple); }
 .prico.draft { color: var(--mut); opacity: .65; }
-.counts { margin-left: auto; display: flex; gap: 8px; flex: none; }
-.chip { display: inline-flex; align-items: center; gap: 0; margin: -1px -4px; padding: 0 3px; border: 1px solid transparent; border-radius: 4px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .5; }
-.chip:hover { opacity: 1; border-color: color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); }
+.counts { margin-left: auto; display: flex; gap: 8px; flex: none; opacity: .5; }
+.chip { display: inline-flex; align-items: center; gap: 0; margin: -1px -4px; padding: 0 3px; border: 1px solid transparent; border-radius: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.chip:hover { border-color: color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); }
 .chip:active { background: color-mix(in srgb, currentColor 22%, transparent); }
 .chip .ic { width: 12px; height: 12px; margin-right: -1px; }
 .chip .dn { transform: rotate(180deg); }
-.more { padding: 2px 0 4px 20px; }
+.more { display: flex; gap: 4px; padding: 2px 0 4px 20px; }
 .more button { padding: 2px 8px; border-radius: 6px; font-size: 11.5px; opacity: .45; }
 .more button:hover { opacity: .85; background: color-mix(in srgb, currentColor 7%, transparent); }
 .pinned { margin-bottom: 10px; padding-bottom: 10px; position: relative; }
 .pinned::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 1px; background: color-mix(in srgb, currentColor 10%, transparent); }
 .slabel { padding: 4px 8px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; opacity: .45; }
 .fr { font-size: 11px; opacity: .5; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; flex: none; }
-.set-row.na { opacity: .4; }
-.set-row.na .tog, .set-row.na .asel { pointer-events: none; }
+.fr.ctx { max-width: 35%; }
 
 /* menus, tooltips, toasts, dialogs */
 .amenu { position: fixed; z-index: 80; min-width: 190px; padding: 2px; border-radius: 6px; background: #242424; box-shadow: var(--elev); color: #fafafa; font: 400 13px var(--sans); }
@@ -335,17 +350,19 @@ footer img { display: block; height: 20px; }
 .n.a { color: var(--add); } .n.r { color: var(--del); }
 .cp-body { display: flex; flex: 1; min-height: 0; }
 .cp-diffs { flex: 1; min-width: 0; overflow: auto; }
-.cp-tree { width: 290px; flex: none; border-left: 1px solid var(--bd); padding: 8px 6px; overflow: auto; }
-.cp-tree .asearch { margin: 0 2px 6px; }
-.crow { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: 6px; white-space: nowrap; }
+.cp-tree { width: 42%; min-width: 240px; max-width: 560px; flex: none; border-left: 1px solid var(--bd); padding-bottom: 12px; overflow: auto; }
+.cp-tree .asearch { margin: 8px 8px 4px; }
+.crow { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; white-space: nowrap; }
 .crow:hover { background: var(--hov); }
+.crow.all { padding-left: 10px; }
+.crow.all:hover { background: none; }
 .crow.sel { background: color-mix(in srgb, currentColor 11%, transparent); }
-.crow.out { opacity: .45; }
+.crow.out .nm, .crow.out .ft { opacity: .45; }
 .crow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.crow .nums { display: flex; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.crow .cmeta { display: flex; align-items: center; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .crow .x { display: none; }
-.crow:hover .x, .crow.sel .x { display: grid; }
-.crow:hover .nums, .crow.sel .nums.has-x { display: none; }
+.crow:hover .x, .crow.file.sel .x { display: grid; }
+.crow.can-x:is(:hover, .sel) .cmeta { display: none; }
 .ft { width: 18px; font: 600 10px var(--mono); text-align: center; flex: none; }
 .ft.ts { color: #3178c6; } .ft.md { color: #7aa2f7; }
 .sq { width: 11px; height: 11px; border: 1px solid currentColor; border-radius: 2px; font-size: 9px; line-height: 1; display: grid; place-items: center; flex: none; }
@@ -358,11 +375,10 @@ footer img { display: block; height: 20px; }
 .fh.sel { box-shadow: inset 2px 0 0 var(--sel); }
 .fh .tw { display: flex; opacity: .6; transition: transform .12s; }
 .fh.shut .tw { transform: rotate(-90deg); }
-.fh .path { flex: 1; min-width: 0; direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.fh .path { min-width: 0; direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fh .path bdi { direction: ltr; unicode-bidi: isolate; }
-.fh .path .dir { opacity: .55; }
-.fh .nums { display: flex; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.fbody { border-bottom: 1px solid var(--bd); padding-bottom: 4px; }
+.fh .nums { display: flex; flex: none; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.fbody { border-bottom: 1px solid var(--bd); padding: 6px 0 10px; }
 .dl { display: grid; grid-template-columns: 52px minmax(0, 1fr); font: 400 12px/20px var(--mono); font-feature-settings: "calt" 0; }
 .dl .ln { text-align: right; padding-right: 12px; opacity: .45; font-variant-numeric: tabular-nums; }
 .dl code { white-space: pre; overflow: hidden; text-overflow: clip; padding-right: 10px; }
@@ -371,10 +387,11 @@ footer img { display: block; height: 20px; }
 .dl.d { background: color-mix(in srgb, var(--del) 14%, transparent); }
 .dl.d .ln { background: color-mix(in srgb, var(--del) 22%, transparent); color: var(--del); opacity: 1; }
 .gap { min-height: 28px; margin: 4px 10px; border-radius: 6px; background: color-mix(in srgb, currentColor 7%, transparent); display: flex; align-items: stretch; font-size: 12px; }
-.gap .ar { width: 32px; display: flex; flex-direction: column; justify-content: center; align-items: center; border-right: 1px solid color-mix(in srgb, currentColor 10%, transparent); opacity: .6; }
+.gap .ar { width: 32px; display: flex; flex-direction: column; justify-content: center; align-items: center; border-right: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+.gap .ar button { display: grid; height: 14px; place-items: center; opacity: .6; }
 .gap .ar .ic { width: 12px; height: 12px; }
-.gap .lbl { padding: 0 12px; opacity: .6; display: flex; align-items: center; }
-.gap:hover .lbl { opacity: .9; }
+.gap .lbl { flex: 1; padding: 0 12px; opacity: .6; display: flex; align-items: center; }
+.gap .lbl:hover, .gap .ar button:hover { opacity: 1; }
 .k { color: #c678dd; } .f { color: #61afef; } .s { color: #98c379; } .nu { color: #d19a66; } .t { color: #e5c07b; } .cmt { color: #7f848e; }
 .empty-note { padding: 40px 20px; text-align: center; color: var(--mut); font-size: 13px; }
 
@@ -412,28 +429,27 @@ footer img { display: block; height: 20px; }
 .pb.y { background: color-mix(in srgb, #e3a33b 22%, transparent); }
 .pb.b { background: color-mix(in srgb, #3b6fd1 30%, transparent); }
 .pb.p { background: color-mix(in srgb, #a371f7 24%, transparent); }
-.note { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; padding: 6px 6px 6px 10px; border-radius: 8px; background: color-mix(in srgb, #e3a33b 16%, transparent); font-size: 12px; line-height: 1.4; }
-.note span { flex: 1; }
-.note code, .facts code { font-family: var(--mono); font-size: 11.5px; }
+.facts code { font-family: var(--mono); font-size: 11.5px; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: 12px; }
 .facts dt { opacity: .6; }
 .facts dd { margin: 0; }
 .psec { margin-top: 20px; }
-.psec-h { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-weight: 600; flex-wrap: wrap; }
+.psec-h { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-weight: 600; flex-wrap: wrap; }
 .cnt { padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 400; background: color-mix(in srgb, currentColor 14%, transparent); }
 .cnt.b { background: color-mix(in srgb, #3b6fd1 30%, transparent); }
 .psec-h .end { margin-left: auto; display: flex; gap: 2px; font-weight: 400; }
 .thr { border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 8px; margin-bottom: 12px; overflow: hidden; transition: opacity .3s, border-color .3s; }
 .thr.new { border-color: color-mix(in srgb, #3b6fd1 55%, transparent); }
 .thr.done { opacity: .45; }
-.thr-h { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; background: color-mix(in srgb, currentColor 5%, transparent); font-size: 12px; }
+.thr-h { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; background: color-mix(in srgb, currentColor 5%, transparent); font-size: 12px; }
 .thr-h .loc { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
 .cmt-b { padding: 8px 10px; font-size: 13px; line-height: 1.45; }
 .cmt-b + .cmt-b { border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
 .cmt-b.nr { box-shadow: inset 2px 0 0 #3b6fd1; animation: tin .3s ease; }
+.cmt-h { display: flex; gap: 8px; margin-bottom: 4px; font-size: 12px; }
 .cmt-b .who { font-weight: 600; }
-.cmt-b .age { opacity: .5; margin-left: 6px; font-size: 12px; }
-.cmt-b p { margin: 3px 0 0; color: #e6e6e6; }
+.cmt-b .age { opacity: .6; }
+.cmt-b p { margin: 0; color: #e6e6e6; }
 .cmt-b code { font-family: var(--mono); font-size: 11.5px; background: rgba(255,255,255,.07); padding: 0 4px; border-radius: 4px; }
 
 /* pop-up */
@@ -452,22 +468,23 @@ footer img { display: block; height: 20px; }
 .pop-list .tree { padding: 0; }
 .prbar { display: flex; align-items: center; padding: 0 6px 2px 14px; font-size: 12px; color: var(--mut); }
 .prbar .sp { flex: 1; }
-.prrow { align-items: flex-start; padding: 6px 8px; }
-.prrow .pt { flex: 1; min-width: 0; }
+.prrow .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; row-gap: 2px; line-height: 1.25; }
 .prrow .pt div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prrow .pr-sub { display: flex; gap: 6px; align-items: center; font-size: 11px; margin-top: 2px; }
-.prrow .pr-sub .o { opacity: .5; }
+.prrow .pr-sub { display: flex; gap: 6px; align-items: center; font-size: 11px; opacity: .5; overflow: hidden; white-space: nowrap; }
 .dchip { padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); }
-.prm { display: flex; align-items: center; gap: 8px; font-size: 12px; flex: none; margin-top: 2px; }
+.prm { display: flex; align-items: center; gap: 8px; font-size: 12px; flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .prm .cc { display: inline-flex; align-items: center; gap: 3px; opacity: .75; }
 .prm .cc .ic { width: 12px; height: 12px; }
-.prm .uo { color: var(--warn); }
+.prm .uo { color: #e3a33b; }
 .cdot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .cdot.ok { background: #3fb950; } .cdot.bad { background: #f85149; }
-.newrow .ficon { margin-top: 2px; }
+.newrow .nname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.newrow .br { font-size: 11px; }
+.nplus { display: flex; flex: none; margin-left: auto; opacity: 0; }
+.newrow:hover .nplus, .newrow.hl .nplus { opacity: .6; }
 .step-h { display: flex; align-items: center; gap: 4px; padding: 12px 44px 4px 4px; font-weight: 600; flex: none; }
 .step-h .kb { margin-left: auto; font-weight: 400; }
-.choice .desc { margin-left: auto; max-width: 60%; font-size: 12px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice .desc { margin-left: auto; max-width: 60%; font-size: 11px; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice.sep-top { margin-top: 6px; }
 .pop-empty { padding: 32px 12px; text-align: center; color: var(--mut); font-size: 13px; }
 .keylist { margin-top: 32px; border-top: 1px solid var(--g5); }
@@ -539,6 +556,10 @@ html.presenting, html.presenting body { overflow: hidden; }
 }
 
 /* ---------- Responsive ---------- */
+@media (max-width: 1180px) {
+  .nav-links { display: none; }
+  .nav-present { margin-left: auto; }
+}
 @media (max-width: 980px) {
   .split, .split.flip, .sec-head { grid-template-columns: 1fr; }
   .sec-head { gap: 8px; }
@@ -557,9 +578,7 @@ html.presenting, html.presenting body { overflow: hidden; }
   .set-side { width: 260px; }
   .mini3 > div + div { border-left: 0; border-top: 1px solid var(--g5); }
   .cols3 > div + div { padding-left: 0; border-left: 0; }
-  .cp-tree { width: 230px; }
-  .nav-links { display: none; }
-  .nav-present { margin-left: auto; }
+  .cp-tree { width: 230px; min-width: 0; }
 }
 @media (max-width: 760px) {
   .wrap { padding: 0 20px; }
@@ -653,8 +672,9 @@ html.presenting, html.presenting body { overflow: hidden; }
       <a href="#sidebar"><span>[1]</span> Sidebar</a>
       <a href="#settings"><span>[2]</span> Settings</a>
       <a href="#changes"><span>[3]</span> Changes</a>
-      <a href="#prs"><span>[4]</span> Pull requests</a>
+      <a href="#prs"><span>[4]</span> PRs</a>
       <a href="#keyboard"><span>[5]</span> Keyboard</a>
+      <a href="#details"><span>[6]</span> Details</a>
       <a href="#install"><span>[7]</span> Install</a>
     </nav>
     <button type="button" class="nav-present" data-present-open><svg class="ic"><use href="#i-play"/></svg>Present</button>
@@ -724,19 +744,19 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div>
         <div class="shot">
           <div class="amenu menu-static" role="presentation">
-            <button>Changes</button><div class="sep"></div><button>Pull</button><button>Push</button><button>Switch branch</button><div class="sep"></div><button>Hide folder</button>
+            <button>Changes…</button><button>Open in Cursor</button><div class="sep"></div><button>Pull…</button><button>Push…</button><button>Switch branch…</button><div class="sep"></div><button>Hide folder</button>
           </div>
         </div>
-        <div><h3>Git from the folder menu</h3><p>Pull, push and switch branch on any worktree. Loom asks first if a session in that folder is running.</p></div>
+        <div><h3>Act from the folder menu</h3><p>Pull, push or switch branch on any worktree, or open it in your editor. Before a pull or a branch switch, Loom asks first if a session in that folder is running.</p></div>
       </div>
       <div>
         <div class="shot">
           <div class="app prog">
-            <h5>Pulling…</h5>
+            <h5>Pull</h5>
             <div class="sub">checkout-api · main</div>
-            <div class="st"><span class="spin"></span>Receiving objects</div>
+            <div class="st"><span class="spin"></span>Pulling…</div>
             <div class="line">Receiving objects:  64% (412/640), 1.21 MiB | 4.1 MiB/s</div>
-            <div class="acts"><button class="gbtn">Show output</button><button class="gbtn">Close</button></div>
+            <div class="acts"><button class="gbtn">Show output</button></div>
           </div>
         </div>
         <div><h3>Progress you can send away</h3><p>Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes.</p></div>
@@ -747,8 +767,8 @@ html.presenting, html.presenting body { overflow: hidden; }
             <h5>Switch branch in checkout-api</h5>
             <div class="asearch"><svg class="ic"><use href="#i-search"/></svg>Search branches</div>
             <div class="grp">Local branches</div>
-            <div class="row hl"><span class="ttl">main</span></div>
-            <div class="row dis" style="flex-direction:column;align-items:flex-start;gap:0"><span class="ttl" style="flex:none">feat/partial-refunds</span><span class="tm">Checked out in checkout-api-partial-refunds</span></div>
+            <div class="row hl"><span class="ttl">chore/bump-stripe-sdk</span></div>
+            <div class="row" style="flex-direction:column;align-items:flex-start;gap:0"><span class="ttl" style="flex:none">feat/partial-refunds</span><span class="tm">Checked out in checkout-api-partial-refunds</span></div>
             <div class="grp">Remote branches</div>
             <div class="row"><span class="ttl">origin/release/2.4</span></div>
           </div>
@@ -782,22 +802,26 @@ html.presenting, html.presenting body { overflow: hidden; }
             <aside class="set-side" id="set-tree" aria-label="Sidebar preview"></aside>
             <div class="set" id="set-panel">
               <div class="set-h"><svg class="ic"><use href="#i-sessions"/></svg>Loom</div>
-              <div class="set-sec-t"><span>Left sidebar</span><button type="button" class="gbtn" data-set-reset>Reset to defaults</button></div>
+              <div class="set-sec-t"><span>Left sidebar</span></div>
               <div class="set-card">
-                <div class="set-row"><div class="lab"><b id="l-layout">Session list</b><span>Group sessions under their folders, or list every session in one list, most recent first, with its folder name at the end of the row.</span></div>
+                <div class="set-row"><div class="lab"><b id="l-marquee">Scroll long names on hover</b><span>A cut-off folder, branch or session name scrolls to show the rest. When off, hovering shows the full name as a tooltip.</span></div>
+                  <button type="button" class="tog" role="switch" data-set="marquee" aria-labelledby="l-marquee"></button></div>
+                <div class="set-row"><div class="lab"><b id="l-layout">Session list</b><span>Group sessions under their folders, or list every session in one list, most recent first, with its folder name at the end of the row. Applies to the left sidebar and the pop-up's All tab.</span></div>
                   <select class="asel" data-set="layout" aria-labelledby="l-layout"><option value="folders">Grouped by folder</option><option value="sessions">All sessions, most recent first</option></select></div>
                 <div class="set-row"><div class="lab"><b id="l-branch">Show branch under folders</b><span>The folder's current git branch, under its name.</span></div>
                   <button type="button" class="tog" role="switch" data-set="branch" aria-labelledby="l-branch"></button></div>
-                <div class="set-row"><div class="lab"><b id="l-counts">Show git counts under folders</b><span>Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch.</span></div>
+                <div class="set-row"><div class="lab"><b id="l-counts">Show git counts under folders</b><span>Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull…, Push… or Changes….</span></div>
                   <button type="button" class="tog" role="switch" data-set="counts" aria-labelledby="l-counts"></button></div>
-                <div class="set-row"><div class="lab"><b id="l-time">Show last activity time</b><span>How long ago each session last ran. Running timers, waiting marks and unread dots stay visible.</span></div>
+                <div class="set-row"><div class="lab"><b id="l-time">Show last activity time</b><span>How long ago each session last ran, in the left sidebar. Always shown in the pop-up.</span></div>
                   <button type="button" class="tog" role="switch" data-set="time" aria-labelledby="l-time"></button></div>
-                <div class="set-row"><div class="lab"><b id="l-size">Folder name size</b><span>Text size for folder names.</span></div>
+                <div class="set-row"><div class="lab"><b id="l-size">Folder name size</b><span>Text size for folder names in the left sidebar and the pop-up's All tab.</span></div>
                   <select class="asel" data-set="size" aria-labelledby="l-size"></select></div>
-                <div class="set-row"><div class="lab"><b id="l-order">Folder order</b><span>Most recent puts the folder whose session last worked first.</span></div>
+                <div class="set-row"><div class="lab"><b id="l-order">Folder order</b><span>How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the folder whose session last worked first.</span></div>
                   <select class="asel" data-set="order" aria-labelledby="l-order"><option value="name">Alphabetical</option><option value="recent">Most recent activity first</option></select></div>
-                <div class="set-row"><div class="lab"><b id="l-per">Sessions per folder</b><span>How many sessions each folder lists before Show more.</span></div>
+                <div class="set-row"><div class="lab"><b id="l-per">Sessions per folder</b><span>How many sessions each folder lists before Show more, which then adds the same number again. Also applies to the pop-up's All tab.</span></div>
                   <select class="asel" data-set="per" aria-labelledby="l-per"><option>3</option><option>5</option><option>10</option><option>20</option></select></div>
+                <div class="set-row"><div class="lab"><b id="l-open">Open folder in</b><span>Adds an Open in… item to each folder's right-click menu.</span></div>
+                  <select class="asel" data-set="openIn" aria-labelledby="l-open"></select></div>
               </div>
             </div>
           </div>
@@ -882,7 +906,7 @@ html.presenting, html.presenting body { overflow: hidden; }
       <div><h3>Ask agent</h3><p>Sends the thread to the agent as a quote with the PR, file, line and every comment. The agent explains each comment, judges whether it's valid and suggests options, without changing code.</p></div>
       <div><h3>Fix</h3><p>The agent makes the smallest fix on the PR's branch, runs the checks, commits and pushes, then replies as you and resolves the thread. If it disagrees with a comment, it explains instead.</p></div>
       <div><h3>New is marked new</h3><p>Threads and replies that arrive after you opened the PR get a blue <strong>New</strong> badge, with a count by the heading and <strong>Mark as seen</strong> to clear them.</p></div>
-      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so, with a <strong>Switch branch</strong> button next to it.</p></div>
+      <div><h3>The branch is checked</h3><p>If the folder isn't on the PR's branch, an amber note says so, with a <strong>Switch branch…</strong> button next to it.</p></div>
     </div>
   </div>
 </section>
@@ -915,7 +939,7 @@ html.presenting, html.presenting body { overflow: hidden; }
         </div>
       </div>
       <div>
-        <p class="try">Click the pop-up and use your keyboard. <kbd data-keys="mod shift E">⌘⇧E</kbd> works on this page too.</p>
+        <p class="try"><span>Click the pop-up and use your keyboard. <kbd data-keys="mod shift E">⌘⇧E</kbd> works on this page too.</span></p>
         <div class="stage center" data-present="pop" style="padding:40px 28px">
           <div class="app pop" id="pop" tabindex="0" aria-label="Sessions pop-up demo. Use Tab, arrow keys, Enter and Escape."></div>
         </div>
@@ -1095,6 +1119,95 @@ function openMenu(x, y, items) {
 document.addEventListener('mousedown', e => { if (menuEl && !menuEl.contains(e.target)) closeMenu() })
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu() })
 
+/* ---------- long names, as the plugin draws them ----------
+   data-mq="mid": folder and branch names keep their start and end with an ellipsis in the middle.
+   data-mq="end": session and PR titles end in an ellipsis.
+   Hovering a row scrolls its cut-off names; with scrolling off, a cut-off name shows a tooltip. */
+const MQ_SPEED = 45, MQ_FIRST = 400, MQ_PAUSE = 2000
+const measureCtx = document.createElement('canvas').getContext('2d')
+function textWidth(text, font, spacing) {
+  measureCtx.font = font
+  const w = measureCtx.measureText(text).width
+  return spacing && text.length > 1 ? w + spacing * (text.length - 1) : w
+}
+function middleEllipsis(text, max, font, spacing) {
+  if (!text || max <= 0 || textWidth(text, font, spacing) <= max) return text
+  const format = n => {
+    const right = Math.floor(n / 2)
+    return text.slice(0, Math.ceil(n / 2)).trimEnd() + '…' + (right ? text.slice(text.length - right).trimStart() : '')
+  }
+  let lo = 1, hi = text.length - 1, best = '…'
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, candidate = format(mid)
+    if (textWidth(candidate, font, spacing) <= max) { best = candidate; lo = mid + 1 } else hi = mid - 1
+  }
+  return best
+}
+const nameScrolls = () => setCfg.marquee && !reduced
+const roomOf = el => { const st = getComputedStyle(el); return el.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) }
+function fitName(el) {
+  if (el.dataset.scrolling != null) return
+  const full = el.dataset.full ??= el.textContent
+  let cut
+  if (el.dataset.mq === 'mid') {
+    const st = getComputedStyle(el), room = roomOf(el) - 1, spacing = parseFloat(st.letterSpacing)
+    const font = st.font || `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`
+    el.textContent = room > 0 ? middleEllipsis(full, room, font, Number.isFinite(spacing) ? spacing : 0) : full
+    cut = el.textContent !== full
+  } else {
+    el.textContent = full
+    cut = el.scrollWidth > el.clientWidth
+  }
+  if (cut && !nameScrolls()) el.dataset.tip = full
+  else delete el.dataset.tip
+}
+let fitQueued = false
+function fitAll() {
+  if (fitQueued) return
+  fitQueued = true
+  requestAnimationFrame(() => { fitQueued = false; $$('[data-mq]').forEach(fitName) })
+}
+// Refit whenever rows are rendered; text-only updates such as the run timers don't add elements and are skipped.
+new MutationObserver(ms => { if (ms.some(m => [...m.addedNodes].some(n => n.nodeType === 1))) fitAll() }).observe(document.body, { childList: true, subtree: true })
+addEventListener('resize', fitAll)
+document.fonts?.ready.then(fitAll)
+function scrollNames(row) {
+  if (!nameScrolls()) return
+  $$('[data-mq]', row).forEach(el => {
+    const full = el.dataset.full ?? el.textContent
+    const room = roomOf(el)
+    el.dataset.scrolling = ''
+    el.innerHTML = `<span class="mq-in">${esc(full)}</span>`
+    const inner = el.firstElementChild, distance = inner.scrollWidth - room
+    if (distance <= 0) { delete el.dataset.scrolling; return fitName(el) }
+    const move = distance / MQ_SPEED * 1000, total = MQ_PAUSE * 2 + move * 2, at = ms => ms / total
+    el.mqAnim = inner.animate([
+      { transform: 'translateX(0)', offset: 0 },
+      { transform: 'translateX(0)', offset: at(MQ_PAUSE) },
+      { transform: `translateX(-${distance}px)`, offset: at(MQ_PAUSE + move) },
+      { transform: `translateX(-${distance}px)`, offset: at(MQ_PAUSE * 2 + move) },
+      { transform: 'translateX(0)', offset: 1 },
+    ], { duration: total, delay: MQ_FIRST - MQ_PAUSE, iterations: Infinity, easing: 'linear' })
+  })
+}
+function restNames(row) {
+  $$('[data-mq]', row).forEach(el => {
+    if (el.dataset.scrolling == null) return
+    el.mqAnim?.cancel()
+    delete el.dataset.scrolling
+    fitName(el)
+  })
+}
+let hoverRow = null
+document.addEventListener('mouseover', e => {
+  const row = e.target.closest?.('.row') || null
+  if (row === hoverRow) return
+  if (hoverRow) restNames(hoverRow)
+  hoverRow = row
+  if (row) scrollNames(row)
+})
+document.documentElement.addEventListener('mouseleave', () => { if (hoverRow) restNames(hoverRow); hoverRow = null })
+
 /* =========================================================
    Session tree
    ========================================================= */
@@ -1131,11 +1244,13 @@ function fmtElapsed(s) {
   if (s < 3600) return Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'
   return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm'
 }
+const archiveBtn = () => `<button type="button" class="mini" data-act="archive" data-tip="Archive">${ic('archive')}</button>`
 function statusHTML(s, key, withArchive) {
-  if (s.status === 'waiting') return `<span class="attn" data-tip="Waiting for you">${ic('attn')}</span>`
-  if (s.status === 'running') return `<span class="tm" data-run="${key}">${fmtElapsed(s.elapsed)}</span><span class="spin" data-tip="Running"></span>`
-  if (s.status === 'unread') return `<span class="udot" data-tip="Unread"></span>`
-  return `${withArchive ? `<button type="button" class="mini" data-act="archive" data-tip="Archive">${ic('archive')}</button>` : ''}<span class="tm">${s.time || 'now'}</span>`
+  const a = withArchive ? archiveBtn() : ''
+  if (s.status === 'waiting') return `${a}<span class="attn" data-tip="Waiting for you">${ic('attn')}</span>`
+  if (s.status === 'running') return `${a}<span class="tm" data-run="${key}">${fmtElapsed(s.elapsed)}</span><span class="spin" data-tip="Running"></span>`
+  if (s.status === 'unread') return `${a}<span class="udot" data-tip="Unread"></span>`
+  return `${a}<span class="tm">${s.time || 'now'}</span>`
 }
 function rollup(f) {
   const ss = f.sessions
@@ -1152,9 +1267,9 @@ function prIcon(f) {
 }
 function chips(f) {
   let h = ''
-  if (f.down) h += `<button type="button" class="chip" data-act="pull" data-tip="${f.down} to pull (as of the last fetch) · Pull">${ic('up', 'dn')}${f.down}</button>`
-  if (f.up) h += `<button type="button" class="chip" data-act="push" data-tip="${f.up} to push · Push">${ic('up')}${f.up}</button>`
-  if (f.changed) h += `<button type="button" class="chip" data-act="changes" data-tip="${f.changed} changed files · Changes">${ic('changes')}${f.changed}</button>`
+  if (f.down) h += `<button type="button" class="chip" data-act="pull" data-tip="${f.down} to pull (as of the last fetch) · Pull…">${ic('up', 'dn')}${f.down}</button>`
+  if (f.up) h += `<button type="button" class="chip" data-act="push" data-tip="${f.up} to push · Push…">${ic('up')}${f.up}</button>`
+  if (f.changed) h += `<button type="button" class="chip" data-act="changes" data-tip="${f.changed} changed files · Changes…">${ic('changes')}${f.changed}</button>`
   return h
 }
 const AGO_UNIT = { m: 1, h: 60, d: 1440 }
@@ -1164,11 +1279,6 @@ function ago(s) {
   const m = /^(\d+)([mhd])$/.exec(s.time || '')
   return m ? +m[1] * AGO_UNIT[m[2]] : 0
 }
-function midTrunc(name, max = 20) {
-  if (name.length <= max) return name
-  const head = Math.ceil((max - 1) / 2), tail = Math.floor((max - 1) / 2)
-  return name.slice(0, head) + '…' + name.slice(-tail)
-}
 function folderAgo(f) { return f.sessions.length ? Math.min(...f.sessions.map(ago)) : Infinity }
 function sortedSessions(f) {
   return f.sessions.map((s, i) => [s, i]).sort((a, b) => (b[0].pinned ? 1 : 0) - (a[0].pinned ? 1 : 0))
@@ -1177,14 +1287,14 @@ function renderTree(m, opt = {}) {
   const nav = opt.nav ? ' data-nav' : ''
   const q = (opt.q || '').trim().toLowerCase()
   const c = { layout: 'folders', branch: true, counts: true, time: true, size: 14, order: 'name', per: LIMIT, ...opt.cfg }
-  const timeOr = (s, key, arch) => (!c.time && !s.status) ? '' : statusHTML(s, key, arch)
-  const fsVars = `--fs:${c.size}px;--flh:${Math.max(16, Math.round(c.size * 1.25))}px;--ftr:${(-0.005 * (c.size - 13)).toFixed(4)}em`
+  const timeOr = (s, key, arch) => (!c.time && !s.status) ? (arch ? archiveBtn() : '') : statusHTML(s, key, arch)
+  const fsVars = `--fs:${c.size}px;--flh:${Math.max(16, Math.round(c.size * 1.25))}px;--ftr:${(-0.005 * (c.size - 13)).toFixed(4)}em;--fit:${Math.max(0.5, (c.size * 1.25 - 14) / 2).toFixed(1)}px`
   let h = ''
   if (opt.search) h += `<div class="asearch">${ic('search')}<span>Search sessions</span></div>`
   if (m.pinned.length && !q) {
     h += `<div class="pinned"><div class="slabel">Pinned</div>`
     m.pinned.forEach((s, i) => {
-      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-pg="${i}"${nav}><span class="pin-i">${ic('pin')}</span><span class="ttl">${esc(s.title)}</span><span class="fr" data-tip="${esc(s.folder)}">${esc(s.folder)}</span>${s.status ? rollup({ sessions: [s] }) : ''}</div>`
+      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-pg="${i}"${nav}><span class="pin-i">${ic('pin')}</span><span class="ttl" data-mq="end">${esc(s.title)}</span>${archiveBtn()}${s.status ? statusHTML(s, '', false) : `<span class="fr" data-tip="${esc(s.folder)}">${esc(s.folder)}</span>`}</div>`
     })
     h += `</div>`
   }
@@ -1192,7 +1302,7 @@ function renderTree(m, opt = {}) {
     const all = []
     m.folders.forEach((f, fi) => { if (!f.hidden) f.sessions.forEach((s, si) => all.push({ s, f, fi, si })) })
     all.sort((a, b) => ago(a.s) - ago(b.s)).forEach(({ s, f, fi, si }) => {
-      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}><span class="ttl">${esc(s.title)}</span><span class="fr" data-tip="${esc(f.name)} · ${esc(f.branch)}">${esc(midTrunc(f.name))}</span>${timeOr(s, fi + ':' + si, true)}</div>`
+      h += `<div class="row sess flat ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}><span class="ttl" data-mq="end">${esc(s.title)}</span>${archiveBtn()}<span class="fr ctx" data-tip="${esc(f.branch)}">${esc(f.name)}</span>${timeOr(s, fi + ':' + si, false)}</div>`
     })
     return `<div class="tree" style="${fsVars}">${h}</div>`
   }
@@ -1209,21 +1319,31 @@ function renderTree(m, opt = {}) {
     const collapsed = f.collapsed && !q
     const empty = !f.sessions.length
     const hasActive = f.sessions.some(s => s.active)
+    const st = collapsed ? rollup(f) : ''
+    const git = c.counts && chips(f)
+    const meta = (c.branch || git || (c.counts && f.pr)) ? `<div class="meta">${prIcon(f)}${c.branch ? `<span class="br" data-mq="mid">${esc(f.branch)}</span>` : ''}${git ? `<span class="counts">${git}</span>` : ''}</div>` : ''
     h += `<div class="fgroup ${collapsed ? 'closed' : ''}">`
-    h += `<div class="row fold ${collapsed && hasActive ? 'active' : ''} ${empty ? 'empty' : ''}" data-f="${fi}"${nav} data-tip="~/dev/${esc(f.name)}">
+    h += `<div class="row fold ${collapsed && hasActive ? 'active' : ''} ${empty ? 'empty' : ''} ${st ? 'has-st' : ''} ${git ? '' : 'no-git'} ${meta ? '' : 'single'}" data-f="${fi}"${nav} data-tip="~/dev/${esc(f.name)}">
       <span class="ficon">${ic(collapsed || empty ? 'folder' : 'folder-open')}</span>
-      <div class="fstack">
-        <div class="fline"><span class="fname">${esc(f.name)}</span>${collapsed ? rollup(f) : ''}<button type="button" class="mini" data-act="new" data-tip="New session in this worktree">${ic('plus')}</button></div>
-        ${(c.branch || (c.counts && chips(f))) ? `<div class="meta">${c.branch ? `${prIcon(f)}<span class="br">${esc(f.branch)}</span>` : ''}${c.counts ? `<span class="counts">${chips(f)}</span>` : ''}</div>` : ''}
-      </div></div>`
+      <div class="fstack"><div class="fline"><span class="fname" data-mq="mid">${esc(f.name)}</span></div>${meta}</div>
+      <button type="button" class="mini" data-act="new" data-tip="New session in this worktree">${ic('plus')}</button>
+      ${st ? `<span class="fstat">${st}</span>` : ''}
+    </div>`
     if (!collapsed) {
+      // Pinned sessions sit above the folder's limit; only the rest count toward it.
       const lim = f.limit || c.per
-      const shown = q ? list : list.filter(([s], k) => k < lim || s.active)
+      const rest = list.filter(([s]) => !s.pinned)
+      const shown = q ? list : [...list.filter(([s]) => s.pinned), ...rest.filter(([s], k) => k < lim || s.active)]
       shown.forEach(([s, si]) => {
-        h += `<div class="row sess ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}>${s.pinned ? `<span class="pin">${ic('pin')}</span>` : ''}<span class="ttl">${esc(s.title)}</span>${timeOr(s, fi + ':' + si, true)}</div>`
+        h += `<div class="row sess ${s.active ? 'active' : ''} ${s.status === 'unread' ? 'unread' : ''}" data-f="${fi}" data-s="${si}"${nav}>${s.pinned ? `<span class="pin">${ic('pin')}</span>` : ''}<span class="ttl" data-mq="end">${esc(s.title)}</span>${timeOr(s, fi + ':' + si, true)}</div>`
       })
-      if (!q && list.length > lim) h += `<div class="more"><button type="button" data-act="more" data-f="${fi}"${nav}>Show more (${list.length - lim})</button></div>`
-      else if (!q && f.limit && f.limit > c.per) h += `<div class="more"><button type="button" data-act="less" data-f="${fi}"${nav}>Show less</button></div>`
+      const more = q ? 0 : Math.max(0, rest.length - lim)
+      if (more || (!q && lim > c.per)) {
+        h += `<div class="more">`
+        if (more) h += `<button type="button" data-act="more" data-f="${fi}"${nav}>Show more (${more})</button>`
+        if (lim > c.per) h += `<button type="button" data-act="less" data-f="${fi}"${nav}>Show less</button>`
+        h += `</div>`
+      }
     }
     h += `</div>`
   })
@@ -1249,16 +1369,31 @@ function setActive(m, fi, si) {
   return s
 }
 
+/* Open in…: the same app lists as the plugin, which offers only the ones installed */
+const OS = isMac ? 'macos' : /Win/.test(navigator.platform || navigator.userAgent) ? 'windows' : 'linux'
+const OPEN_APPS = {
+  macos: [['cursor', 'Cursor'], ['vscode', 'VS Code'], ['zed', 'Zed'], ['sublime-text', 'Sublime Text'], ['textmate', 'TextMate'], ['antigravity', 'Antigravity'], ['xcode', 'Xcode'], ['android-studio', 'Android Studio'], ['terminal', 'Terminal'], ['iterm2', 'iTerm'], ['ghostty', 'Ghostty'], ['warp', 'Warp'], ['finder', 'Finder']],
+  windows: [['cursor', 'Cursor'], ['vscode', 'VS Code'], ['zed', 'Zed'], ['sublime-text', 'Sublime Text'], ['windows-terminal', 'Windows Terminal'], ['powershell', 'PowerShell'], ['finder', 'File Explorer']],
+  linux: [['cursor', 'Cursor'], ['vscode', 'VS Code'], ['zed', 'Zed'], ['sublime-text', 'Sublime Text'], ['finder', 'File Manager']],
+}[OS]
+const openInApp = () => OPEN_APPS.find(([id]) => id === setCfg.openIn)
+
+/* Jumps to a section, or to its slide while presenting */
+function showSection(id) {
+  if (psEl) return psGo(SLIDES.findIndex(s => s.parts && s.parts.includes(id)))
+  document.getElementById(id).scrollIntoView()
+}
+
 /* tree interactions, shared by the demo trees */
 function bindTree(root, m, render, opts = {}) {
   const rerender = () => render()
   function gitAction(f, kind) {
-    if (kind === 'changes') return document.getElementById('changes').scrollIntoView()
+    if (kind === 'changes') return showSection('changes')
     if (kind === 'switch') return toast(`Switch branch in ${esc(f.name)}: local branches first, then remote ones`)
     const t = toast(kind === 'pull' ? `Pulling… <span style="opacity:.6">${esc(f.name)} · ${esc(f.branch)}</span>` : `Pushing… <span style="opacity:.6">${esc(f.name)} · ${esc(f.branch)}</span>`, null, null, 1200)
     setTimeout(() => {
       if (kind === 'pull') { toast(f.down ? `Updated: ${f.down + 2} files changed` : 'Already up to date'); f.down = 0 }
-      else { toast(f.up ? `Pushed to ${esc(f.branch)}` : 'Everything up to date'); f.up = 0 }
+      else { toast(f.up ? `Pushed to ${esc(f.branch)}` : 'Already up to date'); f.up = 0 }
       rerender()
     }, 1100)
   }
@@ -1269,7 +1404,7 @@ function bindTree(root, m, render, opts = {}) {
     rerender()
     toast(`Archived “${esc(item.title)}”`, 'Undo', undo, 5000)
   }
-  root.addEventListener('click', e => {
+  if (opts.clicks !== false) root.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')
     const row = e.target.closest('.row')
     if (a) {
@@ -1278,7 +1413,7 @@ function bindTree(root, m, render, opts = {}) {
       const f = m.folders[fi]
       const act = a.dataset.act
       if (act === 'pull' || act === 'push' || act === 'changes') return gitAction(f, act)
-      if (act === 'pr') return document.getElementById('prs').scrollIntoView()
+      if (act === 'pr') return showSection('prs')
       if (act === 'new') {
         const empty = f.sessions.find(s => s.title === 'Untitled session')
         if (empty) { setActive(m, fi, f.sessions.indexOf(empty)); rerender(); return toast('Reopened the unused session in ' + esc(f.name)) }
@@ -1286,7 +1421,7 @@ function bindTree(root, m, render, opts = {}) {
         f.collapsed = false
         setActive(m, fi, 0); rerender(); return
       }
-      if (act === 'archive') return archive(+row.dataset.f, +row.dataset.s)
+      if (act === 'archive') return row.dataset.pg != null ? archive(null, null, +row.dataset.pg) : archive(+row.dataset.f, +row.dataset.s)
       if (act === 'more') { const per = opts.per?.() || LIMIT; f.limit = (f.limit || per) + per; return rerender() }
       if (act === 'less') { f.limit = 0; return rerender() }
       return
@@ -1297,14 +1432,17 @@ function bindTree(root, m, render, opts = {}) {
     if (row.dataset.s != null) { const s = setActive(m, +row.dataset.f, +row.dataset.s); opts.onOpen?.(s); return rerender() }
   })
   root.addEventListener('contextmenu', e => {
-    const row = e.target.closest('.row'); if (!row) return
+    const row = e.target.closest('.row')
+    if (!row || !(row.classList.contains('fold') || row.dataset.s != null || row.dataset.pg != null)) return
     e.preventDefault()
     if (row.classList.contains('fold')) {
       const fi = +row.dataset.f, f = m.folders[fi]
+      const app = openInApp()
       return openMenu(e.clientX, e.clientY, [
-        ['Changes', () => gitAction(f, 'changes')], '-',
-        ['Pull', () => gitAction(f, 'pull')], ['Push', () => gitAction(f, 'push')], ['Switch branch', () => gitAction(f, 'switch')], '-',
-        ['Hide folder', () => { f.hidden = true; rerender(); toast(`Hid ${esc(f.name)}. Show it again under Settings › Loom.`, 'Undo', () => { f.hidden = false; rerender() }, 5000) }],
+        ['Changes…', () => gitAction(f, 'changes')],
+        ...(app ? [[`Open in ${app[1]}`, () => toast(`Opens ~/dev/${esc(f.name)} in ${esc(app[1])}`)]] : []), '-',
+        ['Pull…', () => gitAction(f, 'pull')], ['Push…', () => gitAction(f, 'push')], ['Switch branch…', () => gitAction(f, 'switch')], '-',
+        ['Hide folder', () => { f.hidden = true; rerender(); toast(`Hid ${esc(f.name)}. Show it again under Settings › Loom › Hidden folders.`) }],
       ])
     }
     const pg = row.dataset.pg != null ? +row.dataset.pg : null
@@ -1313,10 +1451,12 @@ function bindTree(root, m, render, opts = {}) {
     const unread = s.status === 'unread'
     openMenu(e.clientX, e.clientY, [
       [unread ? 'Mark as read' : 'Mark as unread', () => { if (s.status !== 'running' && s.status !== 'waiting') s.status = unread ? null : 'unread'; rerender() }], '-',
-      ['Rename', () => toast('Rename session: the new title shows everywhere in OpenCode')],
-      ['Fork', () => toast('Fork from message: pick the prompt where the fork starts')],
-      ['Changes', () => document.getElementById('changes').scrollIntoView()], '-',
-      pg != null ? ['Pin', null] : [s.pinned ? 'Unpin' : 'Pin', () => { s.pinned = !s.pinned; rerender() }],
+      ['Rename…', () => toast('Rename session: the new title shows everywhere in OpenCode')],
+      ['Fork…', () => toast('Fork from message: pick the prompt where the fork starts')],
+      ['Changes…', () => showSection('changes')], '-',
+      pg != null
+        ? ['Pin', () => { const it = m.pinned.splice(pg, 1)[0]; const f = m.folders.find(x => x.name === it.folder); if (f) f.sessions.unshift({ ...it, pinned: true }); rerender() }]
+        : [s.pinned ? 'Unpin' : 'Pin', () => { s.pinned = !s.pinned; rerender() }],
       pg != null
         ? ['Unpin globally', () => { const it = m.pinned.splice(pg, 1)[0]; const f = m.folders.find(x => x.name === it.folder); if (f) f.sessions.push({ title: it.title, time: it.time }); rerender() }]
         : ['Pin globally', () => { const it = m.folders[fi].sessions.splice(si, 1)[0]; m.pinned.push({ ...it, pinned: false, folder: m.folders[fi].name }); rerender() }],
@@ -1341,6 +1481,50 @@ bindTree(cmpTree, cmpM, paintCmp)
    ========================================================= */
 const L = (k, n, code) => ({ k, n, code })
 const FILES0 = [
+  { dir: 'docs/', name: 'refunds.md', ft: 'M↓', st: 'M', add: 4, del: 0, stage: 'none', commits: ['f3e70aa'], segs: [
+    { lines: [
+      L(' ', 12, `## Limits`),
+      L('a', 13, `Each refund is capped at the merchant's <span class="s">\`refundCap\`</span>,`),
+      L('a', 14, `falling back to the platform default.`),
+    ] },
+  ] },
+  { dir: 'src/refunds/', name: 'api.ts', ft: 'TS', st: 'M', add: 9, del: 3, stage: 'none', commits: ['84d0b11', 'f3e70aa'], segs: [
+    { lines: [
+      L(' ', 15, `router.<span class="f">post</span>(<span class="s">"/refunds"</span>, <span class="k">async</span> (req) <span class="k">=></span> {`),
+      L('a', 16, `  <span class="k">const</span> key <span class="k">=</span> <span class="f">requireIdempotencyKey</span>(req)`),
+      L('d', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">create</span>(req.body)`),
+      L('a', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">createOnce</span>(key, req.body)`),
+      L(' ', 18, `  <span class="k">return</span> <span class="f">json</span>(refund, <span class="nu">201</span>)`),
+    ] },
+    { gap: 22, extra: [
+      L(' ', 19, `})`),
+      L(' ', 20, ``),
+    ] },
+    { lines: [
+      L(' ', 41, `router.<span class="f">get</span>(<span class="s">"/refunds/:id"</span>, <span class="k">async</span> (req) <span class="k">=></span> {`),
+      L('d', 42, `  <span class="k">return</span> <span class="f">json</span>(<span class="k">await</span> refunds.<span class="f">get</span>(req.params.id))`),
+      L('a', 42, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">get</span>(req.params.id)`),
+      L('a', 43, `  <span class="k">return</span> refund <span class="k">?</span> <span class="f">json</span>(refund) <span class="k">:</span> <span class="f">notFound</span>()`),
+      L(' ', 44, `})`),
+    ] },
+  ] },
+  { dir: 'src/refunds/', name: 'idempotency.ts', ft: 'TS', st: 'A', add: 28, del: 0, stage: 'on', commits: ['84d0b11'], segs: [
+    { lines: [
+      L('a', 1, `<span class="k">export function</span> <span class="f">requireIdempotencyKey</span>(req: <span class="t">Request</span>): <span class="t">string</span> {`),
+      L('a', 2, `  <span class="k">const</span> key <span class="k">=</span> req.headers.<span class="f">get</span>(<span class="s">"Idempotency-Key"</span>)?.<span class="f">trim</span>()`),
+      L('a', 3, `  <span class="k">if</span> (<span class="k">!</span>key) <span class="k">throw new</span> <span class="t">HttpError</span>(<span class="nu">400</span>, <span class="s">"Missing Idempotency-Key"</span>)`),
+      L('a', 4, `  <span class="k">return</span> key`),
+      L('a', 5, `}`),
+    ] },
+  ] },
+  { dir: 'src/refunds/', name: 'limits.test.ts', ft: 'TS', st: 'M', add: 11, del: 5, stage: 'none', commits: ['a1c9e2f'], segs: [
+    { lines: [
+      L(' ', 86, `<span class="f">test</span>(<span class="s">"caps a refund at the merchant limit"</span>, () <span class="k">=></span> {`),
+      L('d', 87, `  <span class="k">const</span> now <span class="k">=</span> Date.<span class="f">now</span>()`),
+      L('a', 87, `  vi.<span class="f">setSystemTime</span>(<span class="k">new</span> <span class="t">Date</span>(<span class="s">"2026-01-01"</span>))`),
+      L(' ', 88, `  <span class="f">expect</span>(<span class="f">remainingRefundable</span>(charge)).<span class="f">toBe</span>(<span class="nu">5_000</span>)`),
+    ] },
+  ] },
   { dir: 'src/refunds/', name: 'limits.ts', ft: 'TS', st: 'M', add: 14, del: 6, stage: 'part', commits: ['a1c9e2f'], segs: [
     { lines: [
       L(' ', 38, `<span class="k">export function</span> <span class="f">refundCap</span>(merchant: <span class="t">Merchant</span>): <span class="t">Money</span> {`),
@@ -1360,39 +1544,6 @@ const FILES0 = [
       L(' ', 68, `}`),
     ] },
   ] },
-  { dir: 'src/refunds/', name: 'idempotency.ts', ft: 'TS', st: 'A', add: 28, del: 0, stage: 'on', commits: ['84d0b11'], segs: [
-    { lines: [
-      L('a', 1, `<span class="k">export function</span> <span class="f">requireIdempotencyKey</span>(req: <span class="t">Request</span>): <span class="t">string</span> {`),
-      L('a', 2, `  <span class="k">const</span> key <span class="k">=</span> req.headers.<span class="f">get</span>(<span class="s">"Idempotency-Key"</span>)?.<span class="f">trim</span>()`),
-      L('a', 3, `  <span class="k">if</span> (<span class="k">!</span>key) <span class="k">throw new</span> <span class="t">HttpError</span>(<span class="nu">400</span>, <span class="s">"Missing Idempotency-Key"</span>)`),
-      L('a', 4, `  <span class="k">return</span> key`),
-      L('a', 5, `}`),
-    ] },
-  ] },
-  { dir: 'src/refunds/', name: 'api.ts', ft: 'TS', st: 'M', add: 9, del: 3, stage: 'none', commits: ['84d0b11', 'f3e70aa'], segs: [
-    { lines: [
-      L(' ', 15, `router.<span class="f">post</span>(<span class="s">"/refunds"</span>, <span class="k">async</span> (req) <span class="k">=></span> {`),
-      L('a', 16, `  <span class="k">const</span> key <span class="k">=</span> <span class="f">requireIdempotencyKey</span>(req)`),
-      L('d', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">create</span>(req.body)`),
-      L('a', 17, `  <span class="k">const</span> refund <span class="k">=</span> <span class="k">await</span> refunds.<span class="f">createOnce</span>(key, req.body)`),
-      L(' ', 18, `  <span class="k">return</span> <span class="f">json</span>(refund, <span class="nu">201</span>)`),
-    ] },
-  ] },
-  { dir: 'src/refunds/', name: 'limits.test.ts', ft: 'TS', st: 'M', add: 11, del: 5, stage: 'none', commits: ['a1c9e2f'], segs: [
-    { lines: [
-      L(' ', 86, `<span class="f">test</span>(<span class="s">"caps a refund at the merchant limit"</span>, () <span class="k">=></span> {`),
-      L('d', 87, `  <span class="k">const</span> now <span class="k">=</span> Date.<span class="f">now</span>()`),
-      L('a', 87, `  vi.<span class="f">setSystemTime</span>(<span class="k">new</span> <span class="t">Date</span>(<span class="s">"2026-01-01"</span>))`),
-      L(' ', 88, `  <span class="f">expect</span>(<span class="f">remainingRefundable</span>(charge)).<span class="f">toBe</span>(<span class="nu">5_000</span>)`),
-    ] },
-  ] },
-  { dir: 'docs/', name: 'refunds.md', ft: 'M↓', st: 'M', add: 4, del: 0, stage: 'none', commits: ['f3e70aa'], segs: [
-    { lines: [
-      L(' ', 12, `## Limits`),
-      L('a', 13, `Each refund is capped at the merchant's <span class="s">\`refundCap\`</span>,`),
-      L('a', 14, `falling back to the platform default.`),
-    ] },
-  ] },
 ]
 const COMMITS = [
   { id: 'a1c9e2f', subj: 'Read refund cap from merchant settings', add: 25, del: 11 },
@@ -1408,6 +1559,7 @@ const VIEWS = {
 function makeChanges(root, opt = {}) {
   const S = { view: 'unstaged', commit: null, files: clone(FILES0), shut: new Set(), extra: new Set(), tree: !opt.compact, sel: 0, menu: false }
   const readOnly = () => S.view === 'commits'
+  const canDiscard = () => !readOnly() && S.view !== 'staged'
   const inView = f => S.view === 'commits' ? (S.commit ? f.commits.includes(S.commit) : true) : VIEWS[S.view].has(f)
   const totals = () => S.files.filter(inView).reduce((a, f) => [a[0] + f.add, a[1] + f.del], [0, 0])
   const label = () => S.view === 'commits'
@@ -1440,9 +1592,9 @@ function makeChanges(root, opt = {}) {
       let h = `<div class="fh ${shut ? 'shut' : ''} ${S.sel === i ? 'sel' : ''}" data-fh="${i}">
         <span class="tw">${ic('chev-down')}</span>
         ${readOnly() ? '' : `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="Stage ${esc(f.name)}"></button>`}
-        ${ft(f)}<span class="path"><bdi><span class="dir">${f.dir}</span>${f.name}</bdi></span>
-        <span class="nums">${nums(f)}</span>
-        ${readOnly() || f.stage === 'on' ? '' : `<button type="button" class="ibtn" style="width:24px;height:24px" data-discard="${i}" data-tip="Discard changes">${ic('undo')}</button>`}
+        ${ft(f)}<span class="path"><bdi>${f.dir}${f.name}</bdi></span>
+        <span class="nums">${nums(f)}</span><span class="sp"></span>
+        ${canDiscard() && f.stage !== 'on' ? `<button type="button" class="ibtn" style="width:24px;height:24px" data-discard="${i}" data-tip="Discard changes">${ic('undo')}</button>` : ''}
       </div>`
       if (!shut) {
         h += `<div class="fbody">`
@@ -1450,7 +1602,7 @@ function makeChanges(root, opt = {}) {
           if (sg.gap) {
             const key = i + ':' + si
             if (S.extra.has(key)) h += sg.extra.map(l => `<div class="dl"><span class="ln">${l.n}</span><code>${l.code || ' '}</code></div>`).join('')
-            else h += `<div class="gap"><span class="ar"><button type="button" data-gap="${key}" data-tip="Show 20 more lines">${ic('chev-down')}</button><button type="button" data-gap="${key}" data-tip="Show 20 more lines">${ic('chev-up')}</button></span><button type="button" class="lbl" data-gap="${key}">${sg.gap} unmodified lines</button></div>`
+            else h += `<div class="gap"><span class="ar"><button type="button" data-gap="${key}" data-tip="Show more lines below">${ic('chev-down')}</button><button type="button" data-gap="${key}" data-tip="Show more lines above">${ic('chev-up')}</button></span><button type="button" class="lbl" data-gap="${key}">${sg.gap} unmodified lines</button></div>`
           } else {
             h += sg.lines.map(l => `<div class="dl ${l.k === ' ' ? '' : l.k}"><span class="ln">${l.n}</span><code>${l.code}</code></div>`).join('')
           }
@@ -1464,21 +1616,22 @@ function makeChanges(root, opt = {}) {
     const groups = {}
     S.files.forEach((f, i) => (groups[f.dir] ||= []).push([f, i]))
     const listed = S.files.filter(inView)
+    const xBtn = (key, tip) => `<button type="button" class="ibtn x" style="width:22px;height:22px" data-discard="${key}" data-tip="${tip}">${ic('undo')}</button>`
+    const canX = list => canDiscard() && list.some(f => f.stage !== 'on')
     let h = `<div class="asearch">${ic('search')}<span>Search files</span></div>`
-    h += `<div class="crow" style="font-weight:500">${readOnly() ? '' : `<button type="button" class="chk ${aggr(listed.length ? listed : S.files)}" data-chk="all" aria-label="Stage everything listed"></button>`}<span class="nm">${listed.length} ${listed.length === 1 ? 'file' : 'files'} changed</span>${readOnly() ? '' : `<button type="button" class="ibtn x" style="width:22px;height:22px" data-discard="all" data-tip="Discard all changes">${ic('undo')}</button>`}</div>`
+    h += `<div class="crow all">${readOnly() ? '' : `<button type="button" class="chk ${aggr(listed.length ? listed : S.files)}" data-chk="all" aria-label="Stage all"></button>`}<span class="nm">${listed.length} ${listed.length === 1 ? 'file' : 'files'} changed</span>${canX(listed) ? xBtn('all', 'Discard all changes') : ''}</div>`
     Object.entries(groups).forEach(([dir, fs]) => {
-      h += `<div class="crow" style="padding-left:8px"><span style="display:flex;opacity:.6">${ic('chev-down')}</span>${readOnly() ? '' : `<button type="button" class="chk ${aggr(fs.map(x => x[0]))}" data-chk="dir:${dir}" aria-label="Stage ${dir}"></button>`}<span class="nm">${dir.slice(0, -1).split('/').join(' / ')}</span></div>`
+      h += `<div class="crow" style="padding-left:8px"><span style="display:flex;opacity:.6">${ic('chev-down')}</span>${readOnly() ? '' : `<button type="button" class="chk ${aggr(fs.map(x => x[0]))}" data-chk="dir:${dir}" aria-label="Stage ${dir}"></button>`}<span class="nm">${dir.slice(0, -1).split('/').join(' / ')}</span>${canX(fs.map(x => x[0])) ? xBtn('dir:' + dir, 'Discard changes in this folder') : ''}</div>`
       fs.forEach(([f, i]) => {
         const out = !inView(f)
-        const canX = !readOnly() && f.stage !== 'on'
-        h += `<div class="crow ${S.sel === i ? 'sel' : ''} ${out ? 'out' : ''}" data-pick="${i}" style="padding-left:34px">${readOnly() ? '' : `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="Stage ${esc(f.name)}"></button>`}${ft(f)}<span class="nm">${f.name}</span><span class="nums ${canX ? 'has-x' : ''}">${nums(f)}</span>${canX ? `<button type="button" class="ibtn x" style="width:22px;height:22px" data-discard="${i}" data-tip="Discard changes">${ic('undo')}</button>` : ''}${sq(f)}</div>`
+        const x = canX([f])
+        h += `<div class="crow file ${x ? 'can-x' : ''} ${S.sel === i ? 'sel' : ''} ${out ? 'out' : ''}" data-pick="${i}" style="padding-left:34px">${readOnly() ? '' : `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="Stage ${esc(f.name)}"></button>`}${ft(f)}<span class="nm">${f.name}</span><span class="cmeta">${nums(f)}${sq(f)}</span>${x ? xBtn(i, 'Discard changes') : ''}</div>`
       })
     })
     return h
   }
   function paint() {
     const [a, d] = totals()
-    const ro = readOnly()
     root.innerHTML = `
       <div class="cp-bar">
         <div style="position:relative">
@@ -1487,7 +1640,7 @@ function makeChanges(root, opt = {}) {
         </div>
         <button type="button" class="cp-brb" data-switch><span>feat/partial-refunds</span>${ic('chev-down')}</button>
         <span class="sp"></span>
-        ${ro ? '' : `<button type="button" class="ibtn" data-discard="all" data-tip="Discard all changes">${ic('undo')}</button>`}
+        ${canDiscard() ? `<button type="button" class="ibtn" data-discard="all" data-tip="Discard all changes">${ic('undo')}</button>` : ''}
         <button type="button" class="ibtn" data-collapse-all data-tip="${S.shut.size ? 'Expand all files' : 'Collapse all files'}">${ic(S.shut.size ? 'expand' : 'collapse')}</button>
         <button type="button" class="ibtn" data-tip="Expand">${ic('expand-h')}</button>
         <button type="button" class="ibtn ${opt.compact ? 'off' : S.tree ? 'on' : ''}" data-tree data-tip="${opt.compact ? 'Widen the panel or expand it to show the file list' : S.tree ? 'Hide file list' : 'Show file list'}">${ic('tree')}</button>
@@ -1498,16 +1651,22 @@ function makeChanges(root, opt = {}) {
       </div>
       ${S.confirm != null ? confirmHTML() : ''}`
   }
+  // Discard only touches unstaged work: in view, and in the folder for a folder's button.
+  function discardIdx() {
+    const k = S.confirm
+    if (typeof k === 'number') return [k]
+    const dir = k.startsWith('dir:') ? k.slice(4) : null
+    return S.files.map((f, i) => i).filter(i => inView(S.files[i]) && S.files[i].stage !== 'on' && (!dir || S.files[i].dir === dir))
+  }
   function confirmHTML() {
-    const targets = S.confirm === 'all' ? S.files.filter(f => inView(f) && f.stage !== 'on') : [S.files[S.confirm]]
+    const targets = discardIdx().map(i => S.files[i])
     const anyNew = targets.some(f => f.st === 'A')
     const title = targets.length === 1 ? `Discard changes in ${esc(targets[0].name)}?` : `Discard changes in ${targets.length} files?`
     const body = anyNew ? 'New files are deleted, and changed files go back to their last staged or committed version. This can’t be undone.' : 'The file goes back to its last staged or committed version. This can’t be undone.'
     return `<div class="scrim"><div class="dlg" role="dialog" aria-modal="true"><h5>${title}</h5><p>${body}</p><div class="acts"><button type="button" class="abtn" data-cancel>Cancel</button><button type="button" class="abtn danger" data-confirm>Discard changes</button></div></div></div>`
   }
   function discard() {
-    const idx = S.confirm === 'all' ? S.files.map((f, i) => i).filter(i => inView(S.files[i]) && S.files[i].stage !== 'on') : [S.confirm]
-    idx.sort((a, b) => b - a).forEach(i => {
+    discardIdx().sort((a, b) => b - a).forEach(i => {
       const f = S.files[i]
       if (f.stage === 'part') f.stage = 'on'
       else S.files.splice(i, 1)
@@ -1542,7 +1701,13 @@ function makeChanges(root, opt = {}) {
       return paint()
     }
     const dc = q('[data-discard]')
-    if (dc) { e.stopPropagation(); const k = dc.dataset.discard; if (k === 'all' && !S.files.some(f => inView(f) && f.stage !== 'on')) return; S.confirm = k === 'all' ? 'all' : +k; return paint() }
+    if (dc) {
+      e.stopPropagation()
+      const k = dc.dataset.discard
+      S.confirm = /^\d+$/.test(k) ? +k : k
+      if (!discardIdx().length) { S.confirm = null; return }
+      return paint()
+    }
     const g = q('[data-gap]')
     if (g) { S.extra.add(g.dataset.gap); return paint() }
     if (q('[data-collapse-all]')) {
@@ -1565,8 +1730,8 @@ function makeChanges(root, opt = {}) {
   return { S, paint }
 }
 /* ---------- settings demo ---------- */
-const SET_DEFAULT = { layout: 'folders', branch: true, counts: true, time: true, size: 14, order: 'name', per: 5 }
-const setCfg = { ...SET_DEFAULT }
+// The plugin starts with Open in… off; the demo picks Cursor so its folder menus show the item.
+const setCfg = { marquee: true, layout: 'folders', branch: true, counts: true, time: true, size: 14, order: 'name', per: 5, openIn: 'cursor' }
 const setM = clone(BASE)
 setM.folders[2].sessions[2].status = 'waiting'
 setM.folders[2].sessions[3].status = 'unread'
@@ -1575,12 +1740,9 @@ const setPanel = $('#set-panel')
 const paintSet = () => { setTree.innerHTML = renderTree(setM, { search: true, cfg: setCfg }) }
 const sizeSel = $('[data-set="size"]', setPanel)
 for (let px = 13; px <= 18; px += 0.5) sizeSel.insertAdjacentHTML('beforeend', `<option value="${px}">${px}px</option>`)
+$('[data-set="openIn"]', setPanel).innerHTML = [['none', 'Off'], ...OPEN_APPS].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')
 function syncSetControls() {
-  const flat = setCfg.layout === 'sessions'
   $$('[data-set]', setPanel).forEach(el => {
-    const na = flat && ['branch', 'counts', 'size', 'order', 'per'].includes(el.dataset.set)
-    el.closest('.set-row').classList.toggle('na', na)
-    if (na) el.setAttribute('tabindex', '-1'); else el.removeAttribute('tabindex')
     const v = setCfg[el.dataset.set]
     if (el.matches('.tog')) el.setAttribute('aria-checked', String(v))
     else el.value = String(v)
@@ -1588,16 +1750,17 @@ function syncSetControls() {
 }
 setPanel.addEventListener('click', e => {
   const t = e.target.closest('.tog')
-  if (t) { setCfg[t.dataset.set] = !setCfg[t.dataset.set]; syncSetControls(); return paintSet() }
-  if (e.target.closest('[data-set-reset]')) { Object.assign(setCfg, SET_DEFAULT); setM.folders.forEach(f => f.limit = 0); syncSetControls(); paintSet() }
+  if (!t) return
+  setCfg[t.dataset.set] = !setCfg[t.dataset.set]
+  syncSetControls(); paintSet(); paintPop(); fitAll()
 })
 setPanel.addEventListener('change', e => {
   const el = e.target.closest('select[data-set]'); if (!el) return
   const k = el.dataset.set
   setCfg[k] = k === 'size' || k === 'per' ? +el.value : el.value
-  if (k === 'per') setM.folders.forEach(f => f.limit = 0)
+  if (k === 'per') [setM, popM].forEach(m => m.folders.forEach(f => f.limit = 0))
   syncSetControls()
-  paintSet()
+  paintSet(); paintPop()
 })
 syncSetControls()
 paintSet()
@@ -1630,7 +1793,7 @@ setInterval(() => {
    Pull request panel
    ========================================================= */
 const PR = {
-  notice: true, seenAll: false, busy: false,
+  seenAll: false, busy: false,
   threads: [
     { id: 1, loc: 'src/refunds/limits.ts:42', later: true, comments: [
       { who: 'maya', age: 'now', isNew: true, body: 'Should the cap come from the merchant’s settings instead of <code>DEFAULT_CAP</code>? Enterprise merchants negotiate their own limits.' },
@@ -1655,7 +1818,6 @@ function paintPR() {
   let h = `<div class="repo">acme/checkout-api #481<button type="button" class="ibtn" data-pr-refresh data-tip="Refresh">${ic('refresh')}</button></div>
     <h4><a href="#prs" data-tip="Open on GitHub" style="text-decoration:none">feat(refunds): support partial refunds</a></h4>
     <div class="badges"><span class="pb g">Open</span><span class="pb">Review required</span><span class="pb g">Checks passed</span></div>
-    ${PR.notice ? `<div class="note"><span>This folder is on <code>main</code>, not the PR's branch <code>feat/partial-refunds</code>.</span><button type="button" class="gbtn" data-pr-switch>Switch branch</button></div>` : ''}
     <dl class="facts"><dt>Author</dt><dd>alex</dd><dt>Branch</dt><dd><code>feat/partial-refunds → main</code></dd><dt>Changes</dt><dd>7 files <span class="n a">+214</span> <span class="n r">−38</span></dd><dt>Updated</dt><dd>2m</dd></dl>
     <div class="psec"><div class="psec-h">Unresolved comments <span class="cnt">${open.length}</span>${nn ? `<span class="cnt b">${nn} new</span>` : ''}
       <span class="end">${nn ? `<button type="button" class="gbtn" data-pr-seen>Mark as seen</button>` : ''}${open.length > 1 ? `<button type="button" class="gbtn" data-pr-fix="all" data-tip="Ask the agent to fix every unresolved thread, push, reply on each and resolve them" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix all</button><button type="button" class="gbtn" data-pr-ask="all" data-tip="Send every unresolved thread to the agent and ask it to assess each and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent about all</button>` : ''}</span></div>`
@@ -1664,7 +1826,7 @@ function paintPR() {
     if (t.done && !t.fading) return
     h += `<div class="thr ${threadNew(t) ? 'new' : ''} ${t.fading ? 'done' : ''}"><div class="thr-h"><span class="loc">${t.loc}</span>${threadNew(t) ? '<span class="pb b">New thread</span>' : ''}${t.outdated ? '<span class="pb">Outdated</span>' : ''}
       <button type="button" class="gbtn" data-pr-fix="${t.id}" data-tip="Ask the agent to fix this, push, reply on the thread and resolve it" ${PR.busy ? 'disabled' : ''}>${ic('edit')}Fix</button><button type="button" class="gbtn" data-pr-ask="${t.id}" data-tip="Send this thread to the agent and ask it to assess the comment and suggest options" ${PR.busy ? 'disabled' : ''}>${ic('comment')}Ask agent</button></div>`
-    t.comments.forEach(c => { h += `<div class="cmt-b ${c.isNew ? 'nr' : ''}"><span class="who">${c.who}</span><span class="age">${c.age}</span>${c.isNew ? ' <span class="pb b">New</span>' : ''}<p>${c.body}</p></div>` })
+    t.comments.forEach(c => { h += `<div class="cmt-b ${c.isNew ? 'nr' : ''}"><div class="cmt-h"><span class="who">${c.who}</span><span class="age">${c.age}</span>${c.isNew ? '<span class="pb b">New</span>' : ''}</div><p>${c.body}</p></div>` })
     h += `</div>`
   })
   prPanel.innerHTML = h + `</div>`
@@ -1698,12 +1860,7 @@ async function runFix(ids) {
   const n = ids.length
   await convoAdd('msg-u', `<div class="quote">${ic('comment')}#481 · ${n === 1 ? PR.threads.find(t => t.id === ids[0]).loc : n + ' threads'}</div><div>Fix ${n === 1 ? 'this thread' : 'these threads'} with the smallest change, run the checks, commit, push, then reply and resolve.</div>`, 0)
   const T = (icon, name, code, r = '') => `${icon}<b>${name}</b><code>${code}</code>${r ? `<span class="r">${r}</span>` : ''}`
-  if (PR.notice) {
-    await convoAdd('tool', T(ic('branch'), 'Shell', 'git switch feat/partial-refunds', '<span class="ok">Switched</span>'), 600)
-    PR.notice = false; paintPR()
-  } else {
-    await convoAdd('tool', T(ic('check'), 'Shell', 'git branch --show-current', '<span class="ok">feat/partial-refunds</span>'), 600)
-  }
+  await convoAdd('tool', T(ic('check'), 'Shell', 'git branch --show-current', '<span class="ok">feat/partial-refunds</span>'), 600)
   for (const id of ids) {
     const t = PR.threads.find(x => x.id === id)
     const file = t.loc.split(':')[0]
@@ -1724,7 +1881,6 @@ async function runFix(ids) {
 prPanel.addEventListener('click', e => {
   const q = s => e.target.closest(s)
   const open = prVisible().filter(t => !t.done).map(t => t.id)
-  if (q('[data-pr-switch]')) { if (PR.busy) return; PR.notice = false; paintPR(); return toast('Switched to feat/partial-refunds') }
   if (q('[data-pr-seen]')) { PR.threads.forEach(t => t.comments.forEach(c => c.isNew = false)); return paintPR() }
   if (q('[data-pr-refresh]')) return toast('Checked GitHub. Nothing new.')
   const f = q('[data-pr-fix]'); if (f && !PR.busy) return runFix(f.dataset.prFix === 'all' ? open : [+f.dataset.prFix])
@@ -1761,7 +1917,7 @@ const PRS = [
   { t: 'feat(theme): semantic surface tokens', repo: 'acme/web-app', n: 1124, review: 'Approved', comments: 4, open: 0, checks: 'ok' },
 ]
 const TABS = ['All', 'Active', 'New', 'PRs']
-const P = { tab: 0, hl: -1, q: { 0: '', 1: '', 2: '', 3: '' }, step: null, aq: '' }
+const P = { tab: 0, hl: -1, q: '', step: null, aq: '' }
 const pop = $('#pop')
 const activeList = () => {
   const out = []
@@ -1774,26 +1930,26 @@ const newList = () => {
   return order.map(n => popM.folders.find(f => f.name === n)).filter(f => f && !f.hidden)
 }
 function popBody() {
-  const q = (P.step ? P.aq : P.q[P.tab]).toLowerCase()
+  const q = (P.step ? P.aq : P.q).toLowerCase()
   if (P.step) {
     const items = [...ALIASES.map(a => ({ ...a })), { name: 'Default model', desc: '', sep: true }, { name: 'Other model…', desc: '' }].filter(a => a.name.toLowerCase().includes(q) || a.desc.toLowerCase().includes(q))
     return items.map(a => `<div class="row choice ${a.sep ? 'sep-top' : ''}" data-nav data-alias="${esc(a.name)}"><span class="ttl">${esc(a.name)}</span><span class="desc">${esc(a.desc)}</span></div>`).join('') || `<div class="pop-empty">No matching aliases</div>`
   }
-  if (P.tab === 0) return renderTree(popM, { nav: true, q })
+  if (P.tab === 0) return renderTree(popM, { nav: true, q, cfg: { ...setCfg, time: true } })
   if (P.tab === 1) {
     const l = activeList().filter(x => x.s.title.toLowerCase().includes(q) || x.f.name.toLowerCase().includes(q))
     if (!l.length) return `<div class="pop-empty">${q ? 'No matching sessions' : 'Nothing running, waiting for you or unread'}</div>`
-    return l.map(x => `<div class="row sess flat ${x.s.status === 'unread' ? 'unread' : ''}" data-nav data-f="${x.fi}" data-s="${x.si}"><span class="ttl">${esc(x.s.title)}</span><span class="fr" data-tip="${esc(x.f.branch)}">${esc(x.f.name)}</span>${statusHTML(x.s, x.fi + ':' + x.si, false)}</div>`).join('')
+    return l.map(x => `<div class="row sess flat ${x.s.status === 'unread' ? 'unread' : ''}" data-nav data-f="${x.fi}" data-s="${x.si}"><span class="ttl" data-mq="end">${esc(x.s.title)}</span>${archiveBtn()}<span class="fr ctx" data-tip="${esc(x.f.branch)}">${esc(x.f.name)}</span>${statusHTML(x.s, x.fi + ':' + x.si, false)}</div>`).join('')
   }
   if (P.tab === 2) {
     const l = newList().filter(f => (f.name + ' ' + f.branch).toLowerCase().includes(q))
     if (!l.length) return `<div class="pop-empty">No matching folders</div>`
-    return `<div class="tree" style="padding:0">` + l.map(f => `<div class="row fold newrow ${f.sessions.length ? '' : 'empty'}" data-nav data-newf="${esc(f.name)}" data-tip="~/dev/${esc(f.name)}"><span class="ficon">${ic('folder')}</span><div class="fstack"><div class="fline"><span class="fname">${esc(f.name)}</span><span class="mini" style="display:grid;visibility:hidden">${ic('plus')}</span></div><div class="meta"><span class="br">${esc(f.branch)}</span></div></div></div>`).join('') + `</div>`
+    return `<div class="tree" style="padding:0">` + l.map(f => `<div class="row newrow" data-nav data-newf="${esc(f.name)}" data-tip="~/dev/${esc(f.name)}">${ic('folder')}<div class="fstack"><span class="nname" data-mq="mid">${esc(f.name)}</span><span class="br" data-mq="mid">${esc(f.branch)}</span></div><span class="nplus">${ic('plus')}</span></div>`).join('') + `</div>`
   }
   const l = PRS.filter(p => (p.t + ' ' + p.repo + ' ' + p.n).toLowerCase().includes(q))
   let h = `<div class="prbar"><span>2 GitHub repos</span><span class="sp"></span><button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic('refresh')}</button></div>`
   if (!l.length) return h + `<div class="pop-empty">No matching pull requests</div>`
-  return h + l.map(p => `<div class="row prrow" data-nav data-prn="${p.n}"><div class="pt"><div>${esc(p.t)}</div><div class="pr-sub"><span class="o">${p.repo} #${p.n}</span>${p.draft ? '<span class="dchip">Draft</span>' : ''}${p.review ? `<span style="${p.review === 'Approved' ? 'color:var(--add)' : 'opacity:.5'}">${p.review}</span>` : ''}</div></div><div class="prm"><span class="cc" data-tip="${p.comments} comments">${ic('comment')}${p.comments}</span>${p.open ? `<span class="uo" data-tip="${p.open} unresolved review threads">${p.open} open</span>` : ''}<span class="cdot ${p.checks}" data-tip="${p.checks === 'ok' ? 'Checks passed' : 'Checks running'}"></span></div></div>`).join('')
+  return h + l.map(p => `<div class="row prrow" data-nav data-prn="${p.n}"><div class="pt"><div data-mq="end">${esc(p.t)}</div><div class="pr-sub"><span class="o">${p.repo.split('/').pop()} #${p.n}</span>${p.draft ? '<span class="dchip">Draft</span>' : ''}${p.review ? `<span${p.review === 'Approved' ? ' style="color:#3fb950"' : ''}>${p.review}</span>` : ''}</div></div><div class="prm"><span class="cc" data-tip="${p.comments} comments">${ic('comment')}${p.comments}</span>${p.open ? `<span class="uo" data-tip="${p.open} unresolved review threads">${p.open} open</span>` : ''}${p.checks ? `<span class="cdot ${p.checks}" data-tip="${p.checks === 'ok' ? 'Checks passed' : 'Checks running'}"></span>` : ''}</div></div>`).join('')
 }
 function paintPop(keepFocus) {
   const n = activeList().length
@@ -1802,7 +1958,7 @@ function paintPop(keepFocus) {
     ? `<div class="step-h"><button type="button" class="ibtn" data-back data-tip="Back to folders">${ic('chev-left')}</button>New session in ${esc(P.step)}<span class="ibtn kb" data-tip-html="alias">${ic('keyboard')}</span></div>`
     : `<div class="pop-tabs" role="tablist">${TABS.map((t, i) => `<button type="button" role="tab" aria-selected="${i === P.tab}" class="ptab ${i === P.tab ? 'on' : ''}" data-tab="${i}">${t}${i === 1 && n ? `<span class="tcount">${n}</span>` : ''}</button>`).join('')}<span class="ibtn kb" data-tip-html="main" aria-label="Keyboard shortcuts">${ic('keyboard')}</span></div>`
   pop.innerHTML = `${head}<button type="button" class="ibtn pop-x" data-close data-tip="Close">${ic('x')}</button>
-    <div class="pop-s"><label class="asearch">${ic('search')}<input type="search" placeholder="${ph}" value="${esc(P.step ? P.aq : P.q[P.tab])}" aria-label="${ph}" /></label></div>
+    <div class="pop-s"><label class="asearch">${ic('search')}<input type="search" placeholder="${ph}" value="${esc(P.step ? P.aq : P.q)}" aria-label="${ph}" /></label></div>
     <div class="pop-list">${popBody()}</div>`
   const rows = $$('[data-nav]', pop)
   if (P.hl >= rows.length) P.hl = rows.length - 1
@@ -1823,7 +1979,7 @@ function popActivate(row) {
   }
   if (row.dataset.newf) { P.step = row.dataset.newf; P.hl = 0; P.aq = ''; return paintPop(true) }
   if (row.dataset.prn) return toast(`Opens #${row.dataset.prn} in a side-panel tab`)
-  if (row.dataset.act === 'more' || row.dataset.act === 'less') { const f = popM.folders[+row.dataset.f]; f.limit = row.dataset.act === 'more' ? (f.limit || LIMIT) + LIMIT : 0; return paintPop(true) }
+  if (row.dataset.act === 'more' || row.dataset.act === 'less') { const f = popM.folders[+row.dataset.f]; f.limit = row.dataset.act === 'more' ? (f.limit || setCfg.per) + setCfg.per : 0; return paintPop(true) }
   if (row.classList.contains('fold')) { const f = popM.folders[+row.dataset.f]; f.collapsed = !f.collapsed; return paintPop(true) }
   if (row.dataset.pg != null) { const s = setActive(popM, +row.dataset.pg, null); paintPop(true); return toast(`Opened “${esc(s.title)}”`) }
   if (row.dataset.s != null) { const s = setActive(popM, +row.dataset.f, +row.dataset.s); paintPop(true); return toast(`Opened “${esc(s.title)}”`) }
@@ -1839,14 +1995,18 @@ pop.addEventListener('click', e => {
     if (a === 'new') { const f = popM.folders[+q('.row').dataset.f]; P.step = f.name; P.hl = 0; return paintPop(true) }
     return toast({ pr: 'Opens the pull request panel', pull: 'Pull runs git pull', push: 'Push runs git push', changes: 'Opens the Git changes panel' }[a])
   }
-  if (q('[data-act="archive"]')) { const r = q('.row'); const s = popM.folders[+r.dataset.f].sessions.splice(+r.dataset.s, 1)[0]; paintPop(true); return toast(`Archived “${esc(s.title)}”`) }
+  if (q('[data-act="archive"]')) {
+    const r = q('.row')
+    const s = r.dataset.pg != null ? popM.pinned.splice(+r.dataset.pg, 1)[0] : popM.folders[+r.dataset.f].sessions.splice(+r.dataset.s, 1)[0]
+    paintPop(true); return toast(`Archived “${esc(s.title)}”`)
+  }
   const row = q('[data-nav]')
   if (row) { P.hl = $$('[data-nav]', pop).indexOf(row); popActivate(row); return }
   pop.focus({ preventScroll: true })
 })
 pop.addEventListener('input', e => {
   if (!e.target.matches('input')) return
-  if (P.step) P.aq = e.target.value; else P.q[P.tab] = e.target.value
+  if (P.step) P.aq = e.target.value; else P.q = e.target.value
   P.hl = P.step ? 0 : -1
   paintPop('input')
 })
@@ -1881,6 +2041,8 @@ pop.addEventListener('keydown', e => {
   }
 })
 paintPop()
+// Right-click works in the pop-up's lists too, with the same menus as the sidebar.
+bindTree(pop, popM, () => paintPop(true), { clicks: false })
 document.addEventListener('keydown', e => {
   if ((isMac ? e.metaKey : e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
     e.preventDefault()
@@ -1930,7 +2092,7 @@ const SLIDES = [
     },
     text: 'Every session shows whether it is waiting, running or unread. Loom adds the folder level: a collapsed worktree shows the most urgent session inside, so a blocked agent never hides.' },
   { chapter: 'Act from the sidebar', title: 'Git without a terminal.', parts: ['git'],
-    text: 'The counts under each folder are buttons. <strong>↓</strong> pulls, <strong>↑</strong> pushes and <strong>✱</strong> opens the changes. The folder menu adds Switch branch, and long git runs can be sent to the background.' },
+    text: 'The counts under each folder are buttons. <strong>↓</strong> pulls, <strong>↑</strong> pushes and <strong>✱</strong> opens the changes. The folder menu adds Switch branch and opens the worktree in your editor, and long git runs can be sent to the background.' },
   { chapter: 'Settings', title: 'Shape the list around how you work.', parts: ['settings'],
     text: 'Keep every detail for a few busy branches, or strip it down to one list. Each display option applies the moment you change it. Try it here.' },
   { chapter: 'Review', title: 'Read what the agent changed.', parts: ['changes'],
@@ -2046,7 +2208,7 @@ function psGo(i) {
   $('[data-ps="next"]', psEl).disabled = psIndex === SLIDES.length - 1
   history.replaceState(null, '', '#present-' + (psIndex + 1))
   tip.classList.remove('on'); closeMenu()
-  psFit()
+  psFit(); fitAll()
 }
 function psOpen(at = 0, full = false) {
   if (psEl) return psGo(at)
@@ -2097,6 +2259,8 @@ addEventListener('keydown', e => {
   else if (k === 'f' || k === 'F') { e.preventDefault(); return psFull() }
   if (to != null) { e.preventDefault(); psGo(to) }
 }, true)
+const nameResize = new ResizeObserver(fitAll)
+;[...$$('.app'), glanceEl].forEach(el => nameResize.observe(el))
 const psHash = /^#present(?:-(\d+))?$/.exec(location.hash)
 if (psHash) psOpen((+psHash[1] || 1) - 1)
 })()
