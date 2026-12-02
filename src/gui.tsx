@@ -3066,8 +3066,21 @@ export default Plugin.define({
     const sessionFilterOn = () => SHOW_KINDS.some((kind) => !sessionShow()[kind])
     const stripKindOf = (session: SessionRow): StripKind | undefined =>
       needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
-    const foldersWithSessions = createMemo(() => new Set((sessions() ?? []).map((row) => row.directory)))
-    // Idle: no sessions, uncommitted changes, commits to push or open/draft PR. Merged PRs and commits to pull
+    const hideIdle = () => ctx.stores.idleSessions.value.hide
+    const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
+    // Idle: nothing waiting, running or unread, and not pinned.
+    const idleSession = (session: SessionRow) => !stripKindOf(session) && !pinnedSession(session)
+    // Folders with a session listed under them. Globally pinned sessions sit in the Pinned section instead, and
+    // while idle sessions are hidden, those don't count either.
+    const foldersWithSessions = createMemo(
+      () =>
+        new Set(
+          (sessions() ?? [])
+            .filter((row) => !pinnedGlobally(row.id) && (!hideIdle() || !idleSession(row)))
+            .map((row) => row.directory),
+        ),
+    )
+    // Idle: no shown sessions, uncommitted changes, commits to push or open/draft PR. Merged PRs and commits to pull
     // don't count as activity.
     const idleFolder = (directory: string) => {
       if (foldersWithSessions().has(directory)) return false
@@ -3077,10 +3090,6 @@ export default Plugin.define({
       return !pr || pr.state === "merged"
     }
     const hideIdleFolders = () => ctx.stores.idleFolders.value.hide
-    const hideIdle = () => ctx.stores.idleSessions.value.hide
-    const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
-    // Idle: nothing waiting, running or unread, and not pinned.
-    const idleSession = (session: SessionRow) => !stripKindOf(session) && !pinnedSession(session)
     const sidebarFiltered = () => sessionFilterOn() || hideIdle() || hideIdleFolders()
     // The strip group the filter currently equals, when it shows exactly one of its states.
     const stripFilter = (): StripKind | undefined => {
