@@ -486,6 +486,7 @@
   min-height: 0;
   overflow-y: auto;
   padding-bottom: 24px;
+  scrollbar-gutter: stable;
 }
 
 .wcp-minimap {
@@ -602,6 +603,7 @@
 .wcp-files-list {
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .wcp-files-list .wcp-file {
@@ -741,6 +743,7 @@
   min-height: 0;
   overflow: auto;
   padding-bottom: 12px;
+  scrollbar-gutter: stable;
 }
 
 .wcp-commit {

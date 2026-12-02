@@ -42,7 +42,8 @@
   padding: 0 0 10px;
 }
 
-/* Pull the sidebar scrollbar flush to the right inset (3px), show its thumb only while scrolling, and softly fade overflowing edges. */
+/* Pull the sidebar scrollbar flush to the right inset (3px), show its thumb only while scrolling, and softly fade overflowing edges.
+   Scroll lists reserve the scrollbar's width (scrollbar-gutter), so rows don't widen and shift when a list stops overflowing. */
 .wts-left .wts-list {
   --wts-fade-top: 0px;
   --wts-fade-bottom: 0px;
@@ -144,6 +145,7 @@
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+  scrollbar-gutter: stable;
 }
 
 .wts-dialog {
@@ -337,6 +339,7 @@
   flex: 1;
   overflow-y: auto;
   padding: 4px 6px 12px;
+  scrollbar-gutter: stable;
 }
 
 .wts-status {
@@ -678,6 +681,34 @@
 
 .wts-branch-pr .wts-git-icon {
   margin-right: 0;
+}
+
+/* Corner dot on an open PR's icon: green ready to merge, red needs attention, amber checks running. */
+.wts-pr-mark {
+  position: relative;
+  display: inline-flex;
+}
+
+.wts-pr-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--v2-background-bg-base, #151517);
+}
+
+.wts-pr-dot[data-readiness="ready"] {
+  background: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-pr-dot[data-readiness="attention"] {
+  background: var(--syntax-diff-delete, #f85149);
+}
+
+.wts-pr-dot[data-readiness="running"] {
+  background: #d29922;
 }
 
 .wts-branch-pr-draft {
@@ -1078,6 +1109,7 @@
   min-height: 140px;
   overflow-y: auto;
   padding: 0 4px 4px;
+  scrollbar-gutter: stable;
 }
 
 .wla-group {
@@ -1495,6 +1527,7 @@
   padding: 0 0 28px;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
+  scrollbar-gutter: stable;
 }
 
 .wpr-rail {
@@ -1503,6 +1536,7 @@
   overflow-y: auto;
   padding: 8px 6px 20px;
   border-left: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  scrollbar-gutter: stable;
 }
 
 .wpr-rail-head {
@@ -2738,6 +2772,7 @@
   margin: 0 -4px;
   padding: 0 4px;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 .wrv-empty {
@@ -2871,4 +2906,240 @@
   font-size: 12px;
   line-height: 1.4;
   opacity: 0.65;
+}
+
+/* The sidebar PR icon's tooltip: number and state, the title, then one line per review, checks and merge fact. */
+.wts-pr-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 300px;
+  padding: 2px 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.wts-pr-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.wts-pr-tip-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+
+.wts-pr-tip-state {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.wts-pr-tip-state[data-state="open"] {
+  color: var(--v2-state-fg-success, var(--syntax-diff-add, #3fb950));
+}
+
+.wts-pr-tip-state[data-state="merged"] {
+  color: #a371f7;
+}
+
+.wts-pr-tip-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.wts-pr-tip-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.wts-pr-tip-fact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wts-pr-tip-glyph {
+  width: 10px;
+  text-align: center;
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.wts-pr-tip-fact[data-tone="good"] .wts-pr-tip-glyph {
+  color: var(--syntax-diff-add, #3fb950);
+  opacity: 1;
+}
+
+.wts-pr-tip-fact[data-tone="bad"] .wts-pr-tip-glyph {
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+.wts-pr-tip-fact[data-tone="wait"] .wts-pr-tip-glyph {
+  color: #d29922;
+  opacity: 1;
+}
+
+/* Activity strip under the left sidebar's search: session marks grouped by state on the left, open PRs on the right.
+   The marks are the same ones the session rows use. */
+.wts-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  margin: -2px 8px 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.wts-strip-group {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wts-strip-group:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.wts-strip-group[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 24%, transparent);
+}
+
+.wts-strip .wts-spinner,
+.wts-strip .wts-dot {
+  margin: 0;
+}
+
+.wts-strip-wait {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: var(--v2-state-fg-warning, #f5a524);
+}
+
+.wts-strip-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.wts-strip-push {
+  flex: 1;
+}
+
+.wts-strip-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 12px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 12%, transparent));
+}
+
+.wts-strip-prs {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The PR icons sit in the strip without the branch line's negative margins. */
+.wts-strip-prs .wts-branch-pr {
+  margin: 0;
+}
+
+.wts-strip-pr-icon {
+  color: var(--v2-state-fg-success, var(--syntax-diff-add, #3fb950));
+}
+
+.wts-strip-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  font-size: 12px;
+}
+
+.wts-strip-tip-folder {
+  opacity: 0.6;
+}
+
+/* Shown above the list while a strip group filters it. */
+.wts-strip-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 14%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.wts-strip-filter-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wts-strip-filter-clear {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* A small group's marks are separate buttons, each opening its session. */
+.wts-strip-singles {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.wts-strip-single {
+  padding: 0 3px;
+}
+
+/* Sidebar filter: a funnel at the right of the search box. The button and menu reuse the Changes file filter's
+   classes (wcp-filter*); these rules only place it and fit the longer list. */
+.wts-search:has(.wts-filter) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wts-search:has(.wts-filter) [data-component="text-input-v2"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.wcp-filter-menu.wts-filter-menu {
+  position: fixed;
+  right: auto;
+  z-index: 1000;
+  width: 216px;
+  overflow-y: auto;
+  color: var(--v2-text-text-base, inherit);
+  font-size: 13px;
 }

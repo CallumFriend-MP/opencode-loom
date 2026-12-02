@@ -96,6 +96,12 @@ export type BranchPullRequest = {
   headSha?: string
   /** The latest commit of the base branch on GitHub; GitHub's PR diff starts where the PR left it. */
   baseSha?: string
+  /** GitHub's review decision: APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED. */
+  review?: string
+  /** The latest commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING or EXPECTED. */
+  checks?: string
+  /** GitHub's merge state: CLEAN, BLOCKED, BEHIND, DIRTY (conflicts), UNSTABLE, HAS_HOOKS, DRAFT or UNKNOWN. */
+  mergeState?: string
 }
 
 /** A pull request offered by Review PR's search, in one repo. */
@@ -650,6 +656,9 @@ export const Loom = Rpc.define({
                 state: { type: "string", enum: ["draft", "open", "merged"] },
                 headSha: { type: "string" },
                 baseSha: { type: "string" },
+                review: { type: "string" },
+                checks: { type: "string" },
+                mergeState: { type: "string" },
               },
               required: ["repo", "branch", "base", "number", "title", "url", "state"],
               additionalProperties: false,

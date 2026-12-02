@@ -624,6 +624,9 @@ type BranchPrNode = {
   baseRefName: string
   headRefOid?: string
   baseRefOid?: string
+  reviewDecision?: string | null
+  mergeStateStatus?: string | null
+  commits?: { nodes?: { commit?: { statusCheckRollup?: { state?: string } | null } }[] }
 }
 
 /**
@@ -669,7 +672,7 @@ export async function branchPullRequests(
       const bAlias = `b${j++}`
       branchEntries.push({ alias: bAlias, branch, directories })
       fields.push(
-        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { number title url state isDraft updatedAt baseRefName headRefOid baseRefOid } }`,
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }`,
       )
     }
     blocks.push(
@@ -716,6 +719,11 @@ export async function branchPullRequests(
         state: best.state === "MERGED" ? "merged" : best.isDraft ? "draft" : "open",
         ...(best.headRefOid ? { headSha: best.headRefOid } : {}),
         ...(best.baseRefOid ? { baseSha: best.baseRefOid } : {}),
+        ...(best.reviewDecision ? { review: best.reviewDecision } : {}),
+        ...(best.mergeStateStatus ? { mergeState: best.mergeStateStatus } : {}),
+        ...(best.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state
+          ? { checks: best.commits.nodes[0].commit.statusCheckRollup.state }
+          : {}),
       }
       for (const directory of item.directories) prs[directory] = pr
     }

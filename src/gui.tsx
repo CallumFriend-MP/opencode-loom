@@ -376,6 +376,8 @@ const CHANGES_VIEWS_KEPT = 100
 const REVIEW_BASES_KEPT = 100
 const PRS_STALE_MS = 60_000
 const PRS_REFRESH_MS = 180_000
+// The folders' branch PRs: one batched GraphQL call costing a single rate-limit point, so it can refresh often.
+const BRANCH_PRS_REFRESH_MS = 30_000
 // How long the PRs tab must stay selected before it loads, so Tab cycling past it doesn't run gh.
 const PRS_TAB_DELAY_MS = 300
 const POPUP_HINT_USES = 3
@@ -459,6 +461,11 @@ export default Plugin.define({
     branchLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     gitLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     activityTime: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    activityStrip: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    // "Hide idle sessions" in the sidebar filter.
+    idleSessions: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
+    // "Hide idle folders" in the sidebar filter.
+    idleFolders: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
     folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
     openIn: Store.global(Schema.Struct({ app: Schema.String }), { app: "none" }),
     folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
@@ -646,6 +653,10 @@ export default Plugin.define({
       "pr.fixAllPrompt":
         "Address these {{count}} unresolved review threads on my pull request, one at a time. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. For each thread that calls for a code change, make the smallest change that resolves it and run the relevant checks. Commit with one-line messages and push once at the end. Then reply on each fixed thread with a short note on what changed, written as the PR author, and resolve it, using the commands given. Skip any thread you think shouldn't lead to a code change: leave it unreplied and unresolved, and tell me why at the end.",
       "pr.askOne": "Ask",
+      "pr.attach": "Attach",
+      "pr.attachHint": "Attach this thread to the message box without sending, then ask your own question",
+      "pr.attachConvoHint": "Attach this comment to the message box without sending, then ask your own question",
+      "pr.attached": "Attached {{target}} to chat",
       "pr.askOneHint": "Send this thread to the agent and ask it to assess the comment and suggest options",
       "pr.askAll": "Ask all",
       "pr.askCount": "Ask {{count}}",
@@ -775,6 +786,28 @@ export default Plugin.define({
       "settings.gitLine": "Show git counts under folders",
       "settings.gitLineDescription":
         "Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull, Push or Changes.",
+      "settings.activityStrip": "Show activity strip",
+      "settings.activityStripDescription":
+        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups list just those sessions when clicked.",
+      "strip.waiting.one": "1 waiting for you",
+      "strip.waiting.other": "{{count}} waiting for you",
+      "strip.running.one": "1 running",
+      "strip.running.other": "{{count}} running",
+      "strip.unread.one": "1 unread",
+      "strip.unread.other": "{{count}} unread",
+      "strip.showAll": "Show all",
+      "filter.title": "Filter sessions and folders",
+      "filter.head": "Filter",
+      "filter.waiting": "Waiting for you",
+      "filter.running": "Running",
+      "filter.unread": "Unread",
+      "filter.other": "Other",
+      "filter.hideIdleFolders": "Hide idle folders",
+      "filter.reset": "Reset",
+      "filter.hideIdle": "Hide idle sessions",
+      "filter.showing": "Showing {{states}}",
+      "filter.hiding": "Hiding {{states}}",
+      "filter.none": "Nothing matches the filter",
       "settings.activityTime": "Show last activity time",
       "settings.activityTimeDescription":
         "How long ago each session last ran, in the left sidebar. Always shown in the pop-up.",
@@ -1349,7 +1382,7 @@ export default Plugin.define({
     )
     const branchPrInterval = setInterval(() => {
       if (!document.hidden && document.hasFocus()) void loadBranchPrs()
-    }, PRS_REFRESH_MS)
+    }, BRANCH_PRS_REFRESH_MS)
     onCleanup(() => {
       clearTimeout(branchPrTimer)
       clearInterval(branchPrInterval)
@@ -1358,6 +1391,65 @@ export default Plugin.define({
       const current = branchPrs()[directory]
       return current && current.branch === branch(directory) ? current : undefined
     }
+    // How close an open PR is to merging, for the mark beside its icon: ready (approved and mergeable), attention
+    // (changes requested, failing checks or conflicts), running (checks in progress), or none worth showing.
+    const prReadiness = (pr: BranchPullRequest): "ready" | "attention" | "running" | undefined => {
+      if (pr.state !== "open") return undefined
+      if (pr.review === "CHANGES_REQUESTED" || pr.checks === "FAILURE" || pr.checks === "ERROR") return "attention"
+      if (pr.mergeState === "DIRTY") return "attention"
+      if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return "running"
+      if (pr.mergeState === "CLEAN" && pr.review !== "REVIEW_REQUIRED") return "ready"
+      return undefined
+    }
+    type PrFact = { label: string; tone: "good" | "bad" | "wait" | "neutral" }
+    const prStateLabel = (pr: BranchPullRequest) =>
+      ctx.t(pr.state === "draft" ? "prs.draft" : pr.state === "merged" ? "pr.merged" : "pr.open")
+    // What GitHub reported about an open PR's review, checks and merging, one fact each.
+    const prFacts = (pr: BranchPullRequest): PrFact[] => {
+      if (pr.state !== "open") return []
+      const facts: PrFact[] = []
+      if (pr.review === "APPROVED") facts.push({ label: ctx.t("prs.approved"), tone: "good" })
+      if (pr.review === "CHANGES_REQUESTED") facts.push({ label: ctx.t("prs.changes"), tone: "bad" })
+      if (pr.review === "REVIEW_REQUIRED") facts.push({ label: ctx.t("prs.reviewRequired"), tone: "neutral" })
+      if (pr.checks === "SUCCESS") facts.push({ label: ctx.t("prs.checksPassed"), tone: "good" })
+      if (pr.checks === "FAILURE" || pr.checks === "ERROR")
+        facts.push({ label: ctx.t("prs.checksFailed"), tone: "bad" })
+      if (pr.checks === "PENDING" || pr.checks === "EXPECTED")
+        facts.push({ label: ctx.t("prs.checksRunning"), tone: "wait" })
+      if (pr.mergeState === "CLEAN") facts.push({ label: ctx.t("pr.readyToMerge"), tone: "good" })
+      if (pr.mergeState === "DIRTY") facts.push({ label: ctx.t("pr.conflicts"), tone: "bad" })
+      if (pr.mergeState === "BEHIND") facts.push({ label: ctx.t("pr.behindBase"), tone: "neutral" })
+      if (pr.mergeState === "BLOCKED") facts.push({ label: ctx.t("pr.blocked"), tone: "neutral" })
+      return facts
+    }
+    // One line for screen readers; the tooltip shows the same as a card.
+    const prSummary = (pr: BranchPullRequest) =>
+      [`#${pr.number}`, prStateLabel(pr), ...prFacts(pr).map((fact) => fact.label)].join(" · ") + ` — ${pr.title}`
+    const PrTooltip = (props: { pr: BranchPullRequest }) => (
+      <div class="wts-pr-tip">
+        <div class="wts-pr-tip-head">
+          <span class="wts-pr-tip-num">#{props.pr.number}</span>
+          <span class="wts-pr-tip-state" data-state={props.pr.state}>
+            {prStateLabel(props.pr)}
+          </span>
+        </div>
+        <div class="wts-pr-tip-title">{props.pr.title}</div>
+        <Show when={prFacts(props.pr).length > 0}>
+          <div class="wts-pr-tip-facts">
+            <For each={prFacts(props.pr)}>
+              {(fact) => (
+                <span class="wts-pr-tip-fact" data-tone={fact.tone}>
+                  <span class="wts-pr-tip-glyph" aria-hidden="true">
+                    {fact.tone === "good" ? "✓" : fact.tone === "bad" ? "✕" : fact.tone === "wait" ? "◌" : "•"}
+                  </span>
+                  {fact.label}
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+    )
 
     // "#123" also matches the folder whose checked-out branch has pull request 123.
     const folderMatches = (directory: string, needle: string) =>
@@ -1367,7 +1459,15 @@ export default Plugin.define({
     const sessionMatches = (session: SessionRow, needle: string) =>
       !needle || session.title.toLowerCase().includes(needle) || folderMatches(session.directory, needle)
 
-    const groupsFor = (needle: string): ProjectGroup[] | undefined => {
+    // The sidebar filter: `session` keeps matching sessions, `folder` keeps matching folders. `focus` (a strip group)
+    // also drops folders left without sessions and opens collapsed ones.
+    type Narrow = {
+      session?: (session: SessionRow) => boolean
+      folder?: (directory: string) => boolean
+      focus?: boolean
+    }
+    const groupsFor = (needle: string, narrow?: Narrow): ProjectGroup[] | undefined => {
+      const keep = narrow?.session
       const rows = sessions()
       if (!rows) return undefined
       const groups = new Map<string, ProjectGroup>()
@@ -1393,7 +1493,7 @@ export default Plugin.define({
       }
 
       for (const row of rows) {
-        if (!sessionMatches(row, needle)) continue
+        if (!sessionMatches(row, needle) || (keep && !keep(row))) continue
         let project = groups.get(row.projectID)
         if (!project) {
           project = {
@@ -1426,6 +1526,15 @@ export default Plugin.define({
           )
         }
         list = list.filter((project) => project.worktrees.length > 0 || project.name.toLowerCase().includes(needle))
+      }
+      if (narrow) {
+        const folder = narrow.folder
+        for (const project of list) {
+          project.worktrees = project.worktrees.filter(
+            (worktree) => (!folder || folder(worktree.directory)) && (!narrow.focus || worktree.sessions.length > 0),
+          )
+        }
+        list = list.filter((project) => project.worktrees.length > 0)
       }
       list.sort((a, b) => b.updated - a.updated)
       for (const project of list) {
@@ -2613,25 +2722,66 @@ export default Plugin.define({
     }
 
     // The counts sit inside the folder's toggle button, so they are spans acting as buttons rather than nested buttons.
-    const GitItem = (props: { title: string; class?: string; run: () => void; children: JSX.Element }) => {
+    const GitItem = (props: {
+      title: string
+      /** Richer tooltip content; `title` still labels the item for screen readers. */
+      tooltip?: JSX.Element
+      placement?: "top" | "bottom"
+      class?: string
+      run: () => void
+      children: JSX.Element
+    }) => {
       const activate = (event: Event) => {
         event.preventDefault()
         event.stopPropagation()
         props.run()
       }
+      // The desktop app doesn't show native title tooltips, so the explanation goes in the app's own tooltip.
       return (
-        <span
-          class={props.class ? `wts-git-item ${props.class}` : "wts-git-item"}
-          role="button"
-          tabIndex={0}
-          title={props.title}
-          onClick={activate}
-          onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && activate(event)}
-        >
-          {props.children}
-        </span>
+        <ui.Tooltip value={props.tooltip ?? props.title} placement={props.placement}>
+          <span
+            class={props.class ? `wts-git-item ${props.class}` : "wts-git-item"}
+            role="button"
+            tabIndex={0}
+            aria-label={props.title}
+            onClick={activate}
+            onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && activate(event)}
+          >
+            {props.children}
+          </span>
+        </ui.Tooltip>
       )
     }
+
+    // The checked-out branch's PR: the icon keeps GitHub's state colour, and a corner dot shows how close an open PR
+    // is to merging. Clicking opens the PR panel; the tooltip has the full summary.
+    const BranchPrIcon = (props: { directory: string; onPick?: () => void; placement?: "top" | "bottom" }) => (
+      <Show when={branchPr(props.directory)}>
+        {(current) => (
+          <GitItem
+            class={`wts-branch-pr wts-branch-pr-${current().state}`}
+            title={prSummary(current())}
+            tooltip={<PrTooltip pr={current()} />}
+            placement={props.placement}
+            run={() => {
+              props.onPick?.()
+              void openFolderPr(props.directory, current())
+            }}
+          >
+            <span class="wts-pr-mark">
+              <ui.Icon
+                name={current().state === "merged" ? ctx.icons.prMerged : ctx.icons.pr}
+                size="small"
+                class="wts-git-icon"
+              />
+              <Show when={prReadiness(current())}>
+                {(readiness) => <span class="wts-pr-dot" data-readiness={readiness()} aria-hidden="true" />}
+              </Show>
+            </span>
+          </GitItem>
+        )}
+      </Show>
+    )
 
     const GitLine = (props: { directory: string; onPick?: () => void }) => {
       const state = () => gitStates()[props.directory]
@@ -2699,27 +2849,29 @@ export default Plugin.define({
             const sessions = () => entry().worktree.sessions.filter((session) => !pinnedGlobally(session.id))
             const pinned = () => sessions().filter((session) => pinnedLocally(session.id))
             const rest = () => sessions().filter((session) => !pinnedLocally(session.id))
+            // While the activity strip narrows the list, folders open so their matching sessions show.
+            const folded = () => collapsed(key) && !search.narrowed()
             const shown = () => {
-              if (search.query().trim()) return [...pinned(), ...rest()]
+              if (search.filtering()) return [...pinned(), ...rest()]
               const head = rest().slice(0, limit())
               const active = rest().find((session, index) => index >= limit() && session.id === activeID())
               return [...pinned(), ...head, ...(active ? [active] : [])]
             }
             const shownIds = createMemo(() => shown().map((session) => session.id))
-            const hidden = () => (search.query().trim() ? 0 : Math.max(0, rest().length - limit()))
+            const hidden = () => (search.filtering() ? 0 : Math.max(0, rest().length - limit()))
             const unreadCount = () => sessions().filter(unread).length
             const anyRunning = () => sessions().some((session) => running(session.id))
             const anyWaiting = () => sessions().some((session) => needsAttention(session.id))
             return (
               <div
                 class="wts-worktree"
-                classList={{ "wts-flat": props.flat, "wts-collapsed": collapsed(key) || shownIds().length === 0 }}
+                classList={{ "wts-flat": props.flat, "wts-collapsed": folded() || shownIds().length === 0 }}
               >
                 <div
                   class="wts-row wts-worktree-row"
                   // A collapsed folder stands in for the open session it hides.
                   classList={{
-                    "wts-active": collapsed(key) && sessions().some((session) => session.id === activeID()),
+                    "wts-active": folded() && sessions().some((session) => session.id === activeID()),
                   }}
                   title={directory()}
                   onContextMenu={(event) => openMenu(event, folderMenu(directory()))}
@@ -2734,52 +2886,22 @@ export default Plugin.define({
                     onClick={() => toggleCollapsed(key)}
                   >
                     <Show when={!props.flat}>
-                      <ui.Icon
-                        name={collapsed(key) ? "chevron-right" : "chevron-down"}
-                        size="small"
-                        class="wts-chevron"
-                      />
+                      <ui.Icon name={folded() ? "chevron-right" : "chevron-down"} size="small" class="wts-chevron" />
                     </Show>
                     <Show
                       when={!props.flat}
                       fallback={
                         <>
                           <ui.Icon
-                            name={collapsed(key) || sessions().length === 0 ? "folder" : ctx.icons.folderOpen}
+                            name={folded() || sessions().length === 0 ? "folder" : ctx.icons.folderOpen}
                             size="small"
                             class="wts-folder-icon"
                           />
                           <span class="wts-stack">
                             <ScrollingText text={basename(directory())} />
                             <span class="wts-meta">
-                              <Show
-                                when={
-                                  (ctx.stores.branchLine.value.shown || ctx.stores.gitLine.value.shown) &&
-                                  branchPr(directory())
-                                }
-                              >
-                                {(current) => (
-                                  <GitItem
-                                    class={`wts-branch-pr wts-branch-pr-${current().state}`}
-                                    title={`#${current().number} · ${ctx.t(
-                                      current().state === "draft"
-                                        ? "prs.draft"
-                                        : current().state === "merged"
-                                          ? "pr.merged"
-                                          : "pr.open",
-                                    )} · ${current().title}`}
-                                    run={() => {
-                                      props.onPick?.()
-                                      void openFolderPr(directory(), current())
-                                    }}
-                                  >
-                                    <ui.Icon
-                                      name={current().state === "merged" ? ctx.icons.prMerged : ctx.icons.pr}
-                                      size="small"
-                                      class="wts-git-icon"
-                                    />
-                                  </GitItem>
-                                )}
+                              <Show when={ctx.stores.branchLine.value.shown || ctx.stores.gitLine.value.shown}>
+                                <BranchPrIcon directory={directory()} onPick={props.onPick} />
                               </Show>
                               <Show when={ctx.stores.branchLine.value.shown && branch(directory())}>
                                 {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
@@ -2816,7 +2938,7 @@ export default Plugin.define({
                     </button>
                   </span>
                   <span class="wts-folder-status">
-                    <Show when={collapsed(key)}>
+                    <Show when={folded()}>
                       <Switch>
                         <Match when={anyWaiting()}>
                           <span class="wts-attention" title={ctx.t("waiting")}>
@@ -2835,7 +2957,7 @@ export default Plugin.define({
                     </Show>
                   </span>
                 </div>
-                <Show when={!collapsed(key)}>
+                <Show when={!folded()}>
                   <For each={shownIds()}>{(id) => <SessionItem id={id} onPick={props.onPick} />}</For>
                   <Show when={hidden() > 0 || limit() > sessionStep()}>
                     <div class="wts-more">
@@ -2883,9 +3005,16 @@ export default Plugin.define({
 
     // The left sidebar and the pop-up each keep their own search; components read theirs from SearchContext.
     // Lists expose stable string keys alongside lookup maps so reloads update rows in place without remounting DOM.
-    const makeSearch = (query: () => string, set: (value: string) => void, sidebar: boolean) => {
+    // `narrow` is the sidebar filter: which sessions and folders to keep (see Narrow).
+    const makeSearch = (
+      query: () => string,
+      set: (value: string) => void,
+      sidebar: boolean,
+      narrow?: () => Narrow | undefined,
+    ) => {
       const needle = createMemo(() => query().trim().toLowerCase())
-      const groups = createMemo(() => groupsFor(needle()))
+      const groups = createMemo(() => groupsFor(needle(), narrow?.()))
+      const keep = () => narrow?.()?.session
       const flatWorktrees = createMemo(() => flatOf(groups()))
       const recentSessions = createMemo(() =>
         (groups() ?? [])
@@ -2893,11 +3022,18 @@ export default Plugin.define({
           .filter((session) => !pinnedGlobally(session.id))
           .sort((a, b) => b.updated - a.updated),
       )
-      const globalPins = createMemo(() => pinsFor(needle()))
+      const globalPins = createMemo(() => {
+        const only = keep()
+        return only ? pinsFor(needle()).filter(only) : pinsFor(needle())
+      })
       return {
         sidebar,
         query,
         set,
+        /** A strip group narrows the sessions, so collapsed folders open to show its matches. */
+        narrowed: () => !!narrow?.()?.focus,
+        /** A search or a session filter narrows the list, so folders list every match instead of a first few. */
+        filtering: () => !!needle() || !!keep(),
         groups,
         projectIds: createMemo(() => (groups() ?? []).map((project) => project.id)),
         projectById: createMemo(() => new Map((groups() ?? []).map((project) => [project.id, project]))),
@@ -2918,11 +3054,504 @@ export default Plugin.define({
         <span class="wts-empty-actions">{props.actions}</span>
       </div>
     )
+    // The sidebar's activity strip: what the pop-up's Active tab knows, in one line under the search box, plus the
+    // folders' open PRs. Clicking a group shows just those sessions until it's clicked again.
+    type StripKind = "waiting" | "running" | "unread"
+    // The sidebar filter. Which session states show is reset each run (states change constantly); the folder options
+    // are saved. Clicking a strip group shows just that state.
+    type ShowKind = StripKind | "other"
+    const SHOW_KINDS = ["waiting", "running", "unread", "other"] as const
+    const ALL_SHOWN: Record<ShowKind, boolean> = { waiting: true, running: true, unread: true, other: true }
+    const [sessionShow, setSessionShow] = createSignal<Record<ShowKind, boolean>>(ALL_SHOWN)
+    const sessionFilterOn = () => SHOW_KINDS.some((kind) => !sessionShow()[kind])
+    const stripKindOf = (session: SessionRow): StripKind | undefined =>
+      needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
+    const foldersWithSessions = createMemo(() => new Set((sessions() ?? []).map((row) => row.directory)))
+    // Idle: no sessions, uncommitted changes, commits to push or open/draft PR. Merged PRs and commits to pull
+    // don't count as activity.
+    const idleFolder = (directory: string) => {
+      if (foldersWithSessions().has(directory)) return false
+      const git = gitStates()[directory]
+      if (git?.changes || git?.ahead) return false
+      const pr = branchPr(directory)
+      return !pr || pr.state === "merged"
+    }
+    const hideIdleFolders = () => ctx.stores.idleFolders.value.hide
+    const hideIdle = () => ctx.stores.idleSessions.value.hide
+    const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
+    // Idle: nothing waiting, running or unread, and not pinned.
+    const idleSession = (session: SessionRow) => !stripKindOf(session) && !pinnedSession(session)
+    const sidebarFiltered = () => sessionFilterOn() || hideIdle() || hideIdleFolders()
+    // The strip group the filter currently equals, when it shows exactly one of its states.
+    const stripFilter = (): StripKind | undefined => {
+      const shown = SHOW_KINDS.filter((kind) => sessionShow()[kind])
+      return shown.length === 1 && shown[0] !== "other" ? shown[0] : undefined
+    }
+    const setStripFilter = (kind?: StripKind) =>
+      setSessionShow(kind ? { waiting: false, running: false, unread: false, other: false, [kind]: true } : ALL_SHOWN)
+    const resetSidebarFilter = () => {
+      setSessionShow(ALL_SHOWN)
+      ctx.stores.idleSessions.set({ hide: false })
+      ctx.stores.idleFolders.set({ hide: false })
+    }
+    const stripSessions = (kind: StripKind) => allActiveSessions().filter((session) => stripKindOf(session) === kind)
+    // One entry per open or draft PR, at the first folder that has its branch checked out.
+    const stripPrs = createMemo(() => {
+      const seen = new Set<string>()
+      const list: { directory: string; pr: BranchPullRequest }[] = []
+      for (const directory of gitDirectories()) {
+        const pr = branchPr(directory)
+        if (!pr || pr.state === "merged" || seen.has(`${pr.repo}#${pr.number}`)) continue
+        seen.add(`${pr.repo}#${pr.number}`)
+        list.push({ directory, pr })
+      }
+      return list
+    })
+    createEffect(() => {
+      const kind = stripFilter()
+      if (kind && stripSessions(kind).length === 0) setStripFilter(undefined)
+    })
+
+    // Groups this small show a mark per session, each opening it; larger groups join into one that narrows the list.
+    const STRIP_SEPARATE_MAX = 3
+    const STRIP_LABELS = { waiting: "strip.waiting", running: "strip.running", unread: "strip.unread" } as const
+    const StripMark = (props: { kind: StripKind }) => (
+      <Switch>
+        <Match when={props.kind === "waiting"}>
+          <ui.Icon name="circle-exclamation" size="small" class="wts-strip-wait" />
+        </Match>
+        <Match when={props.kind === "running"}>
+          <span class="wts-spinner" />
+        </Match>
+        <Match when={props.kind === "unread"}>
+          <span class="wts-dot wts-dot-unread" />
+        </Match>
+      </Switch>
+    )
+    // Estimated widths (px) for fitting the line: a mark plus its gap, and a group's padding.
+    const STRIP_MARK = { waiting: 15, running: 13, unread: 10, pr: 16 } as const
+    const stripGroupWidth = (kind: keyof typeof STRIP_MARK, count: number, folded: boolean) =>
+      count === 0 ? 0 : (folded ? STRIP_MARK[kind] + 4 + String(count).length * 7 : count * STRIP_MARK[kind]) + 14
+
+    const ActivityStrip = () => {
+      const [width, setWidth] = createSignal(0)
+      const bind = (element: HTMLDivElement) => {
+        const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+        observer.observe(element)
+        onCleanup(() => observer.disconnect())
+      }
+      // While idle sessions are hidden the list already is the active sessions, so only PRs stay.
+      const counts = createMemo(() => ({
+        waiting: hideIdle() ? 0 : stripSessions("waiting").length,
+        running: hideIdle() ? 0 : stripSessions("running").length,
+        unread: hideIdle() ? 0 : stripSessions("unread").length,
+        pr: stripPrs().length,
+      }))
+      // Folds by importance until the line fits: running first (no action needed), then unread, then PRs. Waiting
+      // sessions always keep a mark each.
+      const folded = createMemo(() => {
+        const n = counts()
+        const set = new Set<keyof typeof STRIP_MARK>()
+        const total = () =>
+          (["waiting", "running", "unread", "pr"] as const).reduce(
+            (sum, kind) => sum + stripGroupWidth(kind, n[kind], set.has(kind)),
+            n.pr && n.waiting + n.running + n.unread ? 13 : 0,
+          )
+        for (const kind of ["running", "unread", "pr"] as const) {
+          if (total() <= width() || width() === 0) break
+          if (n[kind] > 1) set.add(kind)
+        }
+        return set
+      })
+      const worstPr = () =>
+        (["attention", "running", "ready"] as const).find((state) =>
+          stripPrs().some((item) => prReadiness(item.pr) === state),
+        )
+      const visible = () => counts().waiting + counts().running + counts().unread + counts().pr > 0
+      return (
+        <Show when={visible()}>
+          <div class="wts-strip" ref={bind}>
+            <For each={["waiting", "running", "unread"] as const}>
+              {(kind) => (
+                <Show when={counts()[kind] > 0}>
+                  {/* A few sessions get a mark each that opens it; more join into one group that narrows the list. */}
+                  <Show
+                    when={counts()[kind] <= STRIP_SEPARATE_MAX && !folded().has(kind)}
+                    fallback={
+                      <ui.Tooltip
+                        placement="bottom"
+                        value={
+                          <div class="wts-strip-tip">
+                            <b>{ctx.plural(STRIP_LABELS[kind], counts()[kind])}</b>
+                            <For each={stripSessions(kind).slice(0, 8)}>
+                              {(session) => (
+                                <span>
+                                  {session.title || ctx.t("untitled")}
+                                  <span class="wts-strip-tip-folder"> · {basename(session.directory)}</span>
+                                </span>
+                              )}
+                            </For>
+                          </div>
+                        }
+                      >
+                        <button
+                          type="button"
+                          class="wts-strip-group"
+                          aria-pressed={stripFilter() === kind}
+                          aria-label={ctx.plural(STRIP_LABELS[kind], counts()[kind])}
+                          onClick={() => {
+                            // With just one session there's nothing to narrow down; open it directly.
+                            const list = stripSessions(kind)
+                            if (list.length === 1) {
+                              setStripFilter(undefined)
+                              return openSession(list[0].id)
+                            }
+                            setStripFilter(stripFilter() === kind ? undefined : kind)
+                          }}
+                        >
+                          <Show
+                            when={!folded().has(kind)}
+                            fallback={
+                              <>
+                                <StripMark kind={kind} />
+                                <span class="wts-strip-count">{counts()[kind]}</span>
+                              </>
+                            }
+                          >
+                            <For each={stripSessions(kind)}>{() => <StripMark kind={kind} />}</For>
+                          </Show>
+                        </button>
+                      </ui.Tooltip>
+                    }
+                  >
+                    <span class="wts-strip-singles">
+                      <For each={stripSessions(kind)}>
+                        {(session) => (
+                          <ui.Tooltip
+                            placement="bottom"
+                            value={
+                              <div class="wts-strip-tip">
+                                <b>{session.title || ctx.t("untitled")}</b>
+                                <span class="wts-strip-tip-folder">
+                                  {basename(session.directory)} · {ctx.plural(STRIP_LABELS[kind], 1)}
+                                </span>
+                              </div>
+                            }
+                          >
+                            <button
+                              type="button"
+                              class="wts-strip-group wts-strip-single"
+                              aria-label={`${session.title || ctx.t("untitled")} · ${ctx.plural(STRIP_LABELS[kind], 1)}`}
+                              onClick={() => {
+                                setStripFilter(undefined)
+                                openSession(session.id)
+                              }}
+                            >
+                              <StripMark kind={kind} />
+                            </button>
+                          </ui.Tooltip>
+                        )}
+                      </For>
+                    </span>
+                  </Show>
+                </Show>
+              )}
+            </For>
+            <Show when={counts().pr > 0}>
+              {/* PRs sit at the right after a divider, or start the line when no session marks precede them. */}
+              <Show when={counts().waiting + counts().running + counts().unread > 0}>
+                <span class="wts-strip-push" />
+                <span class="wts-strip-sep" />
+              </Show>
+              <Show
+                when={!folded().has("pr")}
+                fallback={
+                  <ui.Tooltip
+                    placement="bottom"
+                    value={
+                      <div class="wts-strip-tip">
+                        <For each={stripPrs()}>
+                          {(item) => (
+                            <span>
+                              #{item.pr.number} {item.pr.title}
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    }
+                  >
+                    <span class="wts-strip-group wts-strip-prs">
+                      <span class="wts-pr-mark">
+                        <ui.Icon name={ctx.icons.pr} size="small" class="wts-git-icon wts-strip-pr-icon" />
+                        <Show when={worstPr()}>
+                          {(state) => <span class="wts-pr-dot" data-readiness={state()} aria-hidden="true" />}
+                        </Show>
+                      </span>
+                      <span class="wts-strip-count">{counts().pr}</span>
+                    </span>
+                  </ui.Tooltip>
+                }
+              >
+                <span class="wts-strip-prs">
+                  <For each={stripPrs()}>
+                    {(item) => <BranchPrIcon directory={item.directory} placement="bottom" />}
+                  </For>
+                </span>
+              </Show>
+            </Show>
+          </div>
+        </Show>
+      )
+    }
+
+    // The funnel at the right of the sidebar's search, styled like the Changes file filter.
+    // Matches .wts-filter-menu's width in tree.css; used to keep the portaled menu inside the window.
+    const FILTER_MENU_WIDTH = 216
+    const SidebarFilter = () => {
+      const [open, setOpen] = createSignal(false)
+      // The menu is portaled to the body with fixed coordinates, so the narrow sidebar can't clip it.
+      const [place, setPlace] = createSignal({ left: 0, top: 0, maxHeight: 0 })
+      let root: HTMLDivElement | undefined
+      let menu: HTMLDivElement | undefined
+      const toggle = () => {
+        if (!open() && root) {
+          const rect = root.getBoundingClientRect()
+          const width = FILTER_MENU_WIDTH
+          const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+          setPlace({ left, top: rect.bottom + 4, maxHeight: Math.max(160, window.innerHeight - rect.bottom - 12) })
+        }
+        setOpen(!open())
+      }
+      const onPointer = (event: PointerEvent) => {
+        if (!open() || !(event.target instanceof Node)) return
+        if (!root?.contains(event.target) && !menu?.contains(event.target)) setOpen(false)
+      }
+      const onResize = () => setOpen(false)
+      window.addEventListener("resize", onResize)
+      onCleanup(() => window.removeEventListener("resize", onResize))
+      const onKey = (event: KeyboardEvent) => {
+        if (open() && event.key === "Escape") setOpen(false)
+      }
+      document.addEventListener("pointerdown", onPointer, true)
+      document.addEventListener("keydown", onKey, true)
+      onCleanup(() => {
+        document.removeEventListener("pointerdown", onPointer, true)
+        document.removeEventListener("keydown", onKey, true)
+      })
+      // How many sessions or folders each option is about, computed only while the menu is open.
+      const counts = createMemo(() => {
+        if (!open()) return undefined
+        const rows = sessions() ?? []
+        const idle = rows.filter(idleSession).length
+        const folders = flatOf(groupsFor("")).map((item) => item.worktree)
+        return { idle, idleFolders: folders.filter((item) => idleFolder(item.directory)).length }
+      })
+      const Row = (props: { label: string; count?: number; checked: boolean; onToggle: () => void }) => (
+        <button
+          type="button"
+          role="menuitemcheckbox"
+          aria-checked={props.checked}
+          class="wcp-filter-row"
+          onClick={props.onToggle}
+        >
+          <span class="wcp-filter-label">{props.label}</span>
+          <Show when={(props.count ?? 0) > 0}>
+            <span class="wcp-filter-count">{props.count}</span>
+          </Show>
+          <span class="wcp-check" data-checked={props.checked ? "" : undefined} aria-hidden="true" />
+        </button>
+      )
+      const Head = (props: { label: string; reset?: boolean }) => (
+        <div class="wcp-filter-head">
+          <span>{props.label}</span>
+          <Show when={props.reset && sidebarFiltered()}>
+            <button type="button" class="wcp-filter-reset" onClick={resetSidebarFilter}>
+              {ctx.t("filter.reset")}
+            </button>
+          </Show>
+        </div>
+      )
+      return (
+        <div class="wcp-filter wts-filter" ref={root}>
+          <ui.Tooltip value={ctx.t("filter.title")}>
+            <span class="wcp-filter-trigger" data-active={sidebarFiltered() ? "" : undefined}>
+              <ui.IconButton
+                icon={ctx.icons.filter}
+                size="small"
+                variant="ghost-muted"
+                pressed={open() || sidebarFiltered()}
+                label={ctx.t("filter.title")}
+                onClick={toggle}
+              />
+            </span>
+          </ui.Tooltip>
+          <Show when={open()}>
+            <Portal>
+              <div
+                ref={menu}
+                class="wcp-filter-menu wts-filter-menu"
+                role="menu"
+                aria-label={ctx.t("filter.title")}
+                style={{
+                  left: `${place().left}px`,
+                  top: `${place().top}px`,
+                  "max-height": `${Math.min(560, place().maxHeight)}px`,
+                }}
+              >
+                <Head label={ctx.t("filter.head")} reset />
+                <Row
+                  label={ctx.t("filter.hideIdle")}
+                  count={counts()?.idle}
+                  checked={hideIdle()}
+                  onToggle={() => ctx.stores.idleSessions.set({ hide: !hideIdle() })}
+                />
+                <Row
+                  label={ctx.t("filter.hideIdleFolders")}
+                  count={counts()?.idleFolders}
+                  checked={hideIdleFolders()}
+                  onToggle={() => ctx.stores.idleFolders.set({ hide: !hideIdleFolders() })}
+                />
+              </div>
+            </Portal>
+          </Show>
+        </div>
+      )
+    }
+
+    // The sidebar's own search with the filter applied, so the list keeps its usual folders and rows.
+    const stripSearch = makeSearch(query, setQuery, true, (): Narrow | undefined => {
+      if (!sidebarFiltered()) return undefined
+      const shown = sessionShow()
+      return {
+        ...(sessionFilterOn() || hideIdle()
+          ? {
+              session: (session: SessionRow) =>
+                shown[stripKindOf(session) ?? "other"] && (!hideIdle() || !idleSession(session)),
+              focus: sessionFilterOn(),
+            }
+          : {}),
+        ...(hideIdleFolders() ? { folder: (directory: string) => !idleFolder(directory) } : {}),
+      }
+    })
+    // One short line for the bar above a narrowed list: names whichever is fewer, the shown or the hidden states.
+    const filterSummary = () => {
+      const only = stripFilter()
+      if (only) return ctx.plural(STRIP_LABELS[only], stripSessions(only).length)
+      const label = (kinds: readonly ShowKind[]) => kinds.map((kind) => ctx.t(`filter.${kind}`)).join(", ")
+      const shown = SHOW_KINDS.filter((kind) => sessionShow()[kind])
+      const hidden = SHOW_KINDS.filter((kind) => !sessionShow()[kind])
+      if (shown.length === 0) return ctx.t("filter.none")
+      return hidden.length < shown.length
+        ? ctx.t("filter.hiding", { states: label(hidden) })
+        : ctx.t("filter.showing", { states: label(shown) })
+    }
+    const StripFilteredList = (props: { flat?: boolean; onPick?: () => void }) => (
+      <>
+        <Show when={sessionFilterOn()}>
+          <div class="wts-strip-filter">
+            <span class="wts-strip-filter-text">{filterSummary()}</span>
+            <button type="button" class="wts-strip-filter-clear" onClick={() => setSessionShow(ALL_SHOWN)}>
+              {ctx.t("strip.showAll")}
+            </button>
+          </div>
+        </Show>
+        <Show
+          when={(stripSearch.groups() ?? []).length > 0 || stripSearch.globalPinIds().length > 0}
+          fallback={
+            <EmptyState
+              actions={
+                <ui.Button size="small" variant="ghost" onClick={resetSidebarFilter}>
+                  {ctx.t("filter.reset")}
+                </ui.Button>
+              }
+            >
+              {ctx.t("filter.none")}
+            </EmptyState>
+          }
+        >
+          <SearchContext.Provider value={stripSearch}>
+            <SidebarRows flat={props.flat} onPick={props.onPick} />
+          </SearchContext.Provider>
+        </Show>
+      </>
+    )
+
     const ClearSearch = (props: { set: (value: string) => void }) => (
       <ui.Button size="small" variant="ghost" onClick={() => props.set("")}>
         {ctx.t("dialog.clearSearch")}
       </ui.Button>
     )
+
+    // The list under the search box, from whichever search the context provides (the strip narrows it with its own).
+    const SidebarRows = (props: { flat?: boolean; onPick?: () => void }) => {
+      const search = useContext(SearchContext)
+      const projectFolded = (projectID: string) => collapsed(projectID) && !search.narrowed()
+      return (
+        <>
+          <PinnedSection onPick={props.onPick} />
+          <Show
+            when={props.flat}
+            fallback={
+              <For each={search.projectIds()}>
+                {(projectID) => (
+                  <Show when={search.projectById().get(projectID)}>
+                    {(project) => (
+                      <div class="wts-project">
+                        <button
+                          type="button"
+                          class="wts-row wts-project-row"
+                          onClick={() => toggleCollapsed(projectID)}
+                        >
+                          <ui.Icon name={projectFolded(projectID) ? "chevron-right" : "chevron-down"} size="small" />
+                          <span class="wts-label">{project().name}</span>
+                        </button>
+                        <Show when={!projectFolded(projectID)}>
+                          <For each={project().worktrees.map((worktree) => worktree.directory)}>
+                            {(directory) => (
+                              <WorktreeNode
+                                id={`${projectID}\n${directory}`}
+                                item={() => {
+                                  const current = project()
+                                  const worktree = current.worktrees.find((item) => item.directory === directory)
+                                  return worktree ? { project: current, worktree } : undefined
+                                }}
+                                onPick={props.onPick}
+                              />
+                            )}
+                          </For>
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
+                )}
+              </For>
+            }
+          >
+            <Show
+              when={ctx.stores.layout.value.by === "sessions"}
+              fallback={
+                <For each={search.flatWorktreeKeys()}>
+                  {(key) => (
+                    <WorktreeNode
+                      id={key}
+                      item={() => search.flatWorktreeByKey().get(key)}
+                      flat
+                      onPick={props.onPick}
+                    />
+                  )}
+                </For>
+              }
+            >
+              <div class="wts-recent">
+                <For each={search.recentSessionIds()}>
+                  {(id) => <SessionItem id={id} context onPick={props.onPick} />}
+                </For>
+              </div>
+            </Show>
+          </Show>
+        </>
+      )
+    }
 
     const Tree = (props: { flat?: boolean; onPick?: () => void }) => {
       const search = useContext(SearchContext)
@@ -2969,7 +3598,13 @@ export default Plugin.define({
               value={search.query()}
               onInput={search.set}
             />
+            <Show when={search.sidebar}>
+              <SidebarFilter />
+            </Show>
           </div>
+          <Show when={search.sidebar && ctx.stores.activityStrip.value.shown}>
+            <ActivityStrip />
+          </Show>
           <Show
             when={search.groups()}
             fallback={
@@ -3003,71 +3638,11 @@ export default Plugin.define({
                 }
               >
                 <div class="wts-list" ref={bindList} onScroll={onScroll}>
-                  <PinnedSection onPick={props.onPick} />
                   <Show
-                    when={props.flat}
-                    fallback={
-                      <For each={search.projectIds()}>
-                        {(projectID) => (
-                          <Show when={search.projectById().get(projectID)}>
-                            {(project) => (
-                              <div class="wts-project">
-                                <button
-                                  type="button"
-                                  class="wts-row wts-project-row"
-                                  onClick={() => toggleCollapsed(projectID)}
-                                >
-                                  <ui.Icon
-                                    name={collapsed(projectID) ? "chevron-right" : "chevron-down"}
-                                    size="small"
-                                  />
-                                  <span class="wts-label">{project().name}</span>
-                                </button>
-                                <Show when={!collapsed(projectID)}>
-                                  <For each={project().worktrees.map((worktree) => worktree.directory)}>
-                                    {(directory) => (
-                                      <WorktreeNode
-                                        id={`${projectID}\n${directory}`}
-                                        item={() => {
-                                          const current = project()
-                                          const worktree = current.worktrees.find(
-                                            (item) => item.directory === directory,
-                                          )
-                                          return worktree ? { project: current, worktree } : undefined
-                                        }}
-                                        onPick={props.onPick}
-                                      />
-                                    )}
-                                  </For>
-                                </Show>
-                              </div>
-                            )}
-                          </Show>
-                        )}
-                      </For>
-                    }
+                    when={!(search.sidebar && sidebarFiltered())}
+                    fallback={<StripFilteredList flat={props.flat} onPick={props.onPick} />}
                   >
-                    <Show
-                      when={ctx.stores.layout.value.by === "sessions"}
-                      fallback={
-                        <For each={search.flatWorktreeKeys()}>
-                          {(key) => (
-                            <WorktreeNode
-                              id={key}
-                              item={() => search.flatWorktreeByKey().get(key)}
-                              flat
-                              onPick={props.onPick}
-                            />
-                          )}
-                        </For>
-                      }
-                    >
-                      <div class="wts-recent">
-                        <For each={search.recentSessionIds()}>
-                          {(id) => <SessionItem id={id} context onPick={props.onPick} />}
-                        </For>
-                      </div>
-                    </Show>
+                    <SidebarRows flat={props.flat} onPick={props.onPick} />
                   </Show>
                 </div>
               </Show>
@@ -3370,7 +3945,12 @@ export default Plugin.define({
                     <span class="wts-stack">
                       <ScrollingText text={basename(directory)} />
                       <Show when={ctx.stores.branchLine.value.shown && branch(directory)}>
-                        {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
+                        {(current) => (
+                          <span class="wts-meta">
+                            <BranchPrIcon directory={directory} onPick={props.onPick} />
+                            <ScrollingText text={current()} class="wts-subtext wts-branch" />
+                          </span>
+                        )}
                       </Show>
                     </span>
                     <span
@@ -4277,6 +4857,12 @@ export default Plugin.define({
           keywords: "git counts pull push changes ahead behind folder loom",
         },
         {
+          id: "activity-strip",
+          title: ctx.t("settings.activityStrip"),
+          description: ctx.t("settings.activityStripDescription"),
+          keywords: "activity strip waiting running unread pr status sidebar search show hide loom",
+        },
+        {
           id: "activity-time",
           title: ctx.t("settings.activityTime"),
           description: ctx.t("settings.activityTimeDescription"),
@@ -4417,6 +5003,21 @@ export default Plugin.define({
                 hideLabel
                 checked={ctx.stores.activityTime.value.shown}
                 onChange={(shown) => ctx.stores.activityTime.set({ shown })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="activity-strip"
+              title={ctx.t("settings.activityStrip")}
+              description={ctx.t("settings.activityStripDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.activityStrip")}
+                hideLabel
+                checked={ctx.stores.activityStrip.value.shown}
+                onChange={(shown) => {
+                  ctx.stores.activityStrip.set({ shown })
+                  if (!shown) setStripFilter(undefined)
+                }}
               />
             </ui.SettingsRow>
             <ui.SettingsRow

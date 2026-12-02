@@ -421,6 +421,8 @@ export function createPrPanel(
 
     const composer = () => ctx.screen.current()?.composer
     const canAsk = () => !!composer()?.delivery() && !!composer()?.quotable()
+    // Attaching only fills the message box, so it doesn't need the session to accept a message right now.
+    const canAttach = () => !!composer()?.quotable()
 
     const sendQuote = (
       currentPr: Details,
@@ -446,6 +448,42 @@ export function createPrPanel(
         },
       })
       box.send(commentID)
+    }
+
+    // Quotes a thread or comment into the message box without a prompt or sending, so the user writes their own.
+    const attachQuote = (currentPr: Details, text: string, target: string) => {
+      const box = composer()
+      if (!box) return
+      collapse()
+      box.attach({
+        type: "quote",
+        commentID: `${ctx.id}:pr-${currentPr.number}-${Date.now()}`,
+        text,
+        comment: "",
+        source: {
+          label: `#${currentPr.number}`,
+          icon: "comment",
+          subject: `pull request ${currentPr.repo}#${currentPr.number}`,
+        },
+      })
+      box.focus()
+      ctx.toast.show({ title: ctx.t("pr.attached", { target }) })
+    }
+    const prHeader = (currentPr: Details) =>
+      `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})`
+    const attachThread = (currentPr: Details, thread: ReviewThread) =>
+      attachQuote(
+        currentPr,
+        `${prHeader(currentPr)}\n\n---\n\n${threadText(thread)}`,
+        `${thread.path.split("/").pop()}${thread.line ? `:${thread.line}` : ""}`,
+      )
+    const attachConversation = (currentPr: Details, comment: PrConversationComment) => {
+      const label = comment.role ? ` (${comment.role})` : ""
+      attachQuote(
+        currentPr,
+        `${prHeader(currentPr)}\n\n@${comment.author}${label} (${comment.url}):\n${comment.body.trim()}`,
+        `@${comment.author}`,
+      )
     }
 
     const ask = (currentPr: Details, threads: readonly ReviewThread[], mode: "assess" | "fix" = "assess") => {
@@ -1661,6 +1699,17 @@ export function createPrPanel(
                                       {ctx.t("pr.askOne")}
                                     </ui.Button>
                                   </ui.Tooltip>
+                                  <ui.Tooltip value={ctx.t("pr.attachHint")}>
+                                    <ui.Button
+                                      size="small"
+                                      variant="ghost"
+                                      icon="outline-quote"
+                                      disabled={!canAttach()}
+                                      onClick={() => attachThread(currentPr(), thread)}
+                                    >
+                                      {ctx.t("pr.attach")}
+                                    </ui.Button>
+                                  </ui.Tooltip>
                                 </div>
                               </div>
                             )
@@ -1998,6 +2047,17 @@ export function createPrPanel(
                                   onClick={() => askConversation(currentPr(), comment, "assess")}
                                 >
                                   {ctx.t("pr.askOne")}
+                                </ui.Button>
+                              </ui.Tooltip>
+                              <ui.Tooltip value={ctx.t("pr.attachConvoHint")}>
+                                <ui.Button
+                                  size="small"
+                                  variant="ghost"
+                                  icon="outline-quote"
+                                  disabled={!canAttach()}
+                                  onClick={() => attachConversation(currentPr(), comment)}
+                                >
+                                  {ctx.t("pr.attach")}
                                 </ui.Button>
                               </ui.Tooltip>
                             </div>
