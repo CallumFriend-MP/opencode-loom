@@ -1,10 +1,10 @@
 /** The commit-message guidance Draft sends with the changes, unless the user replaced it in settings. */
 export const DEFAULT_COMMIT_INSTRUCTIONS = [
-  "Write a concise git commit message for the changes below.",
-  "Rules:",
-  "- Match the style and tone of the recent commit subjects when provided.",
-  "- Keep it to one imperative subject line (under 72 characters) unless a short 1–2 line body is needed to explain a non-obvious reason.",
-  "- Output ONLY the raw commit message text: no markdown fences, no surrounding quotes, no preamble, and no Co-authored-by or AI attribution.",
+  "Write a git commit message for the changes below.",
+  "- Match the style of the recent commit subjects, if any are listed.",
+  "- Write one subject line in the imperative mood, under 72 characters.",
+  "- Add a short body only if the diff shows a reason for the change that the subject can't carry. Don't guess at reasons the diff doesn't show.",
+  "- Your reply becomes the commit message as is, so reply with the message alone: no quotes, code fences or commentary, and no Co-authored-by or AI attribution lines.",
 ].join("\n")
 
 /**

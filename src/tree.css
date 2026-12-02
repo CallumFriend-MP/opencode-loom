@@ -3063,6 +3063,14 @@
   white-space: nowrap;
 }
 
+.wts-prompt-badge-updated {
+  background: color-mix(in srgb, #e3a33b 22%, transparent);
+}
+
+.wts-prompt-outdated {
+  color: #e3a33b;
+}
+
 .wts-spacer-flex {
   flex: 1;
 }

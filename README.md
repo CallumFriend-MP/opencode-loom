@@ -45,7 +45,7 @@ The display options in **Settings › Loom** apply as soon as you change them. T
 | Folder order | Alphabetical | Or most recent activity first |
 | Sessions per folder | 5 | 3, 5, 10 or 20 before **Show more** |
 
-The same page also covers: showing Loom in the left sidebar, scrolling long names on hover, what happens after creating or archiving a session, model aliases, which tab the pop-up opens on, Shift+Tab, background fetch, hidden folders, and **Agent prompts**: the instructions behind Explain, Draft, Ask, Fix, Fix CI and Fix conflicts, each editable with **Reset to default**. Placeholders such as `{{branch}}` are filled in when sent, and the code, threads or checks an action is about are always attached.
+The same page also covers: showing Loom in the left sidebar, scrolling long names on hover, what happens after creating or archiving a session, model aliases, which tab the pop-up opens on, Shift+Tab, background fetch, hidden folders, and **Agent prompts**: the instructions behind Explain, Draft, Ask, Fix, Fix CI and Fix conflicts, each editable with **Reset to default**. Prompts you haven't edited pick up improved defaults when Loom updates; an edited one shows **Default updated** when its built-in version has changed since, and **Reset** puts it back. Placeholders such as `{{branch}}` are filled in when sent, and the code, threads or checks an action is about are always attached.
 
 ## Git changes
 

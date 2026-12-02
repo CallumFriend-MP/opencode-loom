@@ -512,8 +512,13 @@ export default Plugin.define({
       { list: [] },
     ),
     // The user's versions of agent prompts, by the i18n key of each default; prompts not listed use the default.
+    // `base` is the default the user edited from, so a newer built-in default can be flagged.
     prompts: Store.global(
-      Schema.Struct({ list: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })) }),
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({ key: Schema.String, text: Schema.String, base: Schema.optional(Schema.String) }),
+        ),
+      }),
       { list: [] },
     ),
     // Which changes each session's Git changes panel shows; `commit` is "all", a commit id, or "" for the working copy.
@@ -644,7 +649,7 @@ export default Plugin.define({
       "pr.conflictNotice": "Merge conflicts with {{base}}",
       "pr.fixConflicts": "Fix conflicts",
       "pr.fixConflictsPrompt":
-        "Resolve the merge conflicts on this pull request. First verify this folder is on branch {{branch}}; if not, stop and tell me. Update from {{base}} (prefer merge commit unless the repo expects rebase), resolve all conflicts cleanly, run the relevant checks, commit and push.",
+        "Resolve the merge conflicts between this pull request and {{base}}.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Fetch and merge the latest {{base}} into it. Merge rather than rebase unless the repo clearly expects rebasing, and ask me before any force-push.\n3. Resolve each conflict so both sides' changes keep working. If you can't tell what the right result is, stop and ask.\n4. Run the relevant checks, commit the merge, and push.",
       "pr.approve": "Approve",
       "pr.approving": "Approving…",
       "pr.approveTitle": "Approve #{{number}}?",
@@ -702,9 +707,9 @@ export default Plugin.define({
       "pr.fixCount": "Fix {{count}}",
       "pr.fixAllHint": "Ask the agent to fix every unresolved thread, push, reply on each and resolve them",
       "pr.fixOnePrompt":
-        "Address this unresolved review thread on my pull request. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. If the comment calls for a code change, make the smallest change that resolves it, run the relevant checks, commit with a one-line message and push. Then reply on the thread with a short note on what changed, written as the PR author, and resolve the thread, using the commands given. If you think the comment shouldn't lead to a code change, don't change code, reply or resolve; tell me why and stop.",
+        "Address this review thread on my pull request.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Make the smallest change that resolves the comment, run the relevant checks, commit with a one-line message, and push.\n3. Reply on the thread as the PR author, in a sentence or two saying what changed, then resolve it. Use the reply and resolve commands provided.\nIf you don't think the comment needs a code change, leave the thread as it is and tell me why.",
       "pr.fixAllPrompt":
-        "Address these {{count}} unresolved review threads on my pull request, one at a time. First check that the folder is on the branch {{branch}}; if it isn't, stop and tell me. For each thread that calls for a code change, make the smallest change that resolves it and run the relevant checks. Commit with one-line messages and push once at the end. Then reply on each fixed thread with a short note on what changed, written as the PR author, and resolve it, using the commands given. Skip any thread you think shouldn't lead to a code change: leave it unreplied and unresolved, and tell me why at the end.",
+        "Address these {{count}} review threads on my pull request, one at a time.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. For each thread, make the smallest change that resolves it and run the relevant checks. Commit each fix with a one-line message, and push once at the end.\n3. Reply on each thread you fixed as the PR author, in a sentence or two saying what changed, then resolve it. Use the reply and resolve commands provided.\nLeave any thread you don't think needs a code change as it is, and list those at the end with your reasoning.",
       "pr.askOne": "Ask",
       "pr.attach": "Attach",
       "pr.attachHint": "Attach this thread to the message box without sending, then ask your own question",
@@ -715,15 +720,15 @@ export default Plugin.define({
       "pr.askCount": "Ask {{count}}",
       "pr.askAllHint": "Send every unresolved thread to the agent and ask it to assess each and suggest options",
       "pr.askOnePrompt":
-        "Assess this unresolved review thread on my pull request. Explain what the reviewer is asking for, say whether you think it's valid, and suggest a few options for addressing or answering it, with their trade-offs. Don't change any code yet.",
+        "Help me decide how to handle this review thread on my pull request. Check the current code first, since it may have changed since the comment. Then explain what the reviewer is asking for and whether you think they're right, and give me a few ways to respond, as code changes or a reply, with the trade-offs of each. Don't change anything yet.",
       "pr.askAllPrompt":
-        "Assess each of these {{count}} unresolved review threads on my pull request. For each one, explain what the reviewer is asking for, say whether you think it's valid, and suggest options for addressing or answering it, with their trade-offs. Then suggest an order to work through them. Don't change any code yet.",
+        "Help me decide how to handle these {{count}} review threads on my pull request. Check the current code first, since some may already be addressed. For each thread, explain what the reviewer is asking for and whether you think they're right, and give me a few ways to respond with their trade-offs. Finish with the order you'd tackle them in. Don't change anything yet.",
       "pr.askConvoHint": "Send this comment to the agent to assess and suggest options",
       "pr.fixConvoHint": "Ask the agent to address this comment on the PR's branch",
       "pr.askConvoPrompt":
-        "Assess this pull request comment. Explain what the commenter is asking for, say whether you think it's valid, and suggest options with trade-offs. Don't change any code yet.",
+        "Help me decide how to respond to this pull request comment. Explain what the commenter is asking for and whether you think they're right, then give me a few options with their trade-offs. Don't change anything yet.",
       "pr.fixConvoPrompt":
-        "Address this pull request comment. First verify this folder is on branch {{branch}}; if not, stop and tell me. Make the smallest change needed, run the relevant checks, commit with a one-line message, and push. If you don't think it calls for a code change, explain why and stop.",
+        "Address this pull request comment.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Make the smallest change that resolves it, run the relevant checks, commit with a one-line message, and push.\n3. Give me a one- or two-sentence reply I can post, saying what changed.\nIf you don't think the comment needs a code change, tell me why instead.",
       "pr.checks": "Checks",
       "pr.checksSummary": "{{passed}}/{{total}} passed",
       "pr.showPassedChecks.one": "Show 1 passed check",
@@ -733,7 +738,7 @@ export default Plugin.define({
       "pr.fixCi": "Fix CI",
       "pr.fixCiHint": "Send failing CI checks to the agent to investigate and fix",
       "pr.fixCiPrompt":
-        "Investigate and fix these {{count}} failing CI checks on my pull request. First verify this folder is on branch {{branch}}; if not, stop and tell me. Inspect the failing check logs via `gh`, reproduce and fix the root cause with minimal changes, run the relevant checks locally, commit with a one-line message, and push.",
+        "Fix the {{count}} failing CI checks on my pull request.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Read the failure logs (for GitHub Actions: `gh run view <run-id> --log-failed`) and find the root cause.\n3. Fix it with the smallest change. Change a test only if the test itself is wrong, and never skip or disable a check to get it passing.\n4. Run the failing checks locally where you can, commit with a one-line message, and push.\nIf a failure looks flaky or unrelated to this PR, tell me instead of changing code.",
       "pr.logs": "Logs",
       "pr.reviewers": "Reviewers",
       "pr.reviewer.approved": "Approved",
@@ -1154,9 +1159,9 @@ export default Plugin.define({
       "changes.explain": "Explain",
       "changes.explainLines": "Explain {{range}}",
       "changes.explainPrompt":
-        "Briefly explain the changes in this file in a few plain sentences, like a teammate summarizing a diff. Skip headings and boilerplate—I'll ask follow-ups if needed. Don't make any code changes.",
+        "In a short paragraph, explain what changed in this file and why it matters, the way a teammate would walk me through a diff. I'll ask if I want more detail. Don't edit any files.",
       "changes.explainLinesPrompt":
-        "Briefly explain only the selected lines above in a few plain sentences, like a teammate summarizing a diff. Skip headings and boilerplate—I'll ask follow-ups if needed. Don't make any code changes.",
+        "In a short paragraph, explain what the selected lines do and why they changed, the way a teammate would walk me through a diff. Bring in the rest of the file only where it's needed to make sense of them. I'll ask if I want more detail. Don't edit any files.",
       "changes.revertAll": "Discard all changes",
       "changes.revertFolder": "Discard changes in this folder",
       "changes.revertOne": "Discard changes in {{file}}?",
@@ -1182,6 +1187,12 @@ export default Plugin.define({
       "prompts.customized": "Customized",
       "prompts.editTitle": "Edit prompt: {{name}}",
       "prompts.reset": "Reset to default",
+      "prompts.resetShort": "Reset",
+      "prompts.resetTitle": "Reset “{{name}}” to the default?",
+      "prompts.resetDescription": "Your edited version is discarded and the built-in prompt is used from now on.",
+      "prompts.defaultChanged": "Default updated",
+      "prompts.defaultChangedNote":
+        "The built-in prompt changed since you edited this one. Reset to default to see it; nothing changes until you save.",
       "prompts.cancel": "Cancel",
       "prompts.save": "Save",
       "prompts.vars": "Filled in when sent: {{vars}}.",
@@ -2620,9 +2631,15 @@ export default Plugin.define({
       ctx.stores.prompts.update((draft) => {
         const index = draft.list.findIndex((item) => item.key === key)
         if (index !== -1) draft.list.splice(index, 1)
-        if (text?.trim() && text.trim() !== defaultPrompt(key).trim()) draft.list.push({ key, text })
+        if (text?.trim() && text.trim() !== defaultPrompt(key).trim())
+          draft.list.push({ key, text, base: defaultPrompt(key) })
         return undefined
       })
+    // Edits saved before `base` was recorded were made against an older default, so they count as outdated.
+    const defaultChanged = (key: PromptKey) => {
+      const saved = ctx.stores.prompts.value.list.find((item) => item.key === key)
+      return !!saved?.text.trim() && saved.base?.trim() !== defaultPrompt(key).trim()
+    }
 
     // The Changes panel belongs to the routed session, so this routes to a session first: the given one, or for a
     // folder the current session when it belongs to that folder, else an unused or new session there.
@@ -5054,6 +5071,9 @@ export default Plugin.define({
         >
           <div class="wts-prompt-editor">
             <p class="wts-prompt-note">{ctx.t(PROMPT_WHERE[key])}</p>
+            <Show when={defaultChanged(key)}>
+              <p class="wts-prompt-note wts-prompt-outdated">{ctx.t("prompts.defaultChangedNote")}</p>
+            </Show>
             <textarea
               class="wts-prompt-input"
               aria-label={ctx.t(PROMPT_NAMES[key])}
@@ -5456,6 +5476,23 @@ export default Plugin.define({
                   <span class="wts-prompt-controls">
                     <Show when={customPrompt(spec.key)}>
                       <span class="wts-prompt-badge">{ctx.t("prompts.customized")}</span>
+                      <Show when={defaultChanged(spec.key)}>
+                        <span class="wts-prompt-badge wts-prompt-badge-updated">{ctx.t("prompts.defaultChanged")}</span>
+                      </Show>
+                      <ui.Button
+                        size="small"
+                        variant="ghost"
+                        onClick={async () => {
+                          const ok = await ctx.dialogs.confirm({
+                            title: ctx.t("prompts.resetTitle", { name: ctx.t(PROMPT_NAMES[spec.key]) }),
+                            description: ctx.t("prompts.resetDescription"),
+                            confirm: ctx.t("prompts.resetShort"),
+                          })
+                          if (ok) setPrompt(spec.key, undefined)
+                        }}
+                      >
+                        {ctx.t("prompts.resetShort")}
+                      </ui.Button>
                     </Show>
                     <ui.Button size="small" variant="ghost" onClick={() => editPrompt(spec.key)}>
                       {ctx.t("prompts.edit")}
