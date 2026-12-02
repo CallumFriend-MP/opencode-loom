@@ -8,10 +8,14 @@ import {
   commentPullRequest,
   commentPullRequestLines,
   markPullRequestReady,
+  mergePullRequest,
   pullRequestDetails,
   pullRequests,
+  pullRequestViewedFiles,
+  setFileViewed,
   replyReviewThread,
   repoOf,
+  requestChanges,
   resolveReviewThread,
   reviewBranchName,
   reviewPullRequest,
@@ -66,12 +70,16 @@ const isWatched = async (directory: string, signal: AbortSignal) => {
 // Ahead/behind compare against the last fetched upstream; background fetches (gitFetch) keep that current.
 const parseStatus = (directory: string, output: string, watched: boolean): GitState => {
   let branch: string | undefined
+  let head: string | undefined
   let ahead: number | undefined
   let behind: number | undefined
   let changes = 0
   for (const line of output.split("\n")) {
     if (!line) continue
-    if (line.startsWith("# branch.head ")) {
+    if (line.startsWith("# branch.oid ")) {
+      const oid = line.slice("# branch.oid ".length)
+      if (/^[0-9a-f]{40}$/.test(oid)) head = oid
+    } else if (line.startsWith("# branch.head ")) {
       const head = line.slice("# branch.head ".length)
       if (head !== "(detached)") branch = head
     } else if (line.startsWith("# branch.ab ")) {
@@ -89,6 +97,7 @@ const parseStatus = (directory: string, output: string, watched: boolean): GitSt
     changes,
     watched,
     ...(branch === undefined ? {} : { branch }),
+    ...(head === undefined ? {} : { head }),
     ...(ahead === undefined ? {} : { ahead }),
     ...(behind === undefined ? {} : { behind }),
   }
@@ -340,6 +349,23 @@ export default Plugin.define({
       },
 
       githubCommentLines: (input) => commentPullRequestLines(input as Parameters<typeof commentPullRequestLines>[0]),
+
+      githubMergePullRequest: (input) => mergePullRequest(input as Parameters<typeof mergePullRequest>[0]),
+
+      githubViewedFiles: (input) => {
+        const { repo, number } = input as { repo: string; number: number }
+        return pullRequestViewedFiles(repo, number)
+      },
+
+      githubSetViewed: (input) => {
+        const { prId, path, viewed } = input as { prId: string; path: string; viewed: boolean }
+        return setFileViewed(prId, path, viewed)
+      },
+
+      githubRequestChanges: (input) => {
+        const { repo, number, body } = input as { repo: string; number: number; body: string }
+        return requestChanges(repo, number, body)
+      },
 
       githubApprovePullRequest: (input) => {
         const { repo, number } = input as { repo: string; number: number }

@@ -9,7 +9,8 @@ import type { GitResult, Loom, PrCheck, PrConversationComment, PullRequestDetail
 type Rpc = RpcClient<typeof Loom>
 type Details = NonNullable<PullRequestDetails["pr"]>
 type LoadError = { status: "missing" | "logged-out" | "error"; message?: string }
-type PrTab = "threads" | "checks" | "conversation"
+export type MergeMethod = "merge" | "squash" | "rebase"
+type PrTab = "threads" | "checks" | "conversation" | "description"
 
 // Polls only while the panel is on screen, focused, and the PR is still open.
 const POLL_MS = 30_000
@@ -169,6 +170,12 @@ export function createPrPanel(
     /** The folder's checked-out branch, if known. */
     branchOf: (directory: string) => string | undefined
     checkoutBranch: (directory: string, branch: string) => void
+    /** The folder's checked-out commit and its distance from the upstream branch, as of the last status check. */
+    gitStateOf: (directory: string) => { head?: string; ahead?: number; behind?: number } | undefined
+    pull: (directory: string) => void
+    /** The merge method last used in a repo, remembered across reloads. */
+    mergeMethodOf: (repo: string) => MergeMethod | undefined
+    setMergeMethod: (repo: string, method: MergeMethod) => void
     openChanges: (sessionID: string, path?: string, options?: { commits?: boolean }) => void
     /** An agent prompt: the user's version from settings, else the default. */
     prompt: (key: PromptKey, vars?: PromptVars) => string
@@ -214,6 +221,7 @@ export function createPrPanel(
     const [postingConvo, setPostingConvo] = createSignal(false)
     const [markingReady, setMarkingReady] = createSignal(false)
     const [approving, setApproving] = createSignal(false)
+    const [requestingChanges, setRequestingChanges] = createSignal(false)
     const [now, setNow] = createSignal(Date.now())
     const [wide, setWide] = createSignal(false)
     const [activeFile, setActiveFile] = createSignal<string>()
@@ -674,6 +682,204 @@ export function createPrPanel(
       }
     }
 
+    // Undefined hides Merge (draft, closed, no permission); `reason` shows it disabled with that tooltip.
+    const mergeState = (currentPr: Details): { reason?: string } | undefined => {
+      const merge = currentPr.merge
+      if (!merge?.canMerge || merge.methods.length === 0 || currentPr.draft || currentPr.state !== "OPEN")
+        return undefined
+      if (merge.queue) return { reason: ctx.t("pr.mergeQueue") }
+      if (currentPr.mergeable === "CONFLICTING" || currentPr.mergeState === "DIRTY")
+        return { reason: ctx.t("pr.mergeConflicts") }
+      if (currentPr.mergeState === "BEHIND") return { reason: ctx.t("pr.mergeBehind") }
+      if (currentPr.mergeState === "BLOCKED") return { reason: ctx.t("pr.mergeBlocked") }
+      if (currentPr.mergeable !== "MERGEABLE" || !["CLEAN", "UNSTABLE", "HAS_HOOKS"].includes(currentPr.mergeState))
+        return { reason: ctx.t("pr.mergeChecking") }
+      if (!currentPr.headSha) return { reason: ctx.t("pr.mergeChecking") }
+      return {}
+    }
+    const [merging, setMerging] = createSignal(false)
+    const mergeLabel = (method: MergeMethod) =>
+      ctx.t(method === "squash" ? "pr.squashMerge" : method === "rebase" ? "pr.rebaseMerge" : "pr.mergeCommit")
+    const mergePr = (currentPr: Details) => {
+      const merge = currentPr.merge
+      if (!merge) return
+      const remembered = deps.mergeMethodOf(currentPr.repo)
+      const fallback = merge.methods.find((method) => method === merge.defaultMethod) ?? merge.methods[0]
+      const [method, setMethod] = createSignal<MergeMethod>(
+        remembered && merge.methods.includes(remembered) ? remembered : fallback,
+      )
+      const [title, setTitle] = createSignal(`${currentPr.title} (#${currentPr.number})`)
+      const [message, setMessage] = createSignal("")
+      const [deleteBranch, setDeleteBranch] = createSignal(merge.deleteBranch && !currentPr.fork)
+      ctx.dialogs.open((handle) => {
+        const submit = async () => {
+          const rpc = deps.rpc()
+          if (!rpc || merging()) return
+          setMerging(true)
+          try {
+            const result = (await rpc.githubMergePullRequest({
+              repo: currentPr.repo,
+              number: currentPr.number,
+              sha: currentPr.headSha,
+              method: method(),
+              ...(method() !== "rebase" && title().trim() ? { title: title() } : {}),
+              ...(method() !== "rebase" && message().trim() ? { message: message() } : {}),
+              ...(deleteBranch() && !currentPr.fork ? { deleteBranch: true, branch: currentPr.branch } : {}),
+            })) as GitResult
+            if (!result.ok) {
+              ctx.toast.show({ variant: "error", title: ctx.t("pr.mergeFailed"), description: result.output })
+              return
+            }
+            deps.setMergeMethod(currentPr.repo, method())
+            handle.close()
+            ctx.toast.show({
+              variant: "success",
+              title: ctx.t("pr.mergedToast", { number: currentPr.number }),
+              ...(result.output ? { description: result.output } : {}),
+            })
+            await load()
+          } catch (cause) {
+            ctx.toast.show({ variant: "error", title: ctx.t("pr.mergeFailed"), description: String(cause) })
+          } finally {
+            setMerging(false)
+          }
+        }
+        return (
+          <ui.Dialog
+            title={ctx.t("pr.mergeTitle", { number: currentPr.number })}
+            footer={
+              <>
+                <ui.Button variant="ghost" onClick={handle.close}>
+                  {ctx.t("pr.cancel")}
+                </ui.Button>
+                <ui.Button variant="submit" disabled={merging()} onClick={() => void submit()}>
+                  {merging() ? ctx.t("pr.merging") : mergeLabel(method())}
+                </ui.Button>
+              </>
+            }
+          >
+            <div class="wpr-review-editor">
+              <p class="wpr-review-note">{ctx.t("pr.mergeDescription", { base: currentPr.base })}</p>
+              <Show when={merge.methods.length > 1}>
+                <div class="wpr-merge-methods" role="radiogroup" aria-label={ctx.t("pr.mergeMethod")}>
+                  <For each={merge.methods}>
+                    {(value) => (
+                      <label class="wpr-merge-method" data-on={method() === value ? "" : undefined}>
+                        <input
+                          type="radio"
+                          name="wpr-merge-method"
+                          checked={method() === value}
+                          onChange={() => setMethod(value)}
+                        />
+                        {mergeLabel(value)}
+                      </label>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <Show when={method() !== "rebase"}>
+                <input
+                  class="wpr-merge-title"
+                  aria-label={ctx.t("pr.mergeCommitTitle")}
+                  value={title()}
+                  onInput={(event) => setTitle(event.currentTarget.value)}
+                />
+                <textarea
+                  class="wpr-review-input wpr-merge-message"
+                  rows={3}
+                  aria-label={ctx.t("pr.mergeCommitMessage")}
+                  placeholder={ctx.t("pr.mergeMessagePlaceholder")}
+                  value={message()}
+                  onInput={(event) => setMessage(event.currentTarget.value)}
+                />
+              </Show>
+              <Show when={!currentPr.fork}>
+                <label class="wpr-merge-delete">
+                  <input
+                    type="checkbox"
+                    checked={deleteBranch()}
+                    onChange={(event) => setDeleteBranch(event.currentTarget.checked)}
+                  />
+                  {ctx.t("pr.mergeDeleteBranch", { branch: currentPr.branch })}
+                </label>
+              </Show>
+            </div>
+          </ui.Dialog>
+        )
+      })
+    }
+
+    // GitHub needs a summary to request changes, so this asks for one before submitting.
+    const requestChangesOn = (currentPr: Details) => {
+      const [text, setText] = createSignal("")
+      ctx.dialogs.open((handle) => {
+        const submit = async () => {
+          const rpc = deps.rpc()
+          if (!rpc || !text().trim() || requestingChanges()) return
+          setRequestingChanges(true)
+          try {
+            const result = (await rpc.githubRequestChanges({
+              repo: currentPr.repo,
+              number: currentPr.number,
+              body: text(),
+            })) as GitResult
+            if (!result.ok) {
+              ctx.toast.show({ variant: "error", title: ctx.t("pr.actionFailed"), description: result.output })
+              return
+            }
+            handle.close()
+            ctx.toast.show({
+              variant: "success",
+              title: ctx.t("pr.requestedChangesToast", { number: currentPr.number }),
+            })
+            await load()
+          } catch (cause) {
+            ctx.toast.show({ variant: "error", title: ctx.t("pr.actionFailed"), description: String(cause) })
+          } finally {
+            setRequestingChanges(false)
+          }
+        }
+        return (
+          <ui.Dialog
+            title={ctx.t("pr.requestChangesTitle", { number: currentPr.number })}
+            footer={
+              <>
+                <ui.Button variant="ghost" onClick={handle.close}>
+                  {ctx.t("pr.cancel")}
+                </ui.Button>
+                <ui.Button
+                  variant="submit"
+                  disabled={!text().trim() || requestingChanges()}
+                  onClick={() => void submit()}
+                >
+                  {ctx.t(requestingChanges() ? "pr.requestingChanges" : "pr.requestChanges")}
+                </ui.Button>
+              </>
+            }
+          >
+            <div class="wpr-review-editor">
+              <p class="wpr-review-note">{ctx.t("pr.requestChangesDescription")}</p>
+              <textarea
+                class="wpr-review-input"
+                rows={5}
+                autofocus
+                aria-label={ctx.t("pr.requestChanges")}
+                placeholder={ctx.t("pr.requestChangesPlaceholder")}
+                value={text()}
+                onInput={(event) => setText(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    event.preventDefault()
+                    void submit()
+                  }
+                }}
+              />
+            </div>
+          </ui.Dialog>
+        )
+      })
+    }
+
     const markReady = async (currentPr: Details) => {
       const rpc = deps.rpc()
       if (!rpc || !currentPr.id || markingReady()) return
@@ -833,12 +1039,24 @@ export function createPrPanel(
       return current === value.branch || current === value.localBranch ? undefined : current
     }
 
+    // The folder is on the PR's branch but not at its latest commit on GitHub, and isn't merely ahead with unpushed
+    // work: there are commits to pull. The count comes from the last fetch; before one, it's known only that some exist.
+    const unpulled = () => {
+      const value = pr()
+      const state = deps.gitStateOf(props.directory)
+      if (!value?.headSha || !state?.head || wrongBranch() || closedOrMerged()) return undefined
+      if (state.head === value.headSha) return undefined
+      if ((state.ahead ?? 0) > 0 && !state.behind) return undefined
+      return { count: state.behind ?? 0 }
+    }
+
     const blockerSummary = createMemo(() => {
       const currentPr = pr()
       if (!currentPr) return [] as { label: string; severe: boolean }[]
       const items: { label: string; severe: boolean }[] = []
       if (loadError()) items.push({ label: ctx.t("pr.blocker.error"), severe: true })
       if (wrongBranch()) items.push({ label: ctx.t("pr.blocker.branch"), severe: false })
+      if (unpulled()) items.push({ label: ctx.t("pr.blocker.unpulled"), severe: false })
       if (currentPr.mergeable === "CONFLICTING" && !closedOrMerged())
         items.push({ label: ctx.t("pr.blocker.conflicts"), severe: true })
       if (failingChecks().length > 0 && !closedOrMerged())
@@ -1142,6 +1360,33 @@ export function createPrPanel(
                           {ctx.t(approving() ? "pr.approving" : "pr.approve")}
                         </button>
                       </Show>
+                      <Show when={canApprove(currentPr())}>
+                        <button
+                          type="button"
+                          class="wpr-request-changes"
+                          disabled={requestingChanges()}
+                          onClick={() => requestChangesOn(currentPr())}
+                        >
+                          {ctx.t(requestingChanges() ? "pr.requestingChanges" : "pr.requestChanges")}
+                        </button>
+                      </Show>
+                      <Show when={mergeState(currentPr())}>
+                        {(state) => (
+                          <ui.Tooltip value={state().reason ?? ctx.t("pr.mergeHint", { base: currentPr().base })}>
+                            {/* A disabled button gets no pointer events, so the wrapper keeps the tooltip. */}
+                            <span class="wpr-merge-wrap">
+                              <button
+                                type="button"
+                                class="wpr-merge"
+                                disabled={!!state().reason || merging()}
+                                onClick={() => mergePr(currentPr())}
+                              >
+                                {ctx.t(merging() ? "pr.merging" : "pr.merge")}
+                              </button>
+                            </span>
+                          </ui.Tooltip>
+                        )}
+                      </Show>
                     </span>
                     <Show when={currentPr().reviewers.length > 0}>
                       <span class="wpr-revs-inline">
@@ -1222,6 +1467,19 @@ export function createPrPanel(
                             }
                           >
                             {ctx.t("pr.checkout")}
+                          </ui.Button>
+                        </div>
+                      )}
+                    </Show>
+                    <Show when={unpulled()}>
+                      {(state) => (
+                        <div class="wpr-blocker-row">
+                          <span class="wpr-dot" data-state="pending" />
+                          <span class="wpr-blocker-text">
+                            {state().count > 0 ? ctx.plural("pr.unpulled", state().count) : ctx.t("pr.unpulledUnknown")}
+                          </span>
+                          <ui.Button size="small" variant="ghost" onClick={() => deps.pull(props.directory)}>
+                            {ctx.t("git.pull")}
                           </ui.Button>
                         </div>
                       )}
@@ -1328,9 +1586,20 @@ export function createPrPanel(
                   <span>{ctx.t("pr.tab.conversation")}</span>
                   <span class="wpr-tab-count">{currentPr().conversation.length}</span>
                 </button>
-                <span class="wpr-spacer" />
+                <Show when={currentPr().description?.trim()}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab() === "description"}
+                    class="wpr-tab"
+                    data-active={activeTab() === "description" ? "" : undefined}
+                    onClick={() => switchTab("description")}
+                  >
+                    <span>{ctx.t("pr.description")}</span>
+                  </button>
+                </Show>
                 <Show when={fresh().size > 0}>
-                  <ui.Button size="small" variant="ghost" onClick={markSeen}>
+                  <ui.Button size="small" variant="ghost" class="wpr-mark-seen" onClick={markSeen}>
                     {ctx.t("pr.markSeen")}
                   </ui.Button>
                 </Show>
@@ -1673,8 +1942,9 @@ export function createPrPanel(
                                     >
                                       {ctx.t("pr.replyShort")}
                                     </ui.Button>
+                                    {/* Your own reply first, then the agent actions, all in one group under the thread. */}
+                                    <span class="wpr-foot-sep" aria-hidden="true" />
                                   </Show>
-                                  <span class="wpr-spacer" />
                                   <Show when={!closedOrMerged() && !thread.resolved}>
                                     <ui.Tooltip value={ctx.t("pr.fixOneHint")}>
                                       <ui.Button
@@ -1856,7 +2126,6 @@ export function createPrPanel(
                             total: currentPr().checkItems.length,
                           })}
                         </span>
-                        <span class="wpr-spacer" />
                         <Show when={failingChecks().length > 0 && !closedOrMerged()}>
                           <ui.Tooltip value={ctx.t("pr.fixCiHint")}>
                             <ui.Button
@@ -1929,10 +2198,22 @@ export function createPrPanel(
                     </Show>
                   </Show>
 
+                  <Show when={activeTab() === "description"}>
+                    <Show
+                      when={currentPr().description?.trim()}
+                      fallback={<p class="wpr-muted wpr-desc-pane">{ctx.t("pr.noDescription")}</p>}
+                    >
+                      {(description) => (
+                        <div class="wpr-desc-pane">
+                          <ui.Markdown text={description()} class="wpr-markdown" />
+                        </div>
+                      )}
+                    </Show>
+                  </Show>
+
                   <Show when={activeTab() === "conversation"}>
                     <div class="wpr-tab-head">
                       <span class="wpr-muted">{ctx.plural("pr.commentsCount", currentPr().conversation.length)}</span>
-                      <span class="wpr-spacer" />
                       <Show when={!closedOrMerged()}>
                         <ui.Button
                           size="small"

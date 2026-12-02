@@ -1502,6 +1502,162 @@
   opacity: 0.6;
 }
 
+/* Request changes is the quieter of the two review actions: muted until hovered. */
+.wpr-request-changes {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.wpr-request-changes:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 45%, transparent);
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+.wpr-request-changes:disabled {
+  cursor: progress;
+  opacity: 0.5;
+}
+
+/* Merge: a filled pill, the one finishing action on the author line. */
+.wpr-merge-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.wpr-merge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 80%, black);
+  color: #fff;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-merge:hover:not(:disabled) {
+  background: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-merge:disabled {
+  pointer-events: none;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+  opacity: 0.6;
+}
+
+.wpr-merge-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wpr-merge-method {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.wpr-merge-method[data-on] {
+  border-color: var(--wcp-check-blue, #3b6fd1);
+}
+
+.wpr-merge-method input {
+  margin: 0;
+  accent-color: var(--wcp-check-blue, #3b6fd1);
+}
+
+.wpr-merge-title {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.wpr-merge-title:focus {
+  border-color: var(--wcp-check-blue, #3b6fd1);
+  outline: none;
+}
+
+.wpr-merge-message {
+  min-height: 70px;
+}
+
+.wpr-merge-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+
+.wpr-review-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wpr-review-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0.7;
+}
+
+.wpr-review-input {
+  width: 100%;
+  min-height: 110px;
+  padding: 8px 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.wpr-review-input:focus {
+  border-color: var(--wcp-check-blue, #3b6fd1);
+  outline: none;
+}
+
+/* The Description tab: the PR's description, scrolling with the panel like the other tabs. */
+.wpr-desc-pane {
+  margin: 0;
+  padding: 12px 16px 16px;
+  font-size: 13px;
+}
+
 .wpr-copy-btn {
   display: inline-flex;
   flex-shrink: 0;
@@ -1964,9 +2120,11 @@
   background: var(--v2-text-text-faint, color-mix(in srgb, currentColor 48%, transparent));
 }
 
+/* Closed above and below, so the tint reads as its own strip rather than running into the tabs. */
 .wpr-blockers {
   flex-shrink: 0;
   border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
   background: color-mix(in srgb, currentColor 2.8%, transparent);
 }
 
@@ -2008,9 +2166,26 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 30px;
-  padding: 3px 10px 3px 16px;
+  min-height: 32px;
+  padding: 4px 10px 4px 16px;
   font-size: 12px;
+}
+
+/* Row actions (Fix conflicts, Fix CI, Pull, Checkout…) sized to the 12px text beside them, not toolbar buttons. */
+.wpr-blocker-row > button:not(.wpr-blocker-link),
+.wpr-blocker-row > [data-component="tooltip-v2-trigger"] > button {
+  flex-shrink: 0;
+  height: 24px !important;
+  min-height: 0 !important;
+  padding: 0 8px !important;
+  font-size: 12px !important;
+  gap: 5px;
+}
+
+.wpr-blocker-row > button:not(.wpr-blocker-link) svg,
+.wpr-blocker-row > [data-component="tooltip-v2-trigger"] > button svg {
+  width: 13px;
+  height: 13px;
 }
 
 .wpr-blocker-summary + .wpr-blocker-row,
@@ -2018,9 +2193,11 @@
   border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 7%, transparent));
 }
 
+/* The message only takes the width it needs, so its action follows right after it at any panel width; long text
+   wraps with the action at its end. */
 .wpr-blocker-text,
 .wpr-blocker-link {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 74%, transparent));
   overflow-wrap: anywhere;
@@ -2082,10 +2259,11 @@
   opacity: 0.65;
 }
 
+/* The count and its action sit together ("44/46 passed  Fix CI"), not at opposite edges. */
 .wpr-tab-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   padding: 8px 14px 8px 16px;
   border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 7%, transparent));
   font-size: 12px;
@@ -2376,8 +2554,21 @@
   opacity: 1;
 }
 
+.wpr-foot-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+}
+
+.wpr-mark-seen {
+  margin-left: 6px;
+}
+
 .wpr-thread-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 0 10px 8px;
@@ -3138,8 +3329,53 @@
   position: fixed;
   right: auto;
   z-index: 1000;
-  width: 216px;
+  width: 224px;
   overflow-y: auto;
   color: var(--v2-text-text-base, inherit);
   font-size: 13px;
+}
+
+/* Muted lines under a filter row: the "Idle after" choices and short explanations. */
+.wts-filter-age {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px 8px;
+}
+
+.wts-filter-sub {
+  padding: 0 6px 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 55%, transparent));
+}
+
+.wts-filter-age-chip {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.wts-filter-age-chip:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.wts-filter-age-chip[aria-checked="true"] {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 22%, transparent);
+  color: var(--v2-text-text-base, inherit);
+}
+
+.wts-filter-sep {
+  flex-shrink: 0;
+  height: 1px;
+  margin: 0 2px 4px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
 }

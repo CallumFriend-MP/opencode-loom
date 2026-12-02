@@ -158,7 +158,14 @@ export async function pullRequests(directories: readonly string[]): Promise<Pull
 
 const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    viewerPermission
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    viewerDefaultMergeMethod
+    deleteBranchOnMerge
     pullRequest(number: $number) {
+      isMergeQueueEnabled
       id
       number
       title
@@ -179,6 +186,8 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       mergeStateStatus
       viewerDidAuthor
       viewerLatestReview { state }
+      body
+      headRefOid
       author { login __typename }
       latestOpinionatedReviews(first: 20) {
         nodes { author { login } state }
@@ -362,10 +371,15 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     return { status: loggedOut ? "logged-out" : "error", message }
   }
   let pr: Record<string, any> | null
+  let repoNode: Record<string, any> = {}
   try {
-    pr =
-      (JSON.parse(output.stdout) as { data?: { repository?: { pullRequest?: Record<string, any> | null } } }).data
-        ?.repository?.pullRequest ?? null
+    const repository = (
+      JSON.parse(output.stdout) as {
+        data?: { repository?: (Record<string, any> & { pullRequest?: Record<string, any> | null }) | null }
+      }
+    ).data?.repository
+    repoNode = repository ?? {}
+    pr = repository?.pullRequest ?? null
   } catch {
     return { status: "error", message: "Unexpected response from GitHub CLI" }
   }
@@ -480,6 +494,20 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       mergeState: pr.mergeStateStatus ?? "",
       viewerIsAuthor: !!pr.viewerDidAuthor,
       viewerReview: pr.viewerLatestReview?.state ?? "",
+      description: typeof pr.body === "string" ? pr.body : "",
+      headSha: typeof pr.headRefOid === "string" ? pr.headRefOid : "",
+      fork: !!pr.isCrossRepository,
+      merge: {
+        canMerge: ["ADMIN", "MAINTAIN", "WRITE"].includes(repoNode.viewerPermission),
+        methods: [
+          ...(repoNode.mergeCommitAllowed ? (["merge"] as const) : []),
+          ...(repoNode.squashMergeAllowed ? (["squash"] as const) : []),
+          ...(repoNode.rebaseMergeAllowed ? (["rebase"] as const) : []),
+        ],
+        defaultMethod: String(repoNode.viewerDefaultMergeMethod ?? "MERGE").toLowerCase(),
+        deleteBranch: !!repoNode.deleteBranchOnMerge,
+        queue: !!pr.isMergeQueueEnabled,
+      },
       checks: rollup?.state ?? "",
       checkItems,
       reviewers,
@@ -554,6 +582,70 @@ export async function approvePullRequest(repo: string, number: number): Promise<
   return ghResult(output, "Couldn't approve pull request")
 }
 
+/**
+ * Merges the pull request through the REST API. `sha` is the head commit the user saw: GitHub refuses the merge if
+ * the PR moved since, so nothing unreviewed gets merged. `deleteBranch` then deletes the head branch on GitHub
+ * (callers only offer it for branches in the same repo); local branches are never touched.
+ */
+export async function mergePullRequest(input: {
+  repo: string
+  number: number
+  sha: string
+  method: "merge" | "squash" | "rebase"
+  title?: string
+  message?: string
+  branch?: string
+  deleteBranch?: boolean
+}): Promise<GitResult> {
+  const { repo, number, sha, method } = input
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
+    return { ok: false, output: "Invalid pull request" }
+  if (!COMMIT_SHA.test(sha) || !["merge", "squash", "rebase"].includes(method))
+    return { ok: false, output: "Invalid merge request" }
+  const args = [
+    "api",
+    "-X",
+    "PUT",
+    `repos/${repo}/pulls/${number}/merge`,
+    "-f",
+    `merge_method=${method}`,
+    "-f",
+    `sha=${sha}`,
+  ]
+  if (method !== "rebase" && input.title?.trim()) args.push("-f", `commit_title=${input.title.trim()}`)
+  if (method !== "rebase" && input.message?.trim()) args.push("-f", `commit_message=${input.message.trim()}`)
+  const merged = await run("gh", args)
+  if (merged.code !== 0) return ghResult(merged, "Couldn't merge pull request")
+  if (input.deleteBranch && input.branch && /^(?!-)(?!.*\.\.)[\w./-]+$/.test(input.branch)) {
+    const deleted = await run("gh", ["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${input.branch}`])
+    if (deleted.code !== 0)
+      return {
+        ok: true,
+        output: `Merged, but the branch wasn't deleted: ${deleted.stderr.trim() || deleted.stdout.trim()}`,
+      }
+  }
+  return { ok: true, output: "" }
+}
+
+/** Submits a "changes requested" review as the `gh` user; GitHub requires the summary `body`. */
+export async function requestChanges(repo: string, number: number, body: string): Promise<GitResult> {
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
+    return { ok: false, output: "Invalid pull request" }
+  const trimmed = body.trim()
+  if (!trimmed) return { ok: false, output: "Say what needs to change" }
+  const output = await run("gh", [
+    "pr",
+    "review",
+    String(number),
+    "--request-changes",
+    "--body",
+    trimmed,
+    "--repo",
+    repo,
+  ])
+  return ghResult(output, "Couldn't request changes")
+}
+
 export async function commentPullRequest(repo: string, number: number, body: string): Promise<GitResult> {
   if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
     return { ok: false, output: "Invalid pull request" }
@@ -614,6 +706,76 @@ export async function commentPullRequestLines(input: {
   }
 }
 
+const VIEWED_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      files(first: 100, after: $after) {
+        nodes { path viewerViewedState }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`
+// GitHub lists at most 3,000 files for a pull request.
+const MAX_VIEWED_PAGES = 30
+type ViewedState = "VIEWED" | "UNVIEWED" | "DISMISSED"
+
+/**
+ * The `gh` user's viewed state of every file in a pull request, by path: VIEWED, UNVIEWED, or DISMISSED (viewed, then
+ * changed by a later push, which is how GitHub un-marks a file). Pages through GitHub's 100-file pages in one call.
+ */
+export async function pullRequestViewedFiles(
+  repo: string,
+  number: number,
+): Promise<{ ok: boolean; output: string; files: Record<string, ViewedState> }> {
+  if (!REPO_NAME.test(repo) || !Number.isInteger(number) || number <= 0)
+    return { ok: false, output: "Invalid pull request", files: {} }
+  const [owner, name] = repo.split("/")
+  const files: Record<string, ViewedState> = {}
+  let after: string | undefined
+  for (let page = 0; page < MAX_VIEWED_PAGES; page++) {
+    const args = ["api", "graphql", "-f", `query=${VIEWED_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`]
+    args.push("-F", `number=${number}`)
+    if (after) args.push("-f", `after=${after}`)
+    const output = await run("gh", args)
+    if (output.code !== 0) return { ...ghResult(output, "Couldn't load viewed files"), files }
+    type Page = {
+      nodes: { path: string; viewerViewedState: ViewedState }[]
+      pageInfo: { hasNextPage: boolean; endCursor: string | null }
+    }
+    const result = (JSON.parse(output.stdout) as { data?: { repository?: { pullRequest?: { files?: Page } } } }).data
+      ?.repository?.pullRequest?.files
+    if (!result) break
+    for (const node of result.nodes) files[node.path] = node.viewerViewedState
+    if (!result.pageInfo.hasNextPage || !result.pageInfo.endCursor) break
+    after = result.pageInfo.endCursor
+  }
+  return { ok: true, output: "", files }
+}
+
+const MARK_VIEWED = `mutation($id: ID!, $path: String!) {
+  markFileAsViewed(input: { pullRequestId: $id, path: $path }) { clientMutationId }
+}`
+const UNMARK_VIEWED = `mutation($id: ID!, $path: String!) {
+  unmarkFileAsViewed(input: { pullRequestId: $id, path: $path }) { clientMutationId }
+}`
+
+/** Marks or unmarks one file of a pull request as viewed for the `gh` user. */
+export async function setFileViewed(prId: string, path: string, viewed: boolean): Promise<GitResult> {
+  if (!prId || !path) return { ok: false, output: "Missing pull request or path" }
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${viewed ? MARK_VIEWED : UNMARK_VIEWED}`,
+    "-f",
+    `id=${prId}`,
+    "-f",
+    `path=${path}`,
+  ])
+  return ghResult(output, viewed ? "Couldn't mark the file as viewed" : "Couldn't unmark the file")
+}
+
 type BranchPrNode = {
   number: number
   title: string
@@ -622,6 +784,7 @@ type BranchPrNode = {
   isDraft: boolean
   updatedAt: string
   baseRefName: string
+  id?: string
   headRefOid?: string
   baseRefOid?: string
   reviewDecision?: string | null
@@ -672,7 +835,7 @@ export async function branchPullRequests(
       const bAlias = `b${j++}`
       branchEntries.push({ alias: bAlias, branch, directories })
       fields.push(
-        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }`,
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }`,
       )
     }
     blocks.push(
@@ -717,6 +880,7 @@ export async function branchPullRequests(
         title: best.title,
         url: best.url,
         state: best.state === "MERGED" ? "merged" : best.isDraft ? "draft" : "open",
+        ...(best.id ? { id: best.id } : {}),
         ...(best.headRefOid ? { headSha: best.headRefOid } : {}),
         ...(best.baseRefOid ? { baseSha: best.baseRefOid } : {}),
         ...(best.reviewDecision ? { review: best.reviewDecision } : {}),

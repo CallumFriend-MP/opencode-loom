@@ -381,6 +381,9 @@ const BRANCH_PRS_REFRESH_MS = 30_000
 // How long the PRs tab must stay selected before it loads, so Tab cycling past it doesn't run gh.
 const PRS_TAB_DELAY_MS = 300
 const POPUP_HINT_USES = 3
+const DAY_MS = 24 * 60 * 60 * 1000
+// "Idle after" choices in the sidebar filter, in days.
+const IDLE_AFTER_DAYS = [0, 1, 3, 7, 14, 21] as const
 // Rows PageUp and PageDown move the pop-up's highlight.
 const PAGE_ROWS = 8
 // How recently the view may have left a session for its archive event to still count as archiving the open session.
@@ -464,6 +467,8 @@ export default Plugin.define({
     activityStrip: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     // "Hide idle sessions" in the sidebar filter.
     idleSessions: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
+    // How long a session must be inactive to count as idle; 0 is as soon as it's read.
+    idleAfter: Store.global(Schema.Struct({ days: Schema.Number }), { days: 0 }),
     // "Hide idle folders" in the sidebar filter.
     idleFolders: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
     folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
@@ -497,6 +502,15 @@ export default Plugin.define({
     ),
     changesContext: Store.global(Schema.Struct({ lines: Schema.Number }), { lines: 3 }),
     changesCommit: Store.global(Schema.Struct({ open: Schema.Boolean }), { open: true }),
+    // The merge method last used in each repo.
+    mergeMethods: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({ repo: Schema.String, method: Schema.Literals(["merge", "squash", "rebase"]) }),
+        ),
+      }),
+      { list: [] },
+    ),
     // The user's versions of agent prompts, by the i18n key of each default; prompts not listed use the default.
     prompts: Store.global(
       Schema.Struct({ list: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })) }),
@@ -567,7 +581,12 @@ export default Plugin.define({
       "dialog.folderSessions.one": "1 session, last active {{time}}",
       "dialog.folderSessions.other": "{{count}} sessions, last active {{time}}",
       "dialog.noSessionsYet": "No sessions yet",
-      "prs.search": "Search pull requests",
+      "prs.search": "Search pull requests or paste a PR link",
+      "prs.linkReview": "Review #{{number}}",
+      "prs.linkOpening": "Opening #{{number}}…",
+      "prs.linkNoFolder": "None of your folders has {{repo}} as its origin.",
+      "prs.linkNotFound": "Couldn't find pull request #{{number}}",
+      "command.reviewPr": "Review pull request",
       "prs.refresh": "Refresh",
       "prs.loading": "Loading pull requests…",
       "prs.mine": "Mine",
@@ -632,6 +651,40 @@ export default Plugin.define({
       "pr.approveDescription":
         "This submits an approving review on GitHub as you and notifies the author. If you have a pending review with comments on GitHub, they're submitted with it.",
       "pr.approvedToast": "Approved #{{number}}",
+      "pr.merge": "Merge",
+      "pr.merging": "Merging…",
+      "pr.mergeHint": "Merge into {{base}} on GitHub",
+      "pr.mergeTitle": "Merge #{{number}}?",
+      "pr.mergeDescription":
+        "This merges the pull request into {{base}} on GitHub. If anyone pushed since this panel last refreshed, GitHub refuses the merge.",
+      "pr.mergeMethod": "Merge method",
+      "pr.mergeCommit": "Create a merge commit",
+      "pr.squashMerge": "Squash and merge",
+      "pr.rebaseMerge": "Rebase and merge",
+      "pr.mergeCommitTitle": "Commit title",
+      "pr.mergeCommitMessage": "Commit message",
+      "pr.mergeMessagePlaceholder": "Commit message (empty uses GitHub's default)",
+      "pr.mergeDeleteBranch": "Delete {{branch}} on GitHub after merging",
+      "pr.mergedToast": "Merged #{{number}}",
+      "pr.mergeFailed": "Couldn't merge",
+      "pr.mergeQueue": "This repo merges through a merge queue. Add it to the queue on GitHub.",
+      "pr.mergeConflicts": "Resolve the merge conflicts first",
+      "pr.mergeBehind": "The branch is behind its base and the repo requires it to be up to date",
+      "pr.mergeBlocked": "Blocked by required reviews or checks",
+      "pr.mergeChecking": "GitHub is still checking whether this can merge",
+      "pr.description": "Description",
+      "pr.noDescription": "This pull request has no description.",
+      "pr.requestChanges": "Request changes",
+      "pr.requestingChanges": "Requesting…",
+      "pr.requestChangesTitle": "Request changes on #{{number}}",
+      "pr.requestChangesDescription":
+        "This submits a review on GitHub as you that blocks the PR until you approve it. If you have a pending review with comments on GitHub, they're submitted with it.",
+      "pr.requestChangesPlaceholder": "What needs to change before this can be approved?",
+      "pr.requestedChangesToast": "Requested changes on #{{number}}",
+      "pr.blocker.unpulled": "New commits",
+      "pr.unpulled.one": "1 new commit on the PR to pull",
+      "pr.unpulled.other": "{{count}} new commits on the PR to pull",
+      "pr.unpulledUnknown": "The PR has new commits to pull",
       "pr.markReady": "Mark ready",
       "pr.markReadyTitle": "Mark #{{number}} ready for review?",
       "pr.markReadyDescription": "This removes draft status on GitHub and notifies requested reviewers.",
@@ -803,8 +856,22 @@ export default Plugin.define({
       "filter.unread": "Unread",
       "filter.other": "Other",
       "filter.hideIdleFolders": "Hide idle folders",
+      "filter.idleFoldersHint": "No shown sessions, changes, commits to push or open PR",
       "filter.reset": "Reset",
       "filter.hideIdle": "Hide idle sessions",
+      "filter.idleAfter": "Idle after",
+      "filter.idleAfter.0": "Now",
+      "filter.idleAfter.1": "1d",
+      "filter.idleAfter.3": "3d",
+      "filter.idleAfter.7": "1w",
+      "filter.idleAfter.14": "2w",
+      "filter.idleAfter.21": "3w",
+      "filter.idleAfterHint.0": "Idle as soon as it's read",
+      "filter.idleAfterHint.1": "Idle after a day without activity",
+      "filter.idleAfterHint.3": "Idle after 3 days without activity",
+      "filter.idleAfterHint.7": "Idle after a week without activity",
+      "filter.idleAfterHint.14": "Idle after 2 weeks without activity",
+      "filter.idleAfterHint.21": "Idle after 3 weeks without activity",
       "filter.showing": "Showing {{states}}",
       "filter.hiding": "Hiding {{states}}",
       "filter.none": "Nothing matches the filter",
@@ -944,7 +1011,10 @@ export default Plugin.define({
       "review.closed": "Closed",
       "review.fork": "Fork",
       "review.dirtyTitle": "{{folder}} has uncommitted changes",
-      "review.dirty": "Commit, stash or discard them before checking out a pull request to review.",
+      "review.dirtyWorktree":
+        "Your work stays where it is: the pull request is checked out in a new worktree of this project instead, shown under it in the sidebar. Or cancel, then commit or stash first to review here.",
+      "review.inWorktree": "Review in a new worktree",
+      "review.worktreeFailed": "Couldn't create a worktree for the review",
       "review.statusFailed": "Couldn't read git status in {{folder}}",
       "review.worktree":
         "{{branch}} is already checked out in {{folder}}. Review it there, or remove that worktree first.",
@@ -1014,6 +1084,20 @@ export default Plugin.define({
       "changes.prCommentOutside":
         "GitHub only takes comments on changed lines and up to 3 unchanged lines around them, within one section",
       "changes.prCommentTitle": "Review comment on PR #{{number}}",
+      "changes.viewed": "Viewed",
+      "changes.viewedHint": "Mark this file as viewed on the PR, as on GitHub",
+      "changes.markViewed": "Mark as viewed",
+      "changes.unmarkViewed": "Mark as not viewed",
+      "changes.viewedChanged": "Changed since viewed",
+      "changes.viewedChangedHint": "You marked this file viewed, then a later push changed it",
+      "changes.viewedCount": "{{viewed}} / {{total}} viewed",
+      "changes.viewedCountHint": "{{viewed}} of the PR's {{total}} files marked viewed",
+      "changes.viewedFailed": "Couldn't mark the file as viewed",
+      "changes.unviewedFailed": "Couldn't unmark the file",
+      "changes.prCommentBehind":
+        "Your checkout isn't at the PR's latest commit on GitHub. Pull the new commits (or push yours) to comment.",
+      "changes.prCommentBase": "The PR's base commit isn't in this repo yet. Pull or fetch, then try again.",
+      "changes.prCommentWhitespace": "Turn off Ignore whitespace to comment on the PR",
       "changes.prCommentPlaceholder": "Leave a comment",
       "changes.prVisible": "Visible on GitHub",
       "changes.prPost": "Post to GitHub",
@@ -2215,32 +2299,68 @@ export default Plugin.define({
     // Review PR: refuses a folder with uncommitted changes, asks which PR, checks it out (a branch open in another
     // worktree is refused on the server), then opens a session with the PR panel and Changes on all its commits.
     // `preset` skips the picker, for a pull request already chosen elsewhere.
-    const reviewPr = async (directory: string, preset?: ReviewPrItem) => {
-      const rpc = gitRpc()
-      if (!rpc) return
-      const folder = basename(directory)
-      let dirty: boolean
+    // A folder with uncommitted work can't take the checkout, so the PR goes into a new worktree of the same project,
+    // next to that work. OpenCode creates and registers it, so it appears in the sidebar like any other worktree.
+    const reviewWorktree = async (source: string, pr: ReviewPrItem) => {
+      const ref = server()
+      const project = projects().find((item) => item.directories.includes(source))
+      if (!ref || !project) {
+        ctx.toast.show({ variant: "error", title: ctx.t("review.worktreeFailed") })
+        return undefined
+      }
       try {
-        dirty = ((await rpc.gitChanges({ directory })) as Changes).files.length > 0
+        const created = await ref.client.worktree.create({
+          projectID: project.id,
+          from: source,
+          name: `pr-${pr.number}`,
+        })
+        scheduleLoad()
+        return created.directory as string
       } catch (cause) {
         ctx.toast.show({
           variant: "error",
-          title: ctx.t("review.statusFailed", { folder }),
+          title: ctx.t("review.worktreeFailed"),
+          description: cause instanceof Error ? cause.message : String(cause),
+        })
+        return undefined
+      }
+    }
+
+    const reviewPr = async (source: string, preset?: ReviewPrItem) => {
+      const rpc = gitRpc()
+      if (!rpc) return
+      const sourceFolder = basename(source)
+      const pr =
+        preset ??
+        (await pickReviewPr(ctx, {
+          folder: sourceFolder,
+          search: (query) => rpc.githubSearchReviewPrs({ directory: source, query }) as Promise<ReviewPrSearch>,
+        }))
+      if (!pr) return
+      let dirty: boolean
+      try {
+        dirty = ((await rpc.gitChanges({ directory: source })) as Changes).files.length > 0
+      } catch (cause) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("review.statusFailed", { folder: sourceFolder }),
           description: cause instanceof Error ? cause.message : String(cause),
         })
         return
       }
+      let directory = source
       if (dirty) {
-        await ctx.dialogs.alert({ title: ctx.t("review.dirtyTitle", { folder }), description: ctx.t("review.dirty") })
-        return
-      }
-      const pr =
-        preset ??
-        (await pickReviewPr(ctx, {
-          folder,
-          search: (query) => rpc.githubSearchReviewPrs({ directory, query }) as Promise<ReviewPrSearch>,
-        }))
-      if (!pr || !(await confirmIfRunning(directory, ctx.t("git.title.review")))) return
+        const ok = await ctx.dialogs.confirm({
+          title: ctx.t("review.dirtyTitle", { folder: sourceFolder }),
+          description: ctx.t("review.dirtyWorktree"),
+          confirm: ctx.t("review.inWorktree"),
+        })
+        if (!ok) return
+        const created = await reviewWorktree(source, pr)
+        if (!created) return
+        directory = created
+      } else if (!(await confirmIfRunning(directory, ctx.t("git.title.review")))) return
+      const folder = basename(directory)
       let checkout: ReviewCheckout | undefined
       runGit({
         action: "review",
@@ -3068,8 +3188,12 @@ export default Plugin.define({
       needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
     const hideIdle = () => ctx.stores.idleSessions.value.hide
     const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
-    // Idle: nothing waiting, running or unread, and not pinned.
-    const idleSession = (session: SessionRow) => !stripKindOf(session) && !pinnedSession(session)
+    const idleAfterDays = () => ctx.stores.idleAfter.value.days
+    // Idle: nothing waiting, running or unread, not pinned, and inactive for at least the chosen time.
+    const idleSession = (session: SessionRow) =>
+      !stripKindOf(session) &&
+      !pinnedSession(session) &&
+      (idleAfterDays() === 0 || session.updated < Date.now() - idleAfterDays() * DAY_MS)
     // Folders with a session listed under them. Globally pinned sessions sit in the Pinned section instead, and
     // while idle sessions are hidden, those don't count either.
     const foldersWithSessions = createMemo(
@@ -3149,11 +3273,14 @@ export default Plugin.define({
         observer.observe(element)
         onCleanup(() => observer.disconnect())
       }
-      // While idle sessions are hidden the list already is the active sessions, so only PRs stay.
+      // With idle sessions hidden and "Idle after: now", the list is just the active (and pinned) sessions, so the
+      // session marks would repeat it and only PRs stay. With a longer idle time the list still holds recently read
+      // sessions, so the marks stay to pick out the ones that need you.
+      const marksRepeatList = () => hideIdle() && idleAfterDays() === 0
       const counts = createMemo(() => ({
-        waiting: hideIdle() ? 0 : stripSessions("waiting").length,
-        running: hideIdle() ? 0 : stripSessions("running").length,
-        unread: hideIdle() ? 0 : stripSessions("unread").length,
+        waiting: marksRepeatList() ? 0 : stripSessions("waiting").length,
+        running: marksRepeatList() ? 0 : stripSessions("running").length,
+        unread: marksRepeatList() ? 0 : stripSessions("unread").length,
         pr: stripPrs().length,
       }))
       // Folds by importance until the line fits: running first (no action needed), then unread, then PRs. Waiting
@@ -3315,7 +3442,7 @@ export default Plugin.define({
 
     // The funnel at the right of the sidebar's search, styled like the Changes file filter.
     // Matches .wts-filter-menu's width in tree.css; used to keep the portaled menu inside the window.
-    const FILTER_MENU_WIDTH = 216
+    const FILTER_MENU_WIDTH = 224
     const SidebarFilter = () => {
       const [open, setOpen] = createSignal(false)
       // The menu is portaled to the body with fixed coordinates, so the narrow sidebar can't clip it.
@@ -3414,12 +3541,31 @@ export default Plugin.define({
                   checked={hideIdle()}
                   onToggle={() => ctx.stores.idleSessions.set({ hide: !hideIdle() })}
                 />
+                <div class="wts-filter-age" role="radiogroup" aria-label={ctx.t("filter.idleAfter")}>
+                  <For each={IDLE_AFTER_DAYS}>
+                    {(days) => (
+                      <ui.Tooltip value={ctx.t(`filter.idleAfterHint.${days}`)}>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={idleAfterDays() === days}
+                          class="wts-filter-age-chip"
+                          onClick={() => ctx.stores.idleAfter.set({ days })}
+                        >
+                          {ctx.t(`filter.idleAfter.${days}`)}
+                        </button>
+                      </ui.Tooltip>
+                    )}
+                  </For>
+                </div>
+                <div class="wts-filter-sep" />
                 <Row
                   label={ctx.t("filter.hideIdleFolders")}
                   count={counts()?.idleFolders}
                   checked={hideIdleFolders()}
                   onToggle={() => ctx.stores.idleFolders.set({ hide: !hideIdleFolders() })}
                 />
+                <div class="wts-filter-sub">{ctx.t("filter.idleFoldersHint")}</div>
               </div>
             </Portal>
           </Show>
@@ -3690,6 +3836,16 @@ export default Plugin.define({
       targetOf: prTargetOf,
       branchOf: (directory) => branch(directory),
       checkoutBranch: (directory, name) => void checkoutBranch(directory, name),
+      gitStateOf: (directory) => gitStates()[directory],
+      pull: (directory) => void pull(directory),
+      mergeMethodOf: (repo) => ctx.stores.mergeMethods.value.list.find((item) => item.repo === repo)?.method,
+      setMergeMethod: (repo, method) =>
+        ctx.stores.mergeMethods.update((draft) => {
+          const index = draft.list.findIndex((item) => item.repo === repo)
+          if (index !== -1) draft.list.splice(index, 1)
+          draft.list.push({ repo, method })
+          return undefined
+        }),
       openChanges: (sessionID, path, options) =>
         void showChanges({ sessionID, ...(path ? { path } : {}), ...(options?.commits ? { commits: true } : {}) }),
       icons: {
@@ -3740,6 +3896,24 @@ export default Plugin.define({
       section: "navigation",
       bind: "mod+shift+e",
       run: () => openDialog(),
+    }))
+
+    // Opens the PRs tab for a pasted link; a PR link already on the clipboard (say, copied from chat) is filled in.
+    ctx.add(Command, (): Command => ({
+      id: "review-pr",
+      title: ctx.t("command.reviewPr"),
+      group: ctx.t("title"),
+      section: "navigation",
+      run: () => {
+        if (dialog) setDialogTab("prs")
+        else openDialog("prs")
+        void navigator.clipboard
+          ?.readText()
+          .then((text) => {
+            if (PR_LINK.test(text) && !prQuery()) setPrQuery(text.trim())
+          })
+          .catch(() => {})
+      },
     }))
 
     // Shift+Tab also opens the pop-up, except where it still has a job: moving back through form fields, and inside
@@ -4069,6 +4243,63 @@ export default Plugin.define({
         updated: pr.updated,
       })
     }
+    // A pull request link pasted into the PRs search: the folders whose origin is that repo can review it.
+    const PR_LINK = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/i
+    const prLink = (text: string) => {
+      const match = PR_LINK.exec(text.trim())
+      if (!match) return undefined
+      const typed = `${match[1]}/${match[2]}`.toLowerCase()
+      const repo = Object.keys(prs()?.folders ?? {}).find((key) => key.toLowerCase() === typed)
+      return { repo: repo ?? `${match[1]}/${match[2]}`, known: !!repo, number: Number(match[3]), url: match[0] }
+    }
+    const [linkBusy, setLinkBusy] = createSignal(false)
+    // Looks the PR up once (for its branch and base), then opens it where it's checked out or runs Review PR.
+    const reviewLink = async (link: { repo: string; number: number; url: string }) => {
+      const rpc = gitRpc()
+      const folders = prs()?.folders[link.repo] ?? []
+      const root = projects().find((project) => folders.includes(project.canonical))?.canonical ?? folders[0]
+      if (!rpc || !root || linkBusy()) return
+      setLinkBusy(true)
+      try {
+        const result = (await rpc.githubSearchReviewPrs({
+          directory: root,
+          query: `https://${link.url}`,
+        })) as ReviewPrSearch
+        const item = result.items.find((entry) => entry.number === link.number)
+        if (!item) {
+          ctx.toast.show({
+            variant: "error",
+            title: ctx.t("prs.linkNotFound", { number: link.number }),
+            ...(result.message ? { description: result.message } : {}),
+          })
+          return
+        }
+        openRequestedPr({
+          repo: item.repo,
+          number: item.number,
+          title: item.title,
+          url: item.url,
+          draft: item.draft,
+          branch: item.branch,
+          base: item.base,
+          author: item.author,
+          fork: item.fork,
+          updated: item.updated,
+          review: "",
+          checks: "",
+          comments: 0,
+          unresolved: 0,
+        })
+      } catch (cause) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("prs.linkNotFound", { number: link.number }),
+          description: String(cause),
+        })
+      } finally {
+        setLinkBusy(false)
+      }
+    }
     const openPr = async (pr: PullRequest) => {
       dialog?.close()
       const folder = prFolder(pr)
@@ -4240,7 +4471,41 @@ export default Plugin.define({
               {retry()}
             </div>
           </Show>
-          <Show when={!status()} fallback={<EmptyState actions={status()?.actions}>{status()?.message}</EmptyState>}>
+          <Show when={prs()?.status === "ok" ? prLink(prQuery()) : undefined}>
+            {(link) => (
+              <Show
+                when={link().known}
+                fallback={<EmptyState>{ctx.t("prs.linkNoFolder", { repo: link().repo })}</EmptyState>}
+              >
+                <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("dialog.prs")}>
+                  <button
+                    type="button"
+                    role="option"
+                    class="wts-row wts-pr-row"
+                    disabled={linkBusy()}
+                    onClick={() => void reviewLink(link())}
+                  >
+                    <span class="wts-stack">
+                      <span class="wts-label">
+                        {ctx.t(linkBusy() ? "prs.linkOpening" : "prs.linkReview", { number: link().number })}
+                      </span>
+                      <span class="wts-subtext wts-pr-line">
+                        <span>{link().repo}</span>
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </Show>
+            )}
+          </Show>
+          <Show
+            when={!status() && !(prs()?.status === "ok" && prLink(prQuery()))}
+            fallback={
+              <Show when={!(prs()?.status === "ok" && prLink(prQuery()))}>
+                <EmptyState actions={status()?.actions}>{status()?.message}</EmptyState>
+              </Show>
+            }
+          >
             <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("dialog.prs")}>
               <For each={visible()}>
                 {(pr) => {
@@ -4393,16 +4658,18 @@ export default Plugin.define({
             ? [newQuery, setNewQuery]
             : [prQuery, setPrQuery]
     let dialog: { close(): void } | undefined
-    const openDialog = () => {
+    // `tab` opens on that tab regardless of the Opens on setting.
+    const openDialog = (tab?: DialogTab) => {
       if (dialog) return dialog.close()
       setDialogQuery("")
       setActiveQuery("")
       setNewQuery("")
       setPrQuery("")
       const start = ctx.stores.popupTab.value.open
-      if (start === "last") setDialogTabSignal(ctx.stores.popupLast.value.tab)
-      if (start === "all") setDialogTabSignal("all")
-      if (start === "active") setDialogTabSignal(allActiveSessions().length > 0 ? "active" : "all")
+      if (tab) setDialogTabSignal(tab)
+      else if (start === "last") setDialogTabSignal(ctx.stores.popupLast.value.tab)
+      else if (start === "all") setDialogTabSignal("all")
+      else if (start === "active") setDialogTabSignal(allActiveSessions().length > 0 ? "active" : "all")
       // Keeps the PRs tab's count current without visiting it, at most once per PRS_REFRESH_MS, and only while gh
       // works (the branch PR icons find out at startup).
       const ghWorks = prs()?.status === "ok" || (prs() === undefined && !branchPrsDisabled)

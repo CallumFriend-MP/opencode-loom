@@ -43,6 +43,9 @@ const SPLIT_MIN_WIDTH = 560
 const BRANCH_MIN_WIDTH = 120
 // Characters at the end of a branch name that stay visible when the name is cut short.
 const BRANCH_TAIL = 14
+// How old the PR's viewed states may get before coming back on screen re-reads them.
+const VIEWED_STALE_MS = 30_000
+type ViewedState = "VIEWED" | "UNVIEWED" | "DISMISSED"
 const MODES = ["unstaged", "staged", "all"] as const
 type WorkMode = (typeof MODES)[number]
 /** A commit view: every branch commit together, or one commit by id. */
@@ -464,7 +467,14 @@ const statusOf = (file: ChangedFile, mode: DiffMode) => {
   return letter === "?" ? "A" : (letter ?? "M")
 }
 
-function Checkbox(props: { state: StageState; label: string; onToggle: () => void }) {
+function Checkbox(props: {
+  state: StageState
+  label: string
+  onToggle: () => void
+  disabled?: boolean
+  title?: string
+  class?: string
+}) {
   let input!: HTMLInputElement
   createEffect(() => {
     input.indeterminate = props.state === "partial"
@@ -473,13 +483,22 @@ function Checkbox(props: { state: StageState; label: string; onToggle: () => voi
     <input
       ref={input}
       type="checkbox"
-      class="wcp-check"
+      class={props.class ? `wcp-check ${props.class}` : "wcp-check"}
       aria-label={props.label}
+      title={props.title}
+      disabled={props.disabled}
       checked={props.state === "all"}
       onClick={(event) => {
         event.stopPropagation()
         event.preventDefault()
+        if (props.disabled) return
         props.onToggle()
+        // A cancelled click restores the box's previous state after this handler; when onToggle updates the state
+        // synchronously, that restore would win, so re-apply it once the click has finished.
+        setTimeout(() => {
+          input.checked = props.state === "all"
+          input.indeterminate = props.state === "partial"
+        })
       }}
     />
   )
@@ -1199,12 +1218,120 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     // PR line comments are offered only when "all commits" is exactly the PR's diff on GitHub: the local branch is at
     // the PR's head and was measured from GitHub's base. Comments are posted against that head commit.
-    const prCommentTarget = createMemo(() => {
+    // When a PR exists but the checkout doesn't match it, the button stays visible but disabled with the reason, so
+    // it doesn't vanish without explanation (for example after the author pushes).
+    const prCommentState = createMemo(() => {
       const pr = pullRequest()
       const list = commits()
-      if (commitView() !== "all" || !pr?.headSha || !pr.baseSha || deps.prefs.ignoreWhitespace()) return undefined
-      if (!list?.head || list.head !== pr.headSha || list.baseSha !== pr.baseSha) return undefined
-      return { repo: pr.repo, number: pr.number, commitId: pr.headSha }
+      if (commitView() !== "all" || !pr?.headSha || !pr.baseSha || !list?.head) return undefined
+      const reason =
+        list.head !== pr.headSha
+          ? ctx.t("changes.prCommentBehind")
+          : list.baseSha !== pr.baseSha
+            ? ctx.t("changes.prCommentBase")
+            : deps.prefs.ignoreWhitespace()
+              ? ctx.t("changes.prCommentWhitespace")
+              : undefined
+      return { repo: pr.repo, number: pr.number, commitId: pr.headSha, reason }
+    })
+    const prCommentTarget = () => {
+      const state = prCommentState()
+      return state && !state.reason ? state : undefined
+    }
+
+    // Files marked viewed on the PR, in the same view Comment on PR uses. GitHub un-marks a file itself when a later
+    // push changes it (DISMISSED), so this only reads and writes the state. It's re-read when the PR's head commit
+    // changes, when the panel comes on screen (at most every VIEWED_STALE_MS) and on Refresh; there's no polling.
+    const [viewed, setViewed] = createSignal<Record<string, ViewedState>>({})
+    const viewedTarget = () => {
+      const state = prCommentState()
+      const id = pullRequest()?.id
+      return state && id ? { ...state, prId: id, key: `${state.repo}#${state.number}@${state.commitId}` } : undefined
+    }
+    // Rapid toggles of one file go out one request at a time, always for the latest choice, so GitHub ends on what
+    // the checkbox shows; `confirmed` is what GitHub last reported or accepted.
+    const confirmed = new Map<string, ViewedState | undefined>()
+    const wanted = new Map<string, boolean>()
+    let viewedFor: string | undefined
+    let viewedLoadedAt = 0
+    const loadViewed = async (force = false) => {
+      const target = viewedTarget()
+      const rpc = deps.rpc()
+      if (!target || !rpc) return
+      if (!force && target.key === viewedFor && Date.now() - viewedLoadedAt < VIEWED_STALE_MS) return
+      const result = (await rpc
+        .githubViewedFiles({ repo: target.repo, number: target.number })
+        .catch(() => undefined)) as { ok: boolean; files: Record<string, ViewedState> } | undefined
+      if (!result?.ok || viewedTarget()?.key !== target.key) return
+      const first = target.key !== viewedFor
+      viewedFor = target.key
+      viewedLoadedAt = Date.now()
+      // A file with toggles still on their way keeps the state you chose rather than what GitHub had a moment ago.
+      const current = viewed()
+      const merged = { ...result.files }
+      for (const path of wanted.keys()) if (current[path]) merged[path] = current[path]
+      setViewed(merged)
+      // As on GitHub, viewed files start collapsed; after that, collapsing follows only your own toggles.
+      if (first) {
+        batch(() => {
+          for (const [path, state] of Object.entries(result.files))
+            if (state === "VIEWED") setCollapsedFiles(path, true)
+        })
+      }
+    }
+    createEffect(
+      on(
+        () => viewedTarget()?.key,
+        (key) => {
+          if (key) return void loadViewed()
+          viewedFor = undefined
+          setViewed({})
+        },
+      ),
+    )
+    createEffect(on(visible, (shown) => shown && void loadViewed()))
+    const viewedState = (path: string) => (viewedTarget() ? viewed()[path] : undefined)
+    const viewedDisabledReason = () => viewedTarget()?.reason
+    const toggleViewed = async (path: string) => {
+      const target = viewedTarget()
+      const rpc = deps.rpc()
+      if (!target || target.reason || !rpc) return
+      const before = viewed()[path]
+      const next = before !== "VIEWED"
+      setViewed({ ...viewed(), [path]: next ? "VIEWED" : "UNVIEWED" })
+      setCollapsedFiles(path, next)
+      const syncing = wanted.has(path)
+      wanted.set(path, next)
+      if (syncing) return
+      // While nothing is in flight for this file, what it showed is what GitHub has.
+      confirmed.set(path, before)
+      let sending = next
+      try {
+        while ((confirmed.get(path) === "VIEWED") !== (sending = wanted.get(path)!)) {
+          const result = (await rpc.githubSetViewed({ prId: target.prId, path, viewed: sending })) as GitResult
+          if (!result.ok) throw new Error(result.output)
+          confirmed.set(path, sending ? "VIEWED" : "UNVIEWED")
+        }
+      } catch (cause) {
+        const state = confirmed.get(path)
+        setViewed({ ...viewed(), [path]: state ?? "UNVIEWED" })
+        setCollapsedFiles(path, state === "VIEWED")
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t(sending ? "changes.viewedFailed" : "changes.unviewedFailed"),
+          description: cause instanceof Error ? cause.message : String(cause),
+        })
+      } finally {
+        wanted.delete(path)
+      }
+    }
+    // Counts the files of this view that GitHub lists for the PR.
+    const viewedCount = createMemo(() => {
+      if (!viewedTarget()) return undefined
+      const map = viewed()
+      const known = files().filter((file) => map[file.path] !== undefined)
+      if (known.length === 0) return undefined
+      return { viewed: known.filter((file) => map[file.path] === "VIEWED").length, total: known.length }
     })
 
     let lastCommitsSeq = 0
@@ -1323,13 +1450,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [filesQuery, setFilesQuery] = createSignal("")
 
     // How much of the toolbar folds away, chosen from measured widths rather than fixed breakpoints: 1 moves the
-    // context controls into More, 2 also the view buttons, 3 also shortens the change-view picker to its counts.
-    // Widths of hidden groups are remembered from when they last showed.
+    // context controls into More, 2 also the view buttons, 3 also shortens the change-view picker to its counts and
+    // the viewed counter to "x/y". Widths of hidden groups are remembered from when they last showed.
     const [fold, setFold] = createSignal(0)
     const BAR_GAP = 6
-    const barWidths = { mode: 0, modeCompact: 0, branch: 0, context: 0, view: 0 }
+    const barWidths = { mode: 0, modeCompact: 0, viewed: 0, viewedCompact: 0, branch: 0, context: 0, view: 0 }
     let barEl: HTMLDivElement | undefined
     let modeEl: HTMLDivElement | undefined
+    let viewedEl: HTMLSpanElement | undefined
     let branchEl: HTMLSpanElement | undefined
     let contextEl: HTMLSpanElement | undefined
     let viewEl: HTMLSpanElement | undefined
@@ -1339,6 +1467,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (modeEl?.isConnected) {
         if (level < 3) barWidths.mode = modeEl.offsetWidth
         else barWidths.modeCompact = modeEl.offsetWidth
+      }
+      const viewedShown = !!viewedEl?.isConnected
+      if (viewedEl && viewedShown) {
+        if (level < 3) barWidths.viewed = viewedEl.offsetWidth
+        else barWidths.viewedCompact = viewedEl.offsetWidth
       }
       if (contextEl?.isConnected && level < 1) barWidths.context = contextEl.offsetWidth
       if (viewEl?.isConnected && level < 2) barWidths.view = viewEl.offsetWidth
@@ -1351,7 +1484,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       for (const child of barEl.children) {
         if (!(child instanceof HTMLElement) || child.offsetParent === null) continue
         items++
-        if (child === modeEl || child === branchEl || child === contextEl || child === viewEl) continue
+        if (child === modeEl || child === viewedEl || child === branchEl || child === contextEl || child === viewEl)
+          continue
         if (child.classList.contains("wcp-spacer")) continue
         fixed += child.offsetWidth
       }
@@ -1361,6 +1495,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         fixed +
         BAR_GAP * (shown + groups(next) - 1) +
         (next < 3 ? barWidths.mode : barWidths.modeCompact || barWidths.mode) +
+        (viewedShown ? (next < 3 ? barWidths.viewed : barWidths.viewedCompact || barWidths.viewed) : 0) +
         Math.min(barWidths.branch, BRANCH_MIN_WIDTH) +
         (next < 1 ? barWidths.context : 0) +
         (next < 2 ? barWidths.view : 0)
@@ -1546,6 +1681,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const refreshAll = () => {
       void load()
       void loadCommits()
+      void loadViewed(true)
       deps.changed()
     }
 
@@ -1709,6 +1845,28 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       </For>
     )
 
+    // The viewed checkbox for list rows: only for files GitHub lists for the PR, with a dot when a push un-marked it.
+    const ViewedBox = (boxProps: { path: string }) => (
+      <Show when={viewedState(boxProps.path)}>
+        {(state) => (
+          <>
+            <Checkbox
+              state={state() === "VIEWED" ? "all" : "none"}
+              label={ctx.t("changes.viewed")}
+              title={
+                viewedDisabledReason() ?? ctx.t(state() === "VIEWED" ? "changes.unmarkViewed" : "changes.markViewed")
+              }
+              disabled={!!viewedDisabledReason()}
+              onToggle={() => void toggleViewed(boxProps.path)}
+            />
+            <Show when={state() === "DISMISSED"}>
+              <span class="wcp-viewed-dot" title={ctx.t("changes.viewedChangedHint")} />
+            </Show>
+          </>
+        )}
+      </Show>
+    )
+
     function TreeRows(rowProps: { node: TreeNode; depth: number }) {
       return (
         <>
@@ -1761,7 +1919,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               return (
                 <div
                   class="wcp-row wcp-file"
-                  classList={{ "wcp-selected": selected() === file.path }}
+                  classList={{
+                    "wcp-selected": selected() === file.path,
+                    "wcp-file-viewed": viewedState(file.path) === "VIEWED",
+                  }}
                   style={{ "padding-left": `${8 + rowProps.depth * 12 + 14}px` }}
                   title={file.path}
                   onClick={() => reveal(file.path)}
@@ -1770,6 +1931,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   <Show when={!commitView()}>
                     <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
                   </Show>
+                  <ViewedBox path={file.path} />
                   <span class="wcp-badge" style={{ color: badge.color }}>
                     {badge.label}
                   </span>
@@ -1856,6 +2018,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                         <Show when={!commitView()}>
                           <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
                         </Show>
+                        <ViewedBox path={file.path} />
                         <span class="wcp-badge" style={{ color: badge.color }}>
                           {badge.label}
                         </span>
@@ -1924,7 +2087,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 {ctx.t("changes.commit.stageAll")}
               </button>
             </Show>
-            <span class="wcp-spacer" />
             <ui.Tooltip value={ctx.t("changes.commit.draftHint")}>
               <button
                 type="button"
@@ -2149,6 +2311,23 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 </span>
               )
             }}
+          </Show>
+          <Show when={viewedCount()}>
+            {(count) => (
+              <span
+                class="wcp-viewed-count"
+                ref={(element) => (viewedEl = element)}
+                data-compact={fold() >= 3 ? "" : undefined}
+                title={ctx.t("changes.viewedCountHint", { viewed: count().viewed, total: count().total })}
+              >
+                <span class="wcp-viewed-bar" aria-hidden="true">
+                  <i style={{ width: `${Math.round((count().viewed / count().total) * 100)}%` }} />
+                </span>
+                {fold() >= 3
+                  ? `${count().viewed}/${count().total}`
+                  : ctx.t("changes.viewedCount", { viewed: count().viewed, total: count().total })}
+              </span>
+            )}
           </Show>
           <Show when={fold() < 1}>
             <span class="wcp-context-slot" ref={(element) => (contextEl = element)}>
@@ -2514,7 +2693,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                           <div class="wcp-file" ref={(element) => sections.set(file.path, element)}>
                             <div
                               class="wcp-file-head"
-                              classList={{ "wcp-selected-head": selected() === file.path }}
+                              classList={{
+                                "wcp-selected-head": selected() === file.path,
+                                "wcp-file-viewed": viewedState(file.path) === "VIEWED",
+                              }}
                               onClick={() => setCollapsedFiles(file.path, !collapsedFiles[file.path])}
                             >
                               <ui.Icon
@@ -2566,8 +2748,32 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                               <Show when={counts().deleted}>
                                 <span class="wcp-deleted">−{counts().deleted}</span>
                               </Show>
+                              <Show when={viewedState(file.path) === "DISMISSED"}>
+                                <span class="wcp-viewed-changed" title={ctx.t("changes.viewedChangedHint")}>
+                                  {ctx.t("changes.viewedChanged")}
+                                </span>
+                              </Show>
                               <span class="wcp-spacer" />
                               <span class="wcp-head-actions" onClick={(event) => event.stopPropagation()}>
+                                <Show when={viewedState(file.path)}>
+                                  {(state) => (
+                                    <ui.Tooltip value={viewedDisabledReason() ?? ctx.t("changes.viewedHint")}>
+                                      <label
+                                        class="wcp-viewed"
+                                        data-on={state() === "VIEWED" ? "" : undefined}
+                                        data-disabled={viewedDisabledReason() ? "" : undefined}
+                                      >
+                                        <Checkbox
+                                          state={state() === "VIEWED" ? "all" : "none"}
+                                          label={ctx.t("changes.viewed")}
+                                          disabled={!!viewedDisabledReason()}
+                                          onToggle={() => void toggleViewed(file.path)}
+                                        />
+                                        <span class="wcp-viewed-label">{ctx.t("changes.viewed")}</span>
+                                      </label>
+                                    </ui.Tooltip>
+                                  )}
+                                </Show>
                                 <span class="wcp-explain-wrap" data-targeted={fileSelection() ? "" : undefined}>
                                   <ui.Button
                                     size="small"
@@ -2619,7 +2825,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 onExtendSelect={(index, all) => extendLineSelect(file.path, index, all)}
                                 onResetSelect={() => clearLineSelection(file.path)}
                                 onComment={(text) => sendSelection(file, text, true)}
-                                prComment={prCommentTarget}
+                                prComment={prCommentState}
                                 onPrComment={(text, position) => postPrComment(file, text, position)}
                                 onExplain={() => explain(file)}
                                 onAttach={() => sendSelection(file, "", false)}
@@ -2787,7 +2993,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     onResetSelect: () => void
     onComment: (text: string) => void
     /** The PR the lines can be commented on, when "all commits" matches its diff on GitHub. */
-    prComment: () => { number: number } | undefined
+    prComment: () => { number: number; reason?: string } | undefined
     onPrComment: (text: string, position: PrCommentPosition) => Promise<boolean>
     onExplain: () => void
     onAttach: () => void
@@ -3554,7 +3760,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       }
       const canPartial = changedIndices.size > 0 && (!!caps.stage || caps.discard)
       // Worked out from this diff alone (no GitHub request): undefined when GitHub wouldn't take these lines.
-      const prPosition = props.prComment() && !props.ignoreWhitespace ? prCommentPosition(all, from, to) : undefined
+      const prState = props.prComment()
+      const prPosition = prState && !prState.reason ? prCommentPosition(all, from, to) : undefined
       // Stays a GitHub composer even if the PR stops matching meanwhile; posting is then disabled rather than the text
       // going to the agent instead.
       const toPr = () => composeFor() === "pr"
@@ -3599,9 +3806,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   {(pr) => (
                     <ui.Tooltip
                       value={
-                        prPosition
+                        pr().reason ??
+                        (prPosition
                           ? ctx.t("changes.prCommentHint", { number: pr().number })
-                          : ctx.t("changes.prCommentOutside")
+                          : ctx.t("changes.prCommentOutside"))
                       }
                     >
                       {/* A disabled button gets no pointer events, so the wrapper keeps the tooltip explaining why. */}

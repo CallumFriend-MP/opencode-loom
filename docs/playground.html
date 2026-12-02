@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Content lab · Loom for OpenCode</title>
+    <link rel="stylesheet" href="playground.css" />
+    <script src="content-drafts.js" defer></script>
+    <script src="playground.js" defer></script>
+  </head>
+  <body>
+    <header class="mast">
+      <a class="wordmark" href="index.html" aria-label="Loom website">
+        <svg viewBox="0 0 24 24" width="23" height="23" fill="none" aria-hidden="true">
+          <path d="M5 2v20M12 2v20M19 2v20M2 5h20M2 12h20M2 19h20" stroke="currentColor" stroke-width="2.6" /></svg
+        >Loom
+      </a>
+      <span class="slash">/</span>
+      <h1>Content lab</h1>
+      <button id="review" disabled>Review choices <span id="count">0</span></button>
+      <a class="site-link" href="index.html">Open site ↗</a>
+    </header>
+    <main>
+      <aside id="inspector" aria-label="Editorial choices">
+        <fieldset id="editor" disabled>
+          <label class="eyebrow" for="block">Editing block</label>
+          <div class="block-picker">
+            <select id="block">
+              <option>Loading blocks…</option>
+            </select>
+            <button id="previous" aria-label="Previous block">←</button>
+            <button id="next" aria-label="Next block">→</button>
+          </div>
+          <fieldset class="part">
+            <legend>01 / Content focus</legend>
+            <p class="hint">Which bit of the plugin are we talking about?</p>
+            <div id="angles"></div>
+          </fieldset>
+          <fieldset class="part" id="wordings">
+            <legend>02 / Copy</legend>
+            <template id="wording-option">
+              <label class="draft"
+                ><input type="radio" name="copy" /><span><small></small><b></b><span class="body-copy"></span></span
+              ></label>
+            </template>
+          </fieldset>
+          <div class="part">
+            <label class="eyebrow" for="format">03 / Block format</label>
+            <select id="format">
+              <option value="original">Full block</option>
+              <option value="guide">Guided walkthrough</option>
+              <option value="case">Worked example</option>
+            </select>
+            <p class="hint" id="format-note"></p>
+          </div>
+          <button class="reset" id="reset">Reset this block</button>
+        </fieldset>
+      </aside>
+      <section class="workspace" aria-label="Live preview">
+        <div class="tools">
+          <button id="toggle-inspector" aria-controls="inspector" aria-expanded="true">☰ Editor</button>
+          <div class="seg" role="group" aria-label="Preview surface">
+            <button id="site" aria-pressed="true">Website</button
+            ><button id="deck" aria-pressed="false">Presentation</button>
+          </div>
+          <select id="device" aria-label="Preview width">
+            <option value="fit">Fit width</option>
+            <option value="phone">Phone · 390px</option>
+          </select>
+        </div>
+        <div class="canvas"><iframe id="preview" title="Live website and presentation" allowfullscreen></iframe></div>
+      </section>
+    </main>
+    <dialog id="review-dialog" aria-labelledby="review-title">
+      <form method="dialog">
+        <h2 id="review-title">Editorial brief</h2>
+        <button aria-label="Close brief">Close</button>
+      </form>
+      <p>The URL restores this draft. Copy the brief to hand off the selected wording and blocks.</p>
+      <textarea id="brief" readonly aria-label="Selected content and copy"></textarea>
+      <button id="copy-brief">Copy brief</button><span id="copy-status" role="status"></span>
+    </dialog>
+    <noscript>The content lab needs JavaScript. <a href="index.html">Open the website</a>.</noscript>
+  </body>
+</html>

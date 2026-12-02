@@ -4,6 +4,8 @@ export type GitState = {
   directory: string
   /** The checked-out branch; absent when HEAD is detached. */
   branch?: string
+  /** The commit checked out; absent before the first commit. */
+  head?: string
   /** Commits on the upstream branch that are not local; absent without an upstream. */
   behind?: number
   /** Local commits that are not on the upstream branch; absent without an upstream. */
@@ -92,6 +94,8 @@ export type BranchPullRequest = {
   title: string
   url: string
   state: "draft" | "open" | "merged"
+  /** GraphQL node id, for marking files as viewed. */
+  id?: string
   /** The PR's latest commit on GitHub. */
   headSha?: string
   /** The latest commit of the base branch on GitHub; GitHub's PR diff starts where the PR left it. */
@@ -218,6 +222,20 @@ export type PullRequestDetails = {
     viewerIsAuthor: boolean
     /** The `gh` user's latest review state (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING), or empty. */
     viewerReview: string
+    /** The PR's description as Markdown; empty when it has none. */
+    description: string
+    /** The PR's latest commit on GitHub. */
+    headSha: string
+    /** The head branch lives in a fork. */
+    fork?: boolean
+    /** What merging allows: the viewer's permission, the repo's merge methods and settings, and a merge queue. */
+    merge?: {
+      canMerge: boolean
+      methods: ("merge" | "squash" | "rebase")[]
+      defaultMethod: string
+      deleteBranch: boolean
+      queue: boolean
+    }
     checks: string
     checkItems: PrCheck[]
     reviewers: PrReviewer[]
@@ -327,6 +345,7 @@ export const Loom = Rpc.define({
               properties: {
                 directory: { type: "string" },
                 branch: { type: "string" },
+                head: { type: "string" },
                 behind: { type: "number" },
                 ahead: { type: "number" },
                 changes: { type: "number" },
@@ -578,6 +597,63 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
     },
+    githubMergePullRequest: {
+      input: {
+        type: "object",
+        properties: {
+          repo: { type: "string" },
+          number: { type: "number" },
+          sha: { type: "string" },
+          method: { type: "string", enum: ["merge", "squash", "rebase"] },
+          title: { type: "string" },
+          message: { type: "string" },
+          branch: { type: "string" },
+          deleteBranch: { type: "boolean" },
+        },
+        required: ["repo", "number", "sha", "method"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubViewedFiles: {
+      input: {
+        type: "object",
+        properties: { repo: { type: "string" }, number: { type: "number" } },
+        required: ["repo", "number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          output: { type: "string" },
+          files: {
+            type: "object",
+            additionalProperties: { type: "string", enum: ["VIEWED", "UNVIEWED", "DISMISSED"] },
+          },
+        },
+        required: ["ok", "output", "files"],
+        additionalProperties: false,
+      },
+    },
+    githubSetViewed: {
+      input: {
+        type: "object",
+        properties: { prId: { type: "string" }, path: { type: "string" }, viewed: { type: "boolean" } },
+        required: ["prId", "path", "viewed"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubRequestChanges: {
+      input: {
+        type: "object",
+        properties: { repo: { type: "string" }, number: { type: "number" }, body: { type: "string" } },
+        required: ["repo", "number", "body"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
     githubApprovePullRequest: {
       input: {
         type: "object",
@@ -654,6 +730,7 @@ export const Loom = Rpc.define({
                 url: { type: "string" },
                 base: { type: "string" },
                 state: { type: "string", enum: ["draft", "open", "merged"] },
+                id: { type: "string" },
                 headSha: { type: "string" },
                 baseSha: { type: "string" },
                 review: { type: "string" },
