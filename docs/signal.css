@@ -313,9 +313,6 @@ body > .wrap:has(> .nav) {
   color: var(--g1);
   border-color: var(--ink);
 }
-.changes-gallery {
-  margin-top: 32px;
-}
 .changes-excerpt {
   width: min(100%, 860px);
   margin-inline: auto;
@@ -1001,9 +998,6 @@ body > .wrap:has(> .nav) {
 }
 .site-slide .ps-head h2 {
   max-width: none;
-}
-.site-slide .changes-gallery {
-  margin-top: 0;
 }
 #install {
   padding-bottom: var(--chapter-gap);
