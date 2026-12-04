@@ -17,7 +17,7 @@ const renderEditorialBlock = (() => {
     return el
   }
   return function render(block, override, fit) {
-    const draft = override ?? published[block.id]
+    const draft = override ?? published[block.dataset.slideId || block.id]
     const stored = originals.get(block)
     if (draft === stored?.active) return
     const { heading, lead } = editorialCopyNodes(block)
@@ -87,7 +87,8 @@ window.initContentPreview = function ({ slides, go, fit }) {
     const { heading, lead } = editorialCopyNodes(block)
     return {
       id: block.id,
-      name: block.querySelector(".sec-num")?.textContent.replace(/^\[\d+\]\s*/, "") || "Opening",
+      sourceId: block.dataset.slideId,
+      name: block.getAttribute("aria-label") || block.querySelector(".sec-num").textContent.trim(),
       title: heading.children.length
         ? Array.from(heading.children, (el) => el.textContent).join("|")
         : heading.textContent,

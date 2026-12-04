@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Loom for OpenCode — every chat has a cwd</title>
+    <title>Loom for OpenCode — Start with a prompt. Finish with a reviewed change.</title>
     <meta
       name="description"
-      content="Group OpenCode Desktop chats by git worktree. See the branch behind “fix the tests,” the agent waiting for an answer and the diff that needs a second pair of eyes."
+      content="Start with a prompt. Finish with a reviewed change. See which PR needs you, read the diff, and leave your review in the same window."
     />
     <meta name="color-scheme" content="dark" />
     <style>
@@ -290,8 +290,6 @@
         max-width: 24ch;
       }
       .sec-head {
-        border-top: 1px solid var(--g5);
-        padding-top: 28px;
         display: grid;
         grid-template-columns: 220px minmax(0, 1fr);
         gap: 32px;
@@ -520,6 +518,9 @@
       .step p {
         margin: 0 0 16px;
         font-size: 15.5px;
+      }
+      .step .code + p {
+        margin-top: 16px;
       }
       .code {
         position: relative;
@@ -3332,9 +3333,6 @@
       .ps-fit [data-present] {
         margin-top: 0 !important;
       }
-      .ps [data-site-only] {
-        display: none;
-      }
       .ps-fit > [data-present] + [data-present] {
         margin-top: 20px !important;
       }
@@ -3860,14 +3858,7 @@
           <summary>
             Chapters <svg class="ic"><use href="#i-chev-down" /></svg>
           </summary>
-          <nav aria-label="Sections">
-            <a href="#sidebar"><span>[1]</span> Sidebar</a>
-            <a href="#settings"><span>[2]</span> Settings</a>
-            <a href="#changes"><span>[3]</span> Changes</a>
-            <a href="#prs"><span>[4]</span> PRs</a>
-            <a href="#keyboard"><span>[5]</span> Keyboard</a>
-            <a href="#install"><span>[6]</span> Install</a>
-          </nav>
+          <nav aria-label="Sections"><a href="#install">Installation</a></nav>
         </details>
         <button type="button" class="nav-present" data-present-open>
           <svg class="ic"><use href="#i-play" /></svg>Present
@@ -3879,910 +3870,598 @@
     </div>
 
     <main id="top">
-      <section id="intro" class="ed-intro wrap" aria-label="Introduction" tabindex="-1">
-        <div class="ed-spread">
-          <div class="ed-copy">
-            <p class="ed-kicker"><i></i> Plugin for OpenCode Desktop</p>
-            <h1 class="ed-title"><span>Every chat</span> <em>has a cwd.</em></h1>
-            <p class="ed-lede">
-              “Fix the tests” is a perfectly good session name until you have three of them. Loom groups your OpenCode
-              chats by git worktree, with the branch, diff and pull request right there.
-            </p>
-            <div class="ed-actions">
-              <a class="ed-primary" href="#sidebar"
-                >Try the sidebar <svg class="ic"><use href="#i-arrow" /></svg
-              ></a>
-              <button data-present-open>
-                <svg class="ic"><use href="#i-play" /></svg>Take the tour
-              </button>
-            </div>
+      <div id="tour-parts" hidden>
+        <ul class="ps-questions" data-present="questions">
+          <li><span aria-hidden="true">?</span>Which worktree is this session in?</li>
+          <li><span aria-hidden="true">?</span>What branch is it on, and is there a PR?</li>
+          <li><span aria-hidden="true">?</span>Is anything waiting to pull or push?</li>
+          <li><span aria-hidden="true">?</span>What did the agent change?</li>
+        </ul>
+        <div class="app win sidebar-specimen" data-present="status-sidebar" style="justify-self: center"></div>
+        <img id="hero-figure" data-present="weave" src="session-weave.svg" width="530" height="224" alt="" />
+        <div class="app oc-flat sidebar-specimen" data-present="default-sidebar" style="padding: 10px 6px">
+          <div class="b">
+            <svg class="ic"><use href="#i-sessions" /></svg>Home
           </div>
-          <img id="hero-figure" data-present="weave" src="session-weave.svg" width="530" height="224" alt="" />
+          <div class="b">
+            <svg class="ic"><use href="#i-search" /></svg>Search sessions
+          </div>
+          <div class="b">
+            <svg class="ic"><use href="#i-clock" /></svg>Automations
+          </div>
+          <div class="b">
+            <svg class="ic"><use href="#i-new" /></svg>New session
+          </div>
+          <div class="gap-sm"></div>
+          <div class="r on"><span class="av c">C</span><span>Partial refunds</span></div>
+          <div class="r"><span class="av c">C</span><span>Webhook retries</span></div>
+          <div class="r"><span class="av c">C</span><span>Round sub-cent deltas</span></div>
+          <div class="r">
+            <span class="av d"
+              ><svg class="ic"><use href="#i-edit" /></svg></span
+            ><span>Session</span>
+          </div>
+          <div class="r"><span class="av c">C</span><span>Flaky ledger test</span></div>
+          <div class="r"><span class="av w">W</span><span>Semantic surface tokens</span></div>
+          <div class="r">
+            <span class="av d"
+              ><svg class="ic"><use href="#i-edit" /></svg></span
+            ><span>Session</span>
+          </div>
+          <div class="r"><span class="av c">C</span><span>Refund state machine spec</span></div>
+          <div class="r"><span class="av c">C</span><span>Backport refund fix to 2.4</span></div>
+          <div class="r">
+            <span class="av d"
+              ><svg class="ic"><use href="#i-edit" /></svg></span
+            ><span>Session</span>
+          </div>
+          <div class="r"><span class="av w">W</span><span>Release checklist</span></div>
         </div>
-        <nav class="ed-index" aria-label="Featured demos">
-          <a href="#sidebar"
-            ><span>01 / Organize</span><b>Worktree sidebar</b><svg class="ic"><use href="#i-arrow" /></svg
-          ></a>
-          <a href="#changes"
-            ><span>03 / Inspect</span><b>Git changes</b><svg class="ic"><use href="#i-arrow" /></svg
-          ></a>
-          <a href="#prs"
-            ><span>04 / Review</span><b>Pull requests</b><svg class="ic"><use href="#i-arrow" /></svg
-          ></a>
-        </nav>
-      </section>
-      <!-- ============ 01 SIDEBAR ============ -->
-      <section class="sec sec-first" id="sidebar">
-        <div class="wrap">
-          <div class="sec-head">
-            <div class="sec-num"><b>[01]</b> Sidebar</div>
-            <div>
-              <h2>Fold the folder. Keep the checklist.</h2>
-              <p class="lede">
-                Right-click a session, pick Pin globally, then fold its old folder. Look above the worktrees for the
-                pinned row.
-              </p>
-            </div>
+        <div class="ps-legend" data-present="legend" aria-label="Status markers">
+          <div>
+            <span class="sym app" style="color: #f2cf76; background: #161616"
+              ><svg class="ic"><use href="#i-attn" /></svg></span
+            ><span><b>Waiting</b>A permission request or a question from the session or one of its subagents.</span>
           </div>
-
-          <div class="cmp-example">
-            <p class="try">Search for “refund” or click a session mark in Loom’s activity strip.</p>
-            <div class="cmp">
-              <div>
-                <div class="cmp-h"><b>OpenCode default</b><span>One list</span></div>
-                <div class="app oc-flat sidebar-specimen" data-present="default-sidebar" style="padding: 10px 6px">
-                  <div class="b">
-                    <svg class="ic"><use href="#i-sessions" /></svg>Home
-                  </div>
-                  <div class="b">
-                    <svg class="ic"><use href="#i-search" /></svg>Search sessions
-                  </div>
-                  <div class="b">
-                    <svg class="ic"><use href="#i-clock" /></svg>Automations
-                  </div>
-                  <div class="b">
-                    <svg class="ic"><use href="#i-new" /></svg>New session
-                  </div>
-                  <div class="gap-sm"></div>
-                  <div class="r on"><span class="av c">C</span><span>Partial refunds</span></div>
-                  <div class="r"><span class="av c">C</span><span>Webhook retries</span></div>
-                  <div class="r"><span class="av c">C</span><span>Round sub-cent deltas</span></div>
-                  <div class="r">
-                    <span class="av d"
-                      ><svg class="ic"><use href="#i-edit" /></svg></span
-                    ><span>Session</span>
-                  </div>
-                  <div class="r"><span class="av c">C</span><span>Flaky ledger test</span></div>
-                  <div class="r"><span class="av w">W</span><span>Semantic surface tokens</span></div>
-                  <div class="r">
-                    <span class="av d"
-                      ><svg class="ic"><use href="#i-edit" /></svg></span
-                    ><span>Session</span>
-                  </div>
-                  <div class="r"><span class="av c">C</span><span>Refund state machine spec</span></div>
-                  <div class="r"><span class="av c">C</span><span>Backport refund fix to 2.4</span></div>
-                  <div class="r">
-                    <span class="av d"
-                      ><svg class="ic"><use href="#i-edit" /></svg></span
-                    ><span>Session</span>
-                  </div>
-                  <div class="r"><span class="av w">W</span><span>Release checklist</span></div>
+          <div>
+            <span class="sym app" style="background: #161616"><span class="spin"></span></span
+            ><span><b>Running</b>Shown with the run time, counted through subagent handoffs and queued prompts.</span>
+          </div>
+          <div>
+            <span class="sym app" style="background: #161616"
+              ><span class="udot wts-dot wts-dot-unread" style="margin: 0"></span></span
+            ><span
+              ><b>Unread</b>A run finished and nobody has opened it yet. You can also mark a session unread
+              yourself.</span
+            >
+          </div>
+          <div>
+            <span class="sym app" style="background: #161616"
+              ><svg class="ic"><use href="#i-folder" /></svg></span
+            ><span><b>Collapsed folder</b>Shows its most urgent marker, waiting first, then running, then unread.</span>
+          </div>
+        </div>
+        <div class="stage" data-present="settings">
+          <div class="example-tools">
+            <span>Sidebar preview + selected settings</span>
+          </div>
+          <div class="app win setwin">
+            <div class="tbar">
+              <div class="lights"><i></i><i></i><i></i></div>
+              <span class="crumb">Settings / <b>Loom</b></span>
+            </div>
+            <div class="wbody">
+              <aside class="set-side" id="set-tree" aria-label="Sidebar preview"></aside>
+              <div class="set" id="set-panel">
+                <div class="set-h">
+                  <svg class="ic"><use href="#i-sessions" /></svg>Loom
                 </div>
-                <p class="cmp-foot">
-                  C tells you the repo. Which chat is the backport, and which is on the feature branch?
-                </p>
+                <div class="set-sec-t"><span>Left sidebar</span></div>
+                <div class="set-card">
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-marquee">Scroll long names on hover</b
+                      ><span
+                        >A cut-off folder, branch or session name scrolls to show the rest. When off, hovering shows the
+                        full name as a tooltip.</span
+                      >
+                    </div>
+                    <button
+                      type="button"
+                      class="tog"
+                      role="switch"
+                      data-set="marquee"
+                      aria-labelledby="l-marquee"
+                    ></button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-layout">Session list</b
+                      ><span
+                        >Group sessions under their folders, or list every session in one list, most recent first, with
+                        its folder name at the end of the row. Applies to the left sidebar and the pop-up's All
+                        tab.</span
+                      >
+                    </div>
+                    <select class="asel" data-set="layout" aria-labelledby="l-layout">
+                      <option value="folders">Grouped by folder</option>
+                      <option value="sessions">All sessions, most recent first</option>
+                    </select>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-branch">Show branch under folders</b
+                      ><span>The folder's current git branch, under its name.</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="tog"
+                      role="switch"
+                      data-set="branch"
+                      aria-labelledby="l-branch"
+                    ></button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-counts">Show git counts under folders</b
+                      ><span
+                        >Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch.
+                        Clicking one runs Pull…, Push… or Changes….</span
+                      >
+                    </div>
+                    <button
+                      type="button"
+                      class="tog"
+                      role="switch"
+                      data-set="counts"
+                      aria-labelledby="l-counts"
+                    ></button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-time">Show last activity time</b
+                      ><span>How long ago each session last ran, in the left sidebar. Always shown in the pop-up.</span>
+                    </div>
+                    <button type="button" class="tog" role="switch" data-set="time" aria-labelledby="l-time"></button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-strip">Show activity strip</b
+                      ><span
+                        >A line under the left sidebar's search with sessions waiting for you, running and unread, and
+                        the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups list
+                        just those sessions when clicked.</span
+                      >
+                    </div>
+                    <button type="button" class="tog" role="switch" data-set="strip" aria-labelledby="l-strip"></button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-size">Folder name size</b
+                      ><span>Text size for folder names in the left sidebar and the pop-up's All tab.</span>
+                    </div>
+                    <select class="asel" data-set="size" aria-labelledby="l-size"></select>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-order">Folder order</b
+                      ><span
+                        >How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the
+                        folder whose session last worked first.</span
+                      >
+                    </div>
+                    <select class="asel" data-set="order" aria-labelledby="l-order">
+                      <option value="name">Alphabetical</option>
+                      <option value="recent">Most recent activity first</option>
+                    </select>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-per">Sessions per folder</b
+                      ><span
+                        >How many sessions each folder lists before Show more, which then adds the same number again.
+                        Also applies to the pop-up's All tab.</span
+                      >
+                    </div>
+                    <select class="asel" data-set="per" aria-labelledby="l-per">
+                      <option>3</option>
+                      <option>5</option>
+                      <option>10</option>
+                      <option>20</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="set-sec-t">Git</div>
+                <div class="set-card">
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-open">Open folder in</b
+                      ><span
+                        >Choose an editor for the folder menu and file buttons in Changes and PR threads. A terminal
+                        opens the folder only.</span
+                      >
+                    </div>
+                    <select class="asel" data-set="openIn" aria-labelledby="l-open"></select>
+                  </div>
+                </div>
+                <div class="set-sec-t">Agent prompts</div>
+                <div class="set-card" id="prompt-sample">
+                  <div class="set-row">
+                    <div class="lab"><b>Fix CI</b><span>Pull request › Checks › Fix CI.</span></div>
+                    <span class="wts-prompt-badge" data-customized hidden>Customized</span
+                    ><button
+                      class="host-button"
+                      data-component="button-v2"
+                      data-size="small"
+                      data-variant="ghost"
+                      data-reset
+                      hidden
+                    >
+                      Reset</button
+                    ><button
+                      class="host-button"
+                      data-component="button-v2"
+                      data-size="small"
+                      data-variant="ghost"
+                      data-edit
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div>
-                <div class="cmp-h"><b>With Loom</b><span>By worktree</span></div>
-                <div class="app sidebar-specimen" id="cmp-tree" role="region" aria-label="Loom sidebar demo"></div>
-                <p class="cmp-foot">
-                  Each folder names the branch. The amber mark points to the chat waiting for you.
-                  <a href="sidebar-playground.html">Try the sidebar playground</a>.
-                </p>
-              </div>
-            </div>
-          </div>
-          <div class="cols4">
-            <div>
-              <h3>See which agent needs you</h3>
-              <p>
-                An amber mark means a session is waiting for a permission or an answer. A spinner shows a run in
-                progress and how long it has taken. A dot means the agent finished and you haven't looked yet.
-              </p>
-            </div>
-            <div>
-              <h3>Click the counts</h3>
-              <p>
-                ↓ pulls, ↑ pushes and ✱ opens that worktree's changes. Loom runs plain <code>git pull</code> and
-                <code>git push</code>, so your own git config applies.
-              </p>
-            </div>
-            <div>
-              <h3>Pin in two places</h3>
-              <p>
-                Pin a session inside its folder or above all folders. Look for the pin in the folder-icon column; the
-                title stays aligned with the folder names.
-              </p>
-            </div>
-            <div>
-              <h3>See the PR at a glance</h3>
-              <p>
-                A PR icon appears before the branch, grey for a draft, green when open and purple once merged. A corner
-                dot on an open PR shows whether it's ready to merge (green), needs attention (red) or is waiting on
-                checks (amber); hover for the details, click to open that pull request beside the session.
-              </p>
-            </div>
-          </div>
-
-          <div class="legend" data-present="legend" aria-label="Status markers">
-            <div>
-              <span class="sym app" style="color: #f2cf76; background: #161616"
-                ><svg class="ic"><use href="#i-attn" /></svg></span
-              ><span><b>Waiting</b>A permission request or a question from the session or one of its subagents.</span>
-            </div>
-            <div>
-              <span class="sym app" style="background: #161616"><span class="spin"></span></span
-              ><span><b>Running</b>Shown with the run time, counted through subagent handoffs and queued prompts.</span>
-            </div>
-            <div>
-              <span class="sym app" style="background: #161616"
-                ><span class="udot wts-dot wts-dot-unread" style="margin: 0"></span></span
-              ><span
-                ><b>Unread</b>A run finished and nobody has opened it yet. You can also mark a session unread
-                yourself.</span
-              >
-            </div>
-            <div>
-              <span class="sym app" style="background: #161616"
-                ><svg class="ic"><use href="#i-folder" /></svg></span
-              ><span
-                ><b>Collapsed folder</b>Shows its most urgent marker, waiting first, then running, then unread.</span
-              >
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- ============ 02 SETTINGS ============ -->
-      <section class="sec" id="settings">
-        <div class="wrap">
-          <div class="sec-head">
-            <div class="sec-num"><b>[02]</b> Settings</div>
-            <div>
-              <h2>Same sessions, different sort.</h2>
-              <p class="lede">
-                Switch to the flat list and Loom orders chats by last activity. The worktree moves from the heading to
-                the end of each row.
+        <div class="keylist" data-present="keys" aria-label="Try a Sessions lookup">
+          <button type="button" data-pop-example="pr"><b>Find the checkout for a PR</b><kbd>#481</kbd></button>
+          <button type="button" data-pop-example="active"><b>Put waiting agents first</b><kbd>Active</kbd></button>
+          <button type="button" data-pop-example="alias">
+            <b>Start a session with a model alias</b><kbd>New</kbd>
+          </button>
+        </div>
+        <div class="stage center" data-present="pop" style="padding: 40px 28px">
+          <div
+            class="app pop wts-dialog"
+            id="pop"
+            tabindex="0"
+            aria-label="Sessions pop-up demo. Use Tab, arrow keys, Enter and Escape."
+          ></div>
+        </div>
+        <div
+          class="rflow"
+          id="review-flow"
+          data-present="review-flow"
+          role="group"
+          aria-label="Reviewing a pull request"
+        >
+          <ol class="rflow-steps">
+            <li>
+              <div class="journey-scene" data-scene="link"></div>
+              <h3><span class="rflow-n">1</span>Copy the link</h3>
+              <p>From chat, email or anywhere else. No browser tab needed.</p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="pr-search"></div>
+              <h3><span class="rflow-n">2</span>Run Review pull request</h3>
+              <p>
+                The command fills in the copied link. You can also paste it into Sessions → PRs.
+                <button type="button" class="rflow-link" data-try-pr-link>Try the sample link →</button>
               </p>
-            </div>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="worktree"></div>
+              <h3><span class="rflow-n">3</span>Check it out, even mid-task</h3>
+              <p>
+                Keep the edits on main. Choose your usual review worktree or create one. If a worktree already has the
+                PR branch, Loom offers it first.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="description"></div>
+              <h3><span class="rflow-n">4</span>Read what it’s about</h3>
+              <p>
+                The PR panel opens beside a new session with tabs for threads, conversation, checks and the description.
+                Changes shows all its commits.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="pr-comment"></div>
+              <h3><span class="rflow-n">5</span>Ask the agent, then comment</h3>
+              <p>
+                Select lines: <strong>Ask agent</strong> keeps the question in your session,
+                <strong>Comment on PR</strong> posts it to GitHub. Tick <strong>Viewed</strong> on each file as you go.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="author-push"></div>
+              <h3><span class="rflow-n">6</span>Go back and forth</h3>
+              <p>
+                Replies arrive with a <strong>New</strong> mark. When the author pushes, the panel says so and
+                <strong>Pull</strong> brings the fix in.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="approval"></div>
+              <h3><span class="rflow-n">7</span>Approve, or request changes</h3>
+              <p>
+                Approve asks for confirmation. Request changes opens an editor where you explain what needs to change
+                before submitting the review.
+              </p>
+            </li>
+          </ol>
+          <p class="rflow-note">
+            Sign in once with <code>gh auth login</code>. The rest of this review can stay in OpenCode.
+          </p>
+        </div>
+        <div class="rflow" id="author-flow" data-present="author-flow" role="group" aria-label="Responding to a review">
+          <ol class="rflow-steps">
+            <li>
+              <div class="journey-scene" data-scene="mine"></div>
+              <h3><span class="rflow-n">1</span>See that it needs you</h3>
+              <p>
+                The checks pass. The reviewer still wants changes, so #481 gets a red dot on its folder and counts
+                toward the red badge on <strong>PRs</strong>.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="own-pr"></div>
+              <h3><span class="rflow-n">2</span>Open it beside its session</h3>
+              <p>
+                ↵ opens the PR panel in the folder that has the branch, right in the current session if you’re already
+                there. What’s holding it up sits under the header, each with its fix.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="thread"></div>
+              <h3><span class="rflow-n">3</span>Not sure? Ask first</h3>
+              <p>
+                <strong>Ask</strong> sends the thread to your session for a second opinion without editing code.
+                <button type="button" class="rflow-link" data-try-refunds>Try #481 →</button>
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="fix"></div>
+              <h3><span class="rflow-n">4</span>Agree? Fix it</h3>
+              <p>
+                <strong>Fix</strong> (or <strong>Fix all</strong>) has the agent make the change, run the checks, push,
+                reply on the thread and resolve it.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="reply"></div>
+              <h3><span class="rflow-n">5</span>Or answer it yourself</h3>
+              <p>
+                <strong>Reply</strong> or <strong>Reply &amp; resolve</strong> when the answer is “no” or just “yep”. It
+                posts to GitHub as you. Nothing to add? <strong>Resolve</strong> sits right next to
+                <strong>Reply</strong>.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="checks"></div>
+              <h3><span class="rflow-n">6</span>Clear the rest</h3>
+              <p>
+                <strong>Fix CI</strong> and <strong>Fix conflicts</strong> hand failures to the agent. In the live #481
+                review, refresh and open <strong>Conversation</strong>: the coverage bot edited its report to add a
+                warning.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="merge"></div>
+              <h3><span class="rflow-n">7</span>Approved? Merge it</h3>
+              <p>
+                With approval and passing required checks, Merge lets you choose a method, edit the title, and
+                optionally delete the remote branch.
+                <button class="rflow-link" data-try-merge>Try the merge dialog →</button>
+                <span data-merge-result role="status"></span>
+              </p>
+            </li>
+          </ol>
+          <p class="rflow-note">
+            The instructions behind Ask, Fix, Fix CI and Fix conflicts are yours to edit in
+            <strong>Settings › Loom › Agent prompts</strong>. Untouched prompts get better defaults with each update,
+            and an edited one says when its default has moved on.
+          </p>
+        </div>
+        <div class="rflow" id="ticket-flow" data-present="ticket-flow" role="group" aria-label="Working on a ticket">
+          <ol class="rflow-steps">
+            <li>
+              <div class="journey-scene" data-scene="ticket"></div>
+              <h3><span class="rflow-n">1</span>Pick up the ticket</h3>
+              <p>Copy its ID or link from your tracker.</p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="alias"></div>
+              <h3><span class="rflow-n">2</span>Start a session where it belongs</h3>
+              <p>
+                Open Sessions with <kbd>Shift+Tab</kbd> (or <kbd data-keys="mod shift E">⌘⇧E</kbd> for compatibility).
+                Choose <strong>New</strong>, the ticket’s worktree, and a model alias such as <strong>Coding</strong>.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="instruction"></div>
+              <h3><span class="rflow-n">3</span>Hand it the ticket</h3>
+              <p>
+                Paste the ID into the session. With a tracker connected to OpenCode (for example Linear’s MCP server),
+                the agent reads the ticket itself.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="sidebar"></div>
+              <h3><span class="rflow-n">4</span>Do something else meanwhile</h3>
+              <p>
+                The sidebar shows it running, a <strong>!</strong> when it needs your permission or an answer, and a dot
+                when it’s done. The pop-up’s <strong>Active</strong> tab lists just those.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="patch"></div>
+              <h3><span class="rflow-n">5</span>Read what it changed</h3>
+              <p>
+                Click <strong>✱4</strong> on the folder for Git changes: every file, unified or split, with moved code
+                and the enclosing function marked.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="ask"></div>
+              <h3><span class="rflow-n">6</span>Ask why, on the exact lines</h3>
+              <p>
+                Select gutter lines for <strong>Explain</strong> or ask your own question.
+                <button type="button" class="rflow-link" data-try-lines>Try the live diff →</button>
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="stage"></div>
+              <h3><span class="rflow-n">7</span>Steer, keep, throw away</h3>
+              <p>
+                The agent revises in the same session. Stage the hunks or lines you’re happy with, discard leftovers
+                like a stray log.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="commit"></div>
+              <h3><span class="rflow-n">8</span>Commit and push</h3>
+              <p>
+                <strong>Draft</strong> writes a message in the repo’s style; edit it, then
+                <strong>Commit &amp; Push</strong>.
+              </p>
+            </li>
+            <li>
+              <div class="journey-scene" data-scene="draft"></div>
+              <h3><span class="rflow-n">9</span>Open the pull request</h3>
+              <p>
+                Ask the agent to open it. When it runs <code>gh pr create</code>, the side panel opens on it in a
+                <strong>#486</strong> tab (or a pill above the message box offers it, if you prefer).
+              </p>
+            </li>
+          </ol>
+          <p class="rflow-note">
+            Reading the ticket and opening the PR are the agent’s jobs, through your OpenCode tools; Loom keeps the
+            session, the diff and the PR side by side.
+          </p>
+        </div>
+        <div class="changes-gallery" id="diff-workspace" data-present="changes">
+          <div class="demo-picker" id="changes-picker" role="group" aria-label="Choose a live Git changes demo">
+            <button type="button" aria-controls="diff-words" aria-pressed="false">Spot the real change</button>
+            <button type="button" aria-controls="diff-move" aria-pressed="false">Follow moved code</button>
+            <button type="button" aria-controls="diff-ask" aria-pressed="true">Ask about lines</button>
+            <button type="button" aria-controls="diff-context" aria-pressed="false">Adjust diff context</button>
+            <button type="button" aria-controls="diff-scope" aria-pressed="false">Find the enclosing function</button>
+            <button type="button" aria-controls="diff-minimap" aria-pressed="false">Jump through a long diff</button>
+            <button type="button" aria-controls="diff-files" aria-pressed="false">Stage file by file</button>
+            <button type="button" aria-controls="diff-compare" aria-pressed="false">Compare commits</button>
           </div>
-
-          <div style="margin-top: 56px">
+          <div id="diff-compare" hidden>
             <p class="try">
-              Edit the Fix CI prompt, or click the running group in the sidebar to see which sessions it counts.
+              The code commit adds a fallback for the merchant cap. In the view menu, choose Commits → Document refund
+              limits to read the docs commit instead.
             </p>
-            <div class="stage" data-present="settings">
-              <div class="example-tools">
-                <span>Sidebar preview + selected settings</span
-                ><button data-prompt-shortcut data-site-only>Edit Fix CI prompt</button>
+          </div>
+          <div id="diff-context" hidden>
+            <p class="try">
+              Why does this test expect 3,000? Use More context to reveal the merchant cap, Less context to narrow the
+              diff, or Show all unmodified lines to read the whole test. In a narrow panel, use More options.
+            </p>
+          </div>
+          <div id="diff-words" hidden>
+            <p class="try">
+              The refund check was reindented. Turn on <strong>Ignore whitespace</strong> in More options. Which amount
+              actually limits the refund?
+            </p>
+          </div>
+          <div id="diff-scope" hidden>
+            <p class="try">
+              You’re looking at <code>return remaining</code>. Click the pinned
+              <strong>RefundLedger › settle(entry)</strong> header to jump to the method that owns it.
+            </p>
+          </div>
+          <div id="diff-minimap" hidden>
+            <p class="try">
+              What happens when a refund runs out of retries? Click the last colored mark on the minimap at the right of
+              the diff, or drag down to it.
+            </p>
+          </div>
+          <div id="diff-move" hidden>
+            <p class="try">
+              The refund calculation disappeared from line 38. Follow the violet link to its new home at line 82.
+            </p>
+          </div>
+          <div id="diff-ask">
+            <p class="try">
+              Why does a retry need a key? Explain the selected lines in api.ts, or use Attach to write your own
+              question in Session.
+            </p>
+          </div>
+          <div id="diff-files" hidden>
+            <p class="try">
+              In limits.ts, use + on line 39 to stage just the merchant cap. The dash beside the file means its second
+              hunk is still unstaged. Check the file to stage the rest, then check the test and docs.
+              <strong data-stage-progress role="status"></strong>
+            </p>
+          </div>
+        </div>
+        <div class="review-gallery" id="review-demos" data-present="review-demos">
+          <div class="demo-picker" id="review-picker" role="group" aria-label="Choose a live PR demo">
+            <button type="button" data-review-demo="prs" aria-controls="thread-scene" aria-pressed="true">
+              Review threads
+            </button>
+            <button
+              type="button"
+              data-review-demo="review-checkout"
+              aria-controls="checkout-scene"
+              aria-pressed="false"
+            >
+              Check out a PR
+            </button>
+            <button type="button" data-review-demo="ci-repair" aria-controls="ci-scene" aria-pressed="false">
+              Fix a failing check
+            </button>
+            <button type="button" data-review-demo="ready" aria-controls="ready-scene" aria-pressed="false">
+              Ready to merge
+            </button>
+            <button type="button" data-review-demo="draft" aria-controls="draft-scene" aria-pressed="false">
+              Draft to review
+            </button>
+          </div>
+          <div id="thread-scene">
+            <p class="try">Click +/−, then a line number. Leave a comment and find it back in Threads.</p>
+            <div class="stage" data-review-workspace="prs">
+              <div class="flow-panel"></div>
+            </div>
+          </div>
+          <div id="ready-scene" hidden>
+            <p class="try">
+              Both checks passed and the reviewer approved #482. Inspect the diff, then choose how to merge.
+            </p>
+            <div class="stage" data-review-workspace="ready"><div class="flow-panel"></div></div>
+          </div>
+          <div id="draft-scene" hidden>
+            <p class="try">
+              The rounding fix passes CI, but #479 is still a draft. Mark it ready and see which review is still
+              required.
+            </p>
+            <div class="stage" data-review-workspace="draft"><div class="flow-panel"></div></div>
+          </div>
+          <div id="checkout-scene" hidden>
+            <p class="try">Open Review PR, pick #1131, then choose a clean worktree. Your edits stay on main.</p>
+            <div class="stage" data-review-workspace="review-checkout">
+              <div class="flow-panel">
+                <div data-review-result hidden></div>
               </div>
-              <div class="app win setwin">
-                <div class="tbar">
-                  <div class="lights"><i></i><i></i><i></i></div>
-                  <span class="crumb">Settings / <b>Loom</b></span>
-                </div>
-                <div class="wbody">
-                  <aside class="set-side" id="set-tree" aria-label="Sidebar preview"></aside>
-                  <div class="set" id="set-panel">
-                    <div class="set-h">
-                      <svg class="ic"><use href="#i-sessions" /></svg>Loom
-                    </div>
-                    <div class="set-sec-t"><span>Left sidebar</span></div>
-                    <div class="set-card">
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-marquee">Scroll long names on hover</b
-                          ><span
-                            >A cut-off folder, branch or session name scrolls to show the rest. When off, hovering shows
-                            the full name as a tooltip.</span
-                          >
-                        </div>
-                        <button
-                          type="button"
-                          class="tog"
-                          role="switch"
-                          data-set="marquee"
-                          aria-labelledby="l-marquee"
-                        ></button>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-layout">Session list</b
-                          ><span
-                            >Group sessions under their folders, or list every session in one list, most recent first,
-                            with its folder name at the end of the row. Applies to the left sidebar and the pop-up's All
-                            tab.</span
-                          >
-                        </div>
-                        <select class="asel" data-set="layout" aria-labelledby="l-layout">
-                          <option value="folders">Grouped by folder</option>
-                          <option value="sessions">All sessions, most recent first</option>
-                        </select>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-branch">Show branch under folders</b
-                          ><span>The folder's current git branch, under its name.</span>
-                        </div>
-                        <button
-                          type="button"
-                          class="tog"
-                          role="switch"
-                          data-set="branch"
-                          aria-labelledby="l-branch"
-                        ></button>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-counts">Show git counts under folders</b
-                          ><span
-                            >Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's
-                            branch. Clicking one runs Pull…, Push… or Changes….</span
-                          >
-                        </div>
-                        <button
-                          type="button"
-                          class="tog"
-                          role="switch"
-                          data-set="counts"
-                          aria-labelledby="l-counts"
-                        ></button>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-time">Show last activity time</b
-                          ><span
-                            >How long ago each session last ran, in the left sidebar. Always shown in the pop-up.</span
-                          >
-                        </div>
-                        <button
-                          type="button"
-                          class="tog"
-                          role="switch"
-                          data-set="time"
-                          aria-labelledby="l-time"
-                        ></button>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-strip">Show activity strip</b
-                          ><span
-                            >A line under the left sidebar's search with sessions waiting for you, running and unread,
-                            and the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups
-                            list just those sessions when clicked.</span
-                          >
-                        </div>
-                        <button
-                          type="button"
-                          class="tog"
-                          role="switch"
-                          data-set="strip"
-                          aria-labelledby="l-strip"
-                        ></button>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-size">Folder name size</b
-                          ><span>Text size for folder names in the left sidebar and the pop-up's All tab.</span>
-                        </div>
-                        <select class="asel" data-set="size" aria-labelledby="l-size"></select>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-order">Folder order</b
-                          ><span
-                            >How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the
-                            folder whose session last worked first.</span
-                          >
-                        </div>
-                        <select class="asel" data-set="order" aria-labelledby="l-order">
-                          <option value="name">Alphabetical</option>
-                          <option value="recent">Most recent activity first</option>
-                        </select>
-                      </div>
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-per">Sessions per folder</b
-                          ><span
-                            >How many sessions each folder lists before Show more, which then adds the same number
-                            again. Also applies to the pop-up's All tab.</span
-                          >
-                        </div>
-                        <select class="asel" data-set="per" aria-labelledby="l-per">
-                          <option>3</option>
-                          <option>5</option>
-                          <option>10</option>
-                          <option>20</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div class="set-sec-t">Git</div>
-                    <div class="set-card">
-                      <div class="set-row">
-                        <div class="lab">
-                          <b id="l-open">Open folder in</b
-                          ><span
-                            >Choose an editor for the folder menu and file buttons in Changes and PR threads. A terminal
-                            opens the folder only.</span
-                          >
-                        </div>
-                        <select class="asel" data-set="openIn" aria-labelledby="l-open"></select>
-                      </div>
-                    </div>
-                    <div class="set-sec-t">Agent prompts</div>
-                    <div class="set-card" id="prompt-sample">
-                      <div class="set-row">
-                        <div class="lab"><b>Fix CI</b><span>Pull request › Checks › Fix CI.</span></div>
-                        <span class="wts-prompt-badge" data-customized hidden>Customized</span
-                        ><button
-                          class="host-button"
-                          data-component="button-v2"
-                          data-size="small"
-                          data-variant="ghost"
-                          data-reset
-                          hidden
-                        >
-                          Reset</button
-                        ><button
-                          class="host-button"
-                          data-component="button-v2"
-                          data-size="small"
-                          data-variant="ghost"
-                          data-edit
-                        >
-                          Edit
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <details class="example-preview" data-site-only>
-                <summary>Sample prompt with attached check</summary>
-                <pre data-expanded-prompt></pre>
-                <small>Attached · tests / flag expiry</small>
-              </details>
+            </div>
+          </div>
+          <div id="ci-scene" hidden>
+            <p class="try">Read the failed assertion. Run Fix CI and watch the checks on the new commit.</p>
+            <div class="stage" data-review-workspace="ci-repair">
+              <div class="flow-panel"></div>
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- ============ 03 CHANGES ============ -->
-      <section class="sec" id="changes">
-        <div class="wrap">
-          <div class="sec-head">
-            <div class="sec-num"><b>[03]</b> Git changes</div>
-            <div>
-              <h2>Review the patch before you push.</h2>
-              <p class="lede">
-                GitHub’s <strong>Files changed</strong> shows what a pull request proposes to merge. Open ✱ on a
-                worktree to see the agent’s uncommitted edits, too. Loom checks the worktree every five seconds while
-                the panel is visible. Ask the session about a line, then stage the part you want to ship.
-              </p>
-            </div>
-          </div>
-
-          <div class="changes-gallery" id="diff-workspace" data-present="changes">
-            <div class="demo-picker" id="changes-picker" role="group" aria-label="Choose a live Git changes demo">
-              <span class="eyebrow" data-site-only>Live demos</span>
-              <button type="button" aria-controls="diff-words" aria-pressed="false">Spot the real change</button>
-              <button type="button" aria-controls="diff-move" aria-pressed="false">Follow moved code</button>
-              <button type="button" aria-controls="diff-ask" aria-pressed="false">Ask about lines</button>
-              <button type="button" aria-controls="diff-context" aria-pressed="false">Adjust diff context</button>
-              <button type="button" aria-controls="diff-scope" aria-pressed="false">Find the enclosing function</button>
-              <button type="button" aria-controls="diff-minimap" aria-pressed="false">Jump through a long diff</button>
-              <button type="button" aria-controls="diff-files" aria-pressed="false">Stage file by file</button>
-              <button type="button" aria-controls="diff-compare" aria-pressed="true">Compare commits</button>
-            </div>
-            <div id="diff-compare">
-              <p class="try">
-                The code commit adds a fallback for the merchant cap. In the view menu, choose Commits → Document refund
-                limits to read the docs commit instead.
-              </p>
-            </div>
-            <div id="diff-context" hidden>
-              <p class="try">
-                Why does this test expect 3,000? Use More context to reveal the merchant cap, Less context to narrow the
-                diff, or Show all unmodified lines to read the whole test. In a narrow panel, use More options.
-              </p>
-            </div>
-            <div id="diff-words" hidden>
-              <p class="try">
-                The refund check was reindented. Turn on <strong>Ignore whitespace</strong> in More options. Which
-                amount actually limits the refund?
-              </p>
-            </div>
-            <div id="diff-scope" hidden>
-              <p class="try">
-                You’re looking at <code>return remaining</code>. Click the pinned
-                <strong>RefundLedger › settle(entry)</strong> header to jump to the method that owns it.
-              </p>
-            </div>
-            <div id="diff-minimap" hidden>
-              <p class="try">
-                What happens when a refund runs out of retries? Click the last colored mark on the minimap at the right
-                of the diff, or drag down to it.
-              </p>
-            </div>
-            <div id="diff-move" hidden>
-              <p class="try">
-                The refund calculation disappeared from line 38. Follow the violet link to its new home at line 82.
-              </p>
-            </div>
-            <div id="diff-ask" hidden>
-              <p class="try">
-                Why does a retry need a key? Explain the selected lines in api.ts, or use Attach to write your own
-                question in Session.
-              </p>
-            </div>
-            <div id="diff-files" hidden>
-              <p class="try">
-                In limits.ts, use + on line 39 to stage just the merchant cap. The dash beside the file means its second
-                hunk is still unstaged. Check the file to stage the rest, then check the test and docs.
-                <strong data-stage-progress role="status"></strong>
-              </p>
-            </div>
-          </div>
-
-          <div class="diff-features" id="diff-tools">
-            <p class="eyebrow">Inside the Desktop diff viewer</p>
-            <div class="cols4">
-              <div>
-                <h3>Spot the word that changed</h3>
-                <p>
-                  A small replacement can share one row in unified view, with the old word struck through beside the new
-                  one. In whitespace-only changes, spaces show as dots and tabs as arrows.
-                </p>
-              </div>
-              <div>
-                <h3>Keep the function in sight</h3>
-                <p>
-                  The enclosing class and function stay pinned as you scroll. Click the pinned signature to jump back to
-                  its declaration in the diff, even inside folded context.
-                </p>
-              </div>
-              <div>
-                <h3>Trace a name through the diff</h3>
-                <p>
-                  Hover a name like <code>refundCap</code> to highlight its other occurrences in the file’s visible
-                  diff. Indent guides help you follow the surrounding block.
-                </p>
-              </div>
-              <div>
-                <h3>Find the next change</h3>
-                <p>
-                  Click or drag the minimap to jump between changes. Filter out tests and generated files to focus on
-                  source. Deleted files and lockfiles start folded behind <strong>Show diff</strong>.
-                </p>
-              </div>
-            </div>
-            <button type="button" class="rflow-link" data-try-move>Try the moved block →</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- ============ 04 PULL REQUESTS ============ -->
-      <section class="sec" id="prs" aria-label="Pull requests">
-        <div class="wrap">
-          <header class="sec-head" data-draft-intro hidden>
-            <div class="sec-num"><b>[04]</b> Pull requests</div>
-            <div>
-              <h2>Live PR demos</h2>
-              <p class="lede">Try a checkout, review a change, or merge an approved PR.</p>
-            </div>
-          </header>
-          <div class="review-gallery" id="review-demos" data-present="review-demos">
-            <div class="demo-picker" id="review-picker" role="group" aria-label="Choose a live PR demo">
-              <span class="eyebrow" data-site-only>Live demos</span>
-              <button type="button" data-review-demo="prs" aria-controls="thread-scene" aria-pressed="true">
-                Review threads
-              </button>
-              <button
-                type="button"
-                data-review-demo="review-checkout"
-                aria-controls="checkout-scene"
-                aria-pressed="false"
-              >
-                Check out a PR
-              </button>
-              <button type="button" data-review-demo="ci-repair" aria-controls="ci-scene" aria-pressed="false">
-                Fix a failing check
-              </button>
-              <button type="button" data-review-demo="ready" aria-controls="ready-scene" aria-pressed="false">
-                Ready to merge
-              </button>
-              <button type="button" data-review-demo="draft" aria-controls="draft-scene" aria-pressed="false">
-                Draft to review
-              </button>
-            </div>
-            <div id="thread-scene">
-              <p class="try">Click +/−, then a line number. Leave a comment and find it back in Threads.</p>
-              <div class="stage" data-review-workspace="prs">
-                <div class="flow-panel"></div>
-              </div>
-            </div>
-            <div id="ready-scene" hidden>
-              <p class="try">
-                Both checks passed and the reviewer approved #482. Inspect the diff, then choose how to merge.
-              </p>
-              <div class="stage" data-review-workspace="ready"><div class="flow-panel"></div></div>
-            </div>
-            <div id="draft-scene" hidden>
-              <p class="try">
-                The rounding fix passes CI, but #479 is still a draft. Mark it ready and see which review is still
-                required.
-              </p>
-              <div class="stage" data-review-workspace="draft"><div class="flow-panel"></div></div>
-            </div>
-            <div id="checkout-scene" hidden>
-              <p class="try">Open Review PR, pick #1131, then choose a clean worktree. Your edits stay on main.</p>
-              <div class="stage" data-review-workspace="review-checkout">
-                <div class="flow-panel">
-                  <div data-review-result hidden></div>
-                </div>
-              </div>
-            </div>
-            <div id="ci-scene" hidden>
-              <p class="try">Read the failed assertion. Run Fix CI and watch the checks on the new commit.</p>
-              <div class="stage" data-review-workspace="ci-repair">
-                <div class="flow-panel"></div>
-              </div>
-            </div>
-          </div>
-          <div
-            class="rflow"
-            id="review-flow"
-            data-present="review-flow"
-            role="group"
-            aria-label="Reviewing a pull request"
-          >
-            <ol class="rflow-steps">
-              <li>
-                <div class="journey-scene" data-scene="link"></div>
-                <h3><span class="rflow-n">1</span>Copy the link</h3>
-                <p>From chat, email or anywhere else. No browser tab needed.</p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="pr-search"></div>
-                <h3><span class="rflow-n">2</span>Run Review pull request</h3>
-                <p>
-                  The command fills in the copied link. You can also paste it into Sessions → PRs.
-                  <button type="button" class="rflow-link" data-try-pr-link>Try the sample link →</button>
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="worktree"></div>
-                <h3><span class="rflow-n">3</span>Check it out, even mid-task</h3>
-                <p>
-                  Keep the edits on main. Choose your usual review worktree or create one. If a worktree already has the
-                  PR branch, Loom offers it first.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="description"></div>
-                <h3><span class="rflow-n">4</span>Read what it’s about</h3>
-                <p>
-                  The PR panel opens beside a new session with tabs for threads, conversation, checks and the
-                  description. Changes shows all its commits.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="pr-comment"></div>
-                <h3><span class="rflow-n">5</span>Ask the agent, then comment</h3>
-                <p>
-                  Select lines: <strong>Ask agent</strong> keeps the question in your session,
-                  <strong>Comment on PR</strong> posts it to GitHub. Tick <strong>Viewed</strong> on each file as you
-                  go.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="author-push"></div>
-                <h3><span class="rflow-n">6</span>Go back and forth</h3>
-                <p>
-                  Replies arrive with a <strong>New</strong> mark. When the author pushes, the panel says so and
-                  <strong>Pull</strong> brings the fix in.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="approval"></div>
-                <h3><span class="rflow-n">7</span>Approve, or request changes</h3>
-                <p>
-                  Approve asks for confirmation. Request changes opens an editor where you explain what needs to change
-                  before submitting the review.
-                </p>
-              </li>
-            </ol>
-            <p class="rflow-note">
-              Sign in once with <code>gh auth login</code>. The rest of this review can stay in OpenCode.
-            </p>
-          </div>
-
-          <div
-            class="rflow"
-            id="author-flow"
-            data-present="author-flow"
-            role="group"
-            aria-label="Responding to a review"
-          >
-            <ol class="rflow-steps">
-              <li>
-                <div class="journey-scene" data-scene="mine"></div>
-                <h3><span class="rflow-n">1</span>See that it needs you</h3>
-                <p>
-                  The checks pass. The reviewer still wants changes, so #481 gets a red dot on its folder and counts
-                  toward the red badge on <strong>PRs</strong>.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="own-pr"></div>
-                <h3><span class="rflow-n">2</span>Open it beside its session</h3>
-                <p>
-                  ↵ opens the PR panel in the folder that has the branch, right in the current session if you’re already
-                  there. What’s holding it up sits under the header, each with its fix.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="thread"></div>
-                <h3><span class="rflow-n">3</span>Not sure? Ask first</h3>
-                <p>
-                  <strong>Ask</strong> sends the thread to your session for a second opinion without editing code.
-                  <button type="button" class="rflow-link" data-try-refunds>Try #481 →</button>
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="fix"></div>
-                <h3><span class="rflow-n">4</span>Agree? Fix it</h3>
-                <p>
-                  <strong>Fix</strong> (or <strong>Fix all</strong>) has the agent make the change, run the checks,
-                  push, reply on the thread and resolve it.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="reply"></div>
-                <h3><span class="rflow-n">5</span>Or answer it yourself</h3>
-                <p>
-                  <strong>Reply</strong> or <strong>Reply &amp; resolve</strong> when the answer is “no” or just “yep”.
-                  It posts to GitHub as you. Nothing to add? <strong>Resolve</strong> sits right next to
-                  <strong>Reply</strong>.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="checks"></div>
-                <h3><span class="rflow-n">6</span>Clear the rest</h3>
-                <p>
-                  <strong>Fix CI</strong> and <strong>Fix conflicts</strong> hand failures to the agent. In the live
-                  #481 review, refresh and open <strong>Conversation</strong>: the coverage bot edited its report to add
-                  a warning.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="merge"></div>
-                <h3><span class="rflow-n">7</span>Approved? Merge it</h3>
-                <p>
-                  With approval and passing required checks, Merge lets you choose a method, edit the title, and
-                  optionally delete the remote branch.
-                  <button class="rflow-link" data-try-merge>Try the merge dialog →</button>
-                  <span data-merge-result role="status"></span>
-                </p>
-              </li>
-            </ol>
-            <p class="rflow-note">
-              The instructions behind Ask, Fix, Fix CI and Fix conflicts are yours to edit in
-              <strong>Settings › Loom › Agent prompts</strong>. Untouched prompts get better defaults with each update,
-              and an edited one says when its default has moved on.
-            </p>
-          </div>
-
-          <div class="rflow" id="ticket-flow" data-present="ticket-flow" role="group" aria-label="Working on a ticket">
-            <ol class="rflow-steps">
-              <li>
-                <div class="journey-scene" data-scene="ticket"></div>
-                <h3><span class="rflow-n">1</span>Pick up the ticket</h3>
-                <p>Copy its ID or link from your tracker.</p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="alias"></div>
-                <h3><span class="rflow-n">2</span>Start a session where it belongs</h3>
-                <p>
-                  Open Sessions with <kbd>Shift+Tab</kbd> (or <kbd data-keys="mod shift E">⌘⇧E</kbd> for compatibility).
-                  Choose <strong>New</strong>, the ticket’s worktree, and a model alias such as <strong>Coding</strong>.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="instruction"></div>
-                <h3><span class="rflow-n">3</span>Hand it the ticket</h3>
-                <p>
-                  Paste the ID into the session. With a tracker connected to OpenCode (for example Linear’s MCP server),
-                  the agent reads the ticket itself.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="sidebar"></div>
-                <h3><span class="rflow-n">4</span>Do something else meanwhile</h3>
-                <p>
-                  The sidebar shows it running, a <strong>!</strong> when it needs your permission or an answer, and a
-                  dot when it’s done. The pop-up’s <strong>Active</strong> tab lists just those.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="patch"></div>
-                <h3><span class="rflow-n">5</span>Read what it changed</h3>
-                <p>
-                  Click <strong>✱4</strong> on the folder for Git changes: every file, unified or split, with moved code
-                  and the enclosing function marked.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="ask"></div>
-                <h3><span class="rflow-n">6</span>Ask why, on the exact lines</h3>
-                <p>
-                  Select gutter lines for <strong>Explain</strong> or ask your own question.
-                  <button type="button" class="rflow-link" data-try-lines>Try the live diff →</button>
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="stage"></div>
-                <h3><span class="rflow-n">7</span>Steer, keep, throw away</h3>
-                <p>
-                  The agent revises in the same session. Stage the hunks or lines you’re happy with, discard leftovers
-                  like a stray log.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="commit"></div>
-                <h3><span class="rflow-n">8</span>Commit and push</h3>
-                <p>
-                  <strong>Draft</strong> writes a message in the repo’s style; edit it, then
-                  <strong>Commit &amp; Push</strong>.
-                </p>
-              </li>
-              <li>
-                <div class="journey-scene" data-scene="draft"></div>
-                <h3><span class="rflow-n">9</span>Open the pull request</h3>
-                <p>
-                  Ask the agent to open it. When it runs <code>gh pr create</code>, the side panel opens on it in a
-                  <strong>#486</strong> tab (or a pill above the message box offers it, if you prefer).
-                </p>
-              </li>
-            </ol>
-            <p class="rflow-note">
-              Reading the ticket and opening the PR are the agent’s jobs, through your OpenCode tools; Loom keeps the
-              session, the diff and the PR side by side.
-            </p>
-          </div>
-
-          <div class="cols4">
-            <div>
-              <h3>Green checks can be quiet</h3>
-              <p>
-                <strong>Threads</strong> tags the ones waiting on you. <strong>Conversation</strong> tracks which
-                comments you’ve read, with progress on the tab and a red dot for an unread warning. Passing jobs fold
-                away under <strong>Checks</strong>. A failing one gets a log link and <strong>Fix CI</strong>.
-              </p>
-            </div>
-            <div>
-              <h3>Which api.ts?</h3>
-              <p>
-                Every thread shows its file's path above a few lines of diff, and threads on the same file sit together.
-                Click the filename to open it in Changes. Expand the panel for an index of the files people commented
-                on.
-              </p>
-            </div>
-            <div>
-              <h3>Sometimes the reply is just “yep”</h3>
-              <p>
-                Write it yourself with <strong>Reply</strong> or <strong>Reply &amp; resolve</strong>. You can also
-                approve someone else’s PR or request changes after confirming, or <strong>Attach</strong> a thread to
-                the message box and ask the agent your own question. For jobs you do hand to the agent, its instructions
-                live in <strong>Settings › Loom › Agent prompts</strong>.
-              </p>
-            </div>
-            <div>
-              <h3>What’s holding up the merge?</h3>
-              <p>
-                A wrong checkout, a conflict, a failing check or a draft PR gets a row with the matching action. If
-                several apply, they share one summary.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ============ 05 KEYBOARD ============ -->
-      <section class="sec" id="keyboard">
-        <div class="wrap">
-          <div class="sec-head">
-            <div class="sec-num"><b>[05]</b> Keyboard</div>
-            <div>
-              <h2>Try it without touching the sidebar.</h2>
-              <p class="lede">
-                Focus the Sessions demo, type refund and hit Enter. Next time you open the pop-up, the search starts
-                empty.
-              </p>
-            </div>
-          </div>
-
-          <div class="split">
-            <div>
-              <ul class="points">
-                <li>
-                  <h3>Active</h3>
-                  <p>
-                    Only sessions that are waiting for you, running or unread, in that order, with a count on the tab.
-                  </p>
-                </li>
-                <li>
-                  <h3>New</h3>
-                  <p>
-                    Every folder, most recently active first, with its session count and last activity. Pick one to
-                    start a session there. Loom reuses an empty session if the folder already has one.
-                  </p>
-                </li>
-                <li>
-                  <h3>Model aliases</h3>
-                  <p>
-                    Name the setups you use, such as <strong>Review</strong> or <strong>Coding</strong>, each with a
-                    model and a reasoning level. A new session can start by asking which alias to use, or tick
-                    <strong>Don't ask again</strong> to keep your pick. The sidebar's + and the pop-up remember
-                    separately.
-                  </p>
-                </li>
-                <li>
-                  <h3>PRs</h3>
-                  <p>
-                    <strong>Mine</strong> lists your open and draft pull requests;
-                    <strong>Review requested</strong> lists the ones waiting on you. Each row shows review state,
-                    unresolved threads, checks and the folder that has its branch checked out. Opening a PR that isn't
-                    checked out yet runs <strong>Review PR</strong>, which asks which worktree to use; hold ⇧ or ⌥ to
-                    open it without checking out. A red count on the tab flags failing checks or requested changes.
-                  </p>
-                </li>
-              </ul>
-              <div class="keylist" data-present="keys" aria-label="Try a Sessions lookup">
-                <button type="button" data-pop-example="pr"><b>Find the checkout for a PR</b><kbd>#481</kbd></button>
-                <button type="button" data-pop-example="active">
-                  <b>Put waiting agents first</b><kbd>Active</kbd>
-                </button>
-                <button type="button" data-pop-example="alias">
-                  <b>Start a session with a model alias</b><kbd>New</kbd>
-                </button>
-              </div>
-            </div>
-            <div>
-              <p class="try">
-                <span
-                  >In Desktop, press <kbd>Shift+Tab</kbd> in the message box to open Sessions. The compatibility
-                  shortcut, <kbd data-keys="mod shift E">⌘⇧E</kbd>, also works in this demo.</span
-                >
-              </p>
-              <div class="stage center" data-present="pop" style="padding: 40px 28px">
-                <div
-                  class="app pop wts-dialog"
-                  id="pop"
-                  tabindex="0"
-                  aria-label="Sessions pop-up demo. Use Tab, arrow keys, Enter and Escape."
-                ></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ============ 06 INSTALL ============ -->
+      </div>
       <section class="sec" id="install" tabindex="-1">
         <div class="wrap">
           <div class="sec-head">
-            <div class="sec-num"><b>[06]</b> Install</div>
+            <div class="sec-num">Installation</div>
             <div>
               <h2>It’s a path in a config file.</h2>
               <p class="lede">
@@ -4829,6 +4508,24 @@
             >
           </div>
 
+          <aside class="step" aria-labelledby="git-status-setup">
+            <h3 class="step-n" id="git-status-setup">Recommended: faster Git status</h3>
+            <p>
+              For large projects, we recommend enabling Git’s file watcher and untracked-file cache so
+              <code>git status</code> can skip unchanged files and directories. With the watcher enabled, Loom checks
+              folder status every 10 seconds instead of 60.
+            </p>
+            <p>Run these commands once in the main checkout of each project you use with Loom:</p>
+            <div class="code">
+              <button class="copy" data-copy="git config core.fsmonitor true&#10;git config core.untrackedCache true">
+                <svg class="ic"><use href="#i-copy" /></svg>Copy
+              </button>
+              <pre><span class="p">$ </span>git config core.fsmonitor true
+<span class="p">$ </span>git config core.untrackedCache true</pre>
+            </div>
+            <p>Then run <code>git status</code> once in each worktree to initialize the watcher and cache.</p>
+          </aside>
+
           <table class="req">
             <thead>
               <tr>
@@ -4865,81 +4562,9 @@
               </tr>
             </tbody>
           </table>
-
-          <div class="faq">
-            <div>
-              <h3>Pins and marks are stored by Loom</h3>
-              <p>
-                Pins, unread marks, hidden and collapsed folders and Loom's settings survive restarts. OpenCode's
-                built-in list doesn't see them.
-              </p>
-            </div>
-            <div>
-              <h3>Only git and gh talk to the network</h3>
-              <p>
-                Loom runs your local git and GitHub CLI with your existing credentials. It has no account, server or
-                analytics of its own.
-              </p>
-            </div>
-            <div>
-              <h3>Your git config is respected</h3>
-              <p>
-                Pull and push are plain <code>git pull</code> and <code>git push</code>, so merge or rebase settings and
-                upstreams behave as they do in a terminal. A folder runs one git action at a time.
-              </p>
-            </div>
-            <div>
-              <h3>OpenCode has its own layouts too</h3>
-              <p>
-                Under <strong>Settings › Experimental</strong>, OpenCode can group sessions by project or sort them by
-                status in an Inbox. A project covers the whole repo, so its worktrees share one group. Loom goes a level
-                deeper: each worktree gets its own folder with its branch, pull request and git counts, and the counts
-                are buttons.
-              </p>
-            </div>
-            <div>
-              <h3>Turn it off without uninstalling</h3>
-              <p>
-                Switch off <strong>Show in left sidebar</strong> in <strong>Settings › Loom</strong> and OpenCode's own
-                list comes back, in whichever layout you picked. You can still open Sessions with <kbd>Shift+Tab</kbd>.
-              </p>
-            </div>
-            <div>
-              <h3>Faster refreshes on big repos</h3>
-              <p>Run this once in each repo's main checkout. Worktrees share the setting.</p>
-              <pre>
-git config core.fsmonitor true
-git config core.untrackedCache true</pre>
-            </div>
-          </div>
         </div>
       </section>
     </main>
-
-    <div class="wrap">
-      <footer>
-        <div class="fl">
-          <span style="display: inline-flex; align-items: center; gap: 10px; color: var(--g10)"
-            ><svg width="18" height="18" aria-hidden="true"><use href="#loom" /></svg>Loom for OpenCode</span
-          >
-          <a href="https://opencode.ai"
-            ><img
-              alt="Works with OpenCode"
-              src="https://opencode.ai/brand/badges/opencode-works-with-a-dark-20.svg"
-              height="20"
-          /></a>
-        </div>
-        <div class="fl">
-          <a class="playground-link" href="playground.html">Content lab</a>
-          <a href="https://github.com/koskokos2/opencode-loom">GitHub</a>
-          <a href="https://github.com/koskokos2/opencode-loom#readme">README</a>
-        </div>
-        <span style="flex-basis: 100%; font-size: 12px; color: var(--g7)"
-          >A community plugin, not made by Anomaly or the OpenCode team. Repos, people and pull requests shown here are
-          fictional.</span
-        >
-      </footer>
-    </div>
 
     <div class="atoasts" id="toasts" aria-live="polite"></div>
 
@@ -6100,18 +5725,6 @@ git config core.untrackedCache true</pre>
           paint()
           return paint
         }
-
-        /* ---------- compare tree, live ---------- */
-        const cmpM = clone(BASE)
-        cmpM.folders = cmpM.folders.filter((f) => f.name !== "design-system")
-        cmpM.folders[0].collapsed = true
-        cmpM.folders[1].collapsed = false
-        cmpM.folders[2].sessions.push(
-          { title: "Refund receipt formatting", time: "2d" },
-          { title: "Test partial refunds across currencies", time: "3d" },
-        )
-        const cmpTree = $("#cmp-tree")
-        const paintCmp = mountSidebar(cmpTree, cmpM, { time: false })
 
         /* =========================================================
    Git changes panel
@@ -7729,9 +7342,7 @@ git config core.untrackedCache true</pre>
         }
         const changesPicker = $("#changes-picker")
         const changesPanels = new Map()
-        let chosenChangesCase
         function selectChangesCase(id) {
-          chosenChangesCase = id
           for (const button of $$("button", changesPicker)) {
             const target = button.getAttribute("aria-controls")
             button.setAttribute("aria-pressed", String(target === id))
@@ -7757,60 +7368,11 @@ git config core.untrackedCache true</pre>
           if (button) selectChangesCase(button.getAttribute("aria-controls"))
         }
 
-        /* ---------- live status changes in the comparison ---------- */
-        const [, , webhook, ledger] = cmpM.folders[2].sessions
-        const [rounding] = cmpM.folders[1].sessions
-        if (reduced) {
-          webhook.status = "waiting"
-          ledger.status = "unread"
-          paintCmp()
-        }
-        const TIMELINE = [
-          [
-            4,
-            () => {
-              webhook.status = "waiting"
-              paintCmp()
-            },
-          ],
-          [
-            8,
-            () => {
-              ledger.status = "unread"
-              paintCmp()
-            },
-          ],
-          [
-            13,
-            () => {
-              rounding.status = "unread"
-              paintCmp()
-            },
-          ],
-        ]
-        let tSec = 0,
-          cmpSeen = false
-        new IntersectionObserver(
-          (es, ob) => {
-            if (es.some((x) => x.isIntersecting)) {
-              cmpSeen = true
-              ob.disconnect()
-            }
-          },
-          { threshold: 0.3 },
-        ).observe(cmpTree)
         setInterval(() => {
-          tickModel(cmpM)
           tickModel(setM)
           tickModel(popM)
-          paintTimers(cmpTree, cmpM)
           paintTimers(setTree, setM)
           paintTimers($("#pop"), popM)
-          if (reduced || !cmpSeen) return
-          tSec++
-          TIMELINE.forEach(([t, fn]) => {
-            if (t === tSec) fn()
-          })
         }, 1000)
 
         function demoTool(icon, name, code, result = "") {
@@ -8341,6 +7903,7 @@ git config core.untrackedCache true</pre>
         const SLIDES = [
           {
             id: "tour-open",
+            siteId: "intro",
             cover: true,
             chapter: "Opening",
             title: "Same repo.|Different cwd.",
@@ -8348,43 +7911,27 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-flat",
+            siteId: "flat-list",
             chapter: "The flat list",
             title: "A correct but unhelpful C.",
             cue: "Find “Partial refunds.” The badge says checkout-api. So do the badges on the other checkouts.",
             w: 1080,
             split: true,
-            build: () => {
-              const questions = document.createElement("ul")
-              questions.className = "ps-questions"
-              questions.innerHTML = [
-                "Which worktree is this session in?",
-                "What branch is it on, and is there a PR?",
-                "Is anything waiting to pull or push?",
-                "What did the agent change?",
-              ]
-                .map((question) => `<li><span aria-hidden="true">?</span>${question}</li>`)
-                .join("")
-              return [psTake("default-sidebar"), questions]
-            },
+            parts: ["default-sidebar", "questions"],
           },
           {
             id: "tour-status",
+            siteId: "sidebar",
             chapter: "Session status",
             title: "The exclamation mark survives the fold.",
             w: 1080,
             cue: "",
-            build: () => {
-              const legend = document.createElement("div")
-              legend.className = "ps-legend"
-              $$('[data-present="legend"] > div').forEach((d) => legend.appendChild(d.cloneNode(true)))
-              const g = document.createElement("div")
-              g.className = "ps-split"
-              g.append(glanceEl, legend)
-              return [g]
-            },
+            split: true,
+            parts: ["status-sidebar", "legend"],
           },
           {
             id: "tour-settings",
+            siteId: "settings",
             chapter: "Settings",
             title: "Change the instruction, keep the evidence.",
             parts: ["settings"],
@@ -8392,6 +7939,7 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-keys",
+            siteId: "keyboard",
             chapter: "Keyboard",
             title: "A PR number is a search term.",
             parts: ["keys", "pop"],
@@ -8400,6 +7948,7 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-review-flow",
+            siteId: "review",
             chapter: "Review flow",
             title: "Review their code. Keep your place.",
             parts: ["review-flow"],
@@ -8408,6 +7957,7 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-author-flow",
+            siteId: "your-pr",
             chapter: "Your PR",
             title: "Changes requested. Then merged.",
             parts: ["author-flow"],
@@ -8416,6 +7966,7 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-ticket-flow",
+            siteId: "ticket-to-pr",
             chapter: "Ticket to PR",
             title: "Turn a ticket into a pull request.",
             parts: ["ticket-flow"],
@@ -8424,6 +7975,7 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-lines",
+            siteId: "changes",
             chapter: "Git changes live demos",
             title: "Review the patch before you push.",
             parts: ["changes"],
@@ -8432,6 +7984,7 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-pr-tools",
+            siteId: "prs",
             chapter: "PR live demos",
             title: "Review a pull request.",
             parts: ["review-demos"],
@@ -8440,9 +7993,11 @@ git config core.untrackedCache true</pre>
           },
           {
             id: "tour-close",
+            siteId: "closing",
             cover: true,
             end: true,
             chapter: "End of tour",
+            siteChapter: "Loom",
             title: "Make Loom your first stop.|From patch to pull request.",
             cue: "See which PR needs you. Click its line count to read the diff, ask the agent about the part that looks off, and leave your review in the same window.",
           },
@@ -8499,7 +8054,6 @@ git config core.untrackedCache true</pre>
           document.getElementById(`${id}-tab-0`).click()
         }
         $("[data-try-lines]").onclick = () => launchChangesCase("diff-ask")
-        $("[data-try-move]").onclick = () => launchChangesCase("diff-move")
         mountJourneys({ renderTree, reviewPickerRow, commitBoxHTML })
         const inPlayground = window !== parent && new URLSearchParams(location.search).has("playground")
         let preview = null,
@@ -8515,30 +8069,74 @@ git config core.untrackedCache true</pre>
         glanceM.folders = glanceM.folders.filter((f) => f.name !== "design-system" && f.name !== "checkout-api")
         glanceM.folders[1].sessions[2].status = "waiting"
         glanceM.folders[1].sessions[3].status = "unread"
-        const glanceEl = document.createElement("div")
-        glanceEl.className = "app win sidebar-specimen"
-        glanceEl.style.justifySelf = "center"
+        const glanceEl = $('[data-present="status-sidebar"]')
         mountSidebar(glanceEl, glanceM, { time: false })
         setInterval(() => {
           tickModel(glanceM)
           paintTimers(glanceEl, glanceM)
         }, 1000)
-        function psTake(key) {
+        function takePart(key, deck) {
           const el = $(`[data-present="${key}"]`)
-          const ph = document.createComment("present:" + key)
-          el.before(ph)
-          psHomes.push([el, ph])
+          if (deck) {
+            const ph = document.createComment("present:" + key)
+            el.before(ph)
+            psHomes.push([el, ph])
+          }
           return el
         }
-        function psCover(sl) {
+        function psCover(sl, deck) {
           const [first, second] = sl.title.split("|")
-          const actions = sl.end
-            ? `<a class="ed-primary" href="#install" data-ps="site">Installation ${ic("arrow")}</a><a href="#intro" data-ps="site">Back to website</a>`
-            : `<button class="ed-primary" data-ps="next">Start the tour ${ic("arrow")}</button><span class="ed-length">${SLIDES.length - 2} chapters</span>`
+          const lede = `<p class="ed-lede">${sl.cue}</p>`
+          const kicker = deck ? (sl.end ? sl.chapter : "Loom / Interactive tour") : "Loom"
+          let actions = ""
+          if (sl.end) {
+            const back = deck ? `<a href="#intro" data-ps="site">Back to website</a>` : ""
+            actions = `<div class="ed-actions"><a class="ed-primary" href="#install" data-ps="site">Installation ${ic("arrow")}</a>${back}</div>`
+          } else if (deck) {
+            actions = `<div class="ed-actions"><button class="ed-primary" data-ps="next">Start the tour ${ic("arrow")}</button><span class="ed-length">${SLIDES.length - 2} chapters</span></div>`
+          }
           return `<div class="ed-cover ed-spread"><div class="ed-copy">
-    <p class="ed-kicker"><i></i>${sl.end ? "End of tour" : "Loom / Interactive tour"}</p>
-    <h1 class="ed-title"><span>${first}</span> <em>${second}</em></h1><p class="ed-lede">${sl.cue}</p>
-    <div class="ed-actions">${actions}</div></div></div>`
+    <p class="ed-kicker"><i></i>${kicker}</p>
+    <h1 class="ed-title"><span>${first}</span> <em>${second}</em></h1>${sl.end ? "" : lede}
+    ${actions}</div>${sl.end ? lede : ""}</div>`
+        }
+        function renderChapter(sl, i, deck) {
+          const el = document.createElement("section")
+          el.className = (deck ? "ps-slide" : "site-slide wrap") + (sl.cover ? " ps-cover" : "")
+          el.id = deck ? sl.id : sl.siteId
+          if (deck) el.setAttribute("aria-roledescription", "slide")
+          else el.dataset.slideId = sl.id
+          el.setAttribute(
+            "aria-label",
+            deck ? `${i + 1} of ${SLIDES.length}: ${sl.chapter}` : sl.siteChapter || sl.chapter,
+          )
+          el.tabIndex = -1
+          if (sl.cover) {
+            el.innerHTML = psCover(sl, deck)
+            if (!sl.end) $(".ed-cover", el).append(takePart("weave", deck))
+          } else {
+            const number = deck ? `<b>${String(i).padStart(2, "0")}</b> ` : ""
+            el.innerHTML = `<div class="ps-head"><div><p class="ps-eyebrow">${number}${sl.chapter}</p><h2>${sl.title}</h2></div><p class="ed-cue" ${sl.cue ? "" : "hidden"}>${sl.cue}</p></div><div class="ps-body"></div>`
+            const body = $(".ps-body", el)
+            const nodes = sl.parts.map((key) => takePart(key, deck))
+            if (sl.fit === false) {
+              el.classList.add("ps-unscaled")
+              body.append(...nodes)
+            } else {
+              const fitEl = document.createElement("div")
+              fitEl.className = "ps-fit"
+              fitEl.style.width = `${sl.w || 1136}px`
+              body.append(fitEl)
+              if (sl.split) {
+                const g = document.createElement("div")
+                g.className = "ps-split"
+                g.append(...nodes)
+                fitEl.append(g)
+              } else fitEl.append(...nodes)
+            }
+          }
+          renderEditorialBlock(el)
+          return el
         }
         function psBuild() {
           psEl = document.createElement("div")
@@ -8561,39 +8159,7 @@ git config core.untrackedCache true</pre>
     </div>
     <div class="ps-slides"></div>`
           const box = $(".ps-slides", psEl)
-          SLIDES.forEach((sl, i) => {
-            const el = document.createElement("section")
-            el.className = "ps-slide" + (sl.cover ? " ps-cover" : "")
-            el.id = sl.id
-            el.setAttribute("aria-roledescription", "slide")
-            el.setAttribute("aria-label", `${i + 1} of ${SLIDES.length}: ${sl.chapter}`)
-            el.tabIndex = -1
-            if (sl.cover) {
-              el.innerHTML = psCover(sl)
-              if (!sl.end) $(".ed-cover", el).append(psTake("weave"))
-            } else {
-              el.innerHTML = `<div class="ps-head"><div><p class="ps-eyebrow"><b>${String(i).padStart(2, "0")}</b> ${sl.chapter}</p><h2>${sl.title}</h2></div><p class="ed-cue" ${sl.cue ? "" : "hidden"}>${sl.cue}</p></div><div class="ps-body"></div>`
-              const body = $(".ps-body", el)
-              const nodes = sl.build ? sl.build() : sl.parts.map(psTake)
-              if (sl.fit === false) {
-                el.classList.add("ps-unscaled")
-                body.append(...nodes)
-              } else {
-                const fitEl = document.createElement("div")
-                fitEl.className = "ps-fit"
-                fitEl.style.width = `${sl.w || 1136}px`
-                body.append(fitEl)
-                if (sl.split) {
-                  const g = document.createElement("div")
-                  g.className = "ps-split"
-                  g.append(...nodes)
-                  fitEl.append(g)
-                } else fitEl.append(...nodes)
-              }
-            }
-            renderEditorialBlock(el)
-            box.appendChild(el)
-          })
+          box.append(...SLIDES.map((sl, i) => renderChapter(sl, i, true)))
           psEl.addEventListener("click", (e) => {
             const b = e.target.closest("[data-ps]")
             if (!b) return
@@ -8633,7 +8199,6 @@ git config core.untrackedCache true</pre>
         function psGo(i) {
           psIndex = Math.max(0, Math.min(SLIDES.length - 1, i))
           $$(".ps-slide", psEl).forEach((el, k) => el.classList.toggle("on", k === psIndex))
-          if (SLIDES[psIndex].id === "tour-lines" && !chosenChangesCase) selectChangesCase("diff-ask")
           $(".ps-prog", psEl).style.width = (psIndex / (SLIDES.length - 1)) * 100 + "%"
           $(".ps-count", psEl).textContent =
             `${String(psIndex + 1).padStart(2, "0")} / ${String(SLIDES.length).padStart(2, "0")}`
@@ -8693,6 +8258,16 @@ git config core.untrackedCache true</pre>
         addEventListener("resize", psFit)
         $$("[data-present-open]").forEach((b) => b.addEventListener("click", () => psOpen(0, true)))
         const chapters = $(".ed-chapters")
+        const page = SLIDES.map((sl, i) => renderChapter(sl, i, false))
+        $("#tour-parts").replaceWith(...page)
+        $("nav", chapters).firstElementChild.before(
+          ...SLIDES.map((sl) => {
+            const link = document.createElement("a")
+            link.href = `#${sl.siteId}`
+            link.textContent = sl.siteChapter || sl.chapter
+            return link
+          }),
+        )
         document.addEventListener("click", (e) => {
           if (!chapters.contains(e.target) || e.target.closest(".ed-chapters a")) chapters.open = false
         })
@@ -8752,7 +8327,7 @@ git config core.untrackedCache true</pre>
           true,
         )
         const nameResize = new ResizeObserver(fitAll)
-        ;[...$$(".app"), glanceEl].forEach((el) => nameResize.observe(el))
+        $$(".app").forEach((el) => nameResize.observe(el))
         const psHash = /^#present(?:-(\d+))?$/.exec(location.hash)
         if (inPlayground) {
           preview = window.initContentPreview({

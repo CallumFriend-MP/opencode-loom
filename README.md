@@ -6,13 +6,13 @@
 
 If one agent is on a feature branch and another is backporting the fix, OpenCode Desktop’s flat list gives both the same project letter. Loom gives each git worktree a folder with its branch, pull request and git counts. Open the folder for its sessions, or click ✱ to read its diff.
 
-**See it live: [koskokos2.github.io/opencode-loom](https://koskokos2.github.io/opencode-loom/)**. The website and presentation open with the same static weave illustration and share interactive product demos. In the review, author, and ticket journeys, use the step picker to inspect one Desktop UI excerpt at a time. Messages, tracker tickets, and agent output are examples; all demo actions are local.
+**See it live: [koskokos2.github.io/opencode-loom](https://koskokos2.github.io/opencode-loom/)**. Scroll through the demos on the website, or choose **Present** for the numbered tour. Both use the same chapters and live demos. Installation follows the closing chapter on the website. Messages, tracker tickets, and agent output are examples; all demo actions are local.
 
 In the [content lab](https://koskokos2.github.io/opencode-loom/playground.html), pick a website chapter or slide. Each angle has five ways to tell the story: **Short version**, **Fair question**, **Under the hood**, **Field note** and **Try this**. Preview the copy with the full block, a walkthrough or a worked example. The URL keeps your choices; **Review choices → Copy brief** gives you the text. Open `docs/playground.html` to use the lab locally.
 
 ## Sidebar
 
-In the [sidebar comparison](https://koskokos2.github.io/opencode-loom/#sidebar), each list is 288px wide on desktop. Search the Loom side by session, folder, or branch, or click an activity mark to find its session. In the partial-refunds folder, **Show more** reveals three older sessions and **Show less** folds them away. The presentation shows [OpenCode’s default sidebar](https://koskokos2.github.io/opencode-loom/#present-2) on its own, then Loom’s sidebar on the [Session status slide](https://koskokos2.github.io/opencode-loom/#present-3). Idle rows omit their last-activity times; running rows still show elapsed time.
+The tour shows [OpenCode’s flat list](https://koskokos2.github.io/opencode-loom/#flat-list), then [Loom’s worktree sidebar](https://koskokos2.github.io/opencode-loom/#sidebar). Search by session, folder, or branch, or click an activity mark to find its session. In the partial-refunds folder, **Show more** reveals the ledger audit and **Show less** folds it away.
 
 The [sidebar playground](https://koskokos2.github.io/opencode-loom/sidebar-playground.html) opens with Loom’s current branch contrast: branch names and git counts are brighter than activity times. Switch it back to its earlier style, compare styles for a Pinned heading, or try six other design experiments. To use it locally, open `docs/sidebar-playground.html`.
 
@@ -36,7 +36,7 @@ Right-click a session for **Mark as unread**, **Rename**, **Fork**, **Changes**,
 
 ## Settings
 
-In the [settings demo](https://koskokos2.github.io/opencode-loom/#settings), click the waiting session’s mark to find its row, or click the running group to filter the list. Switch between grouped and most-recent-first to try both layouts. Changing **Open folder in** updates the buttons in the Git changes and PR demos too. On the website, **Edit Fix CI prompt** and **Sample prompt with attached check** let you edit the instruction and preview what gets sent.
+In the [settings demo](https://koskokos2.github.io/opencode-loom/#settings), click the waiting session’s mark to find its row, or click the running group to filter the list. Switch between grouped and most-recent-first to try both layouts. Changing **Open folder in** updates the buttons in the Git changes and PR demos too.
 
 | Setting                       | Default           | Effect                                                                                                 |
 | ----------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------ |
@@ -129,7 +129,7 @@ In the pop-up: <kbd>⇥</kbd> or <kbd>←</kbd> <kbd>→</kbd> switch tab (on th
 
 ## Install
 
-The [website’s Install section](https://koskokos2.github.io/opencode-loom/#install) includes the setup snippets and requirements. On the closing slide, **Installation** takes you directly there; **Back to website** opens the introduction.
+The [website’s Install section](https://koskokos2.github.io/opencode-loom/#install) includes the setup snippets and requirements. The closing slide pairs its headline with a short guide to reviewing a PR. Beneath the headline, **Installation** opens setup and **Back to website** opens the introduction.
 
 1. Clone the repo and install its dependencies:
 
@@ -149,6 +149,15 @@ The [website’s Install section](https://koskokos2.github.io/opencode-loom/#ins
 
 OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the message box to open Sessions.
 
+**Recommended: faster Git status.** For large projects, enable Git’s file watcher and untracked-file cache so `git status` can skip unchanged files and directories. With the watcher enabled, Loom checks folder status every 10 seconds instead of 60. Run these commands once in the main checkout of each project you use with Loom:
+
+```sh
+git config core.fsmonitor true
+git config core.untrackedCache true
+```
+
+Then run `git status` once in each worktree to initialize the watcher and cache.
+
 | Requirement                  | Status       | Notes                                                                                                                                 |
 | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | OpenCode Desktop             | Required     | Works with the app's built-in local server. Sessions on other servers you've added aren't listed.                                     |
@@ -162,12 +171,6 @@ OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the messag
 - **Turn it off without uninstalling.** Switch off **Show in left sidebar** in **Settings › Loom** and OpenCode's own list comes back, in whichever layout you picked. You can still open Sessions with <kbd>Shift+Tab</kbd>.
 - **Pins and marks are stored by Loom.** Pins, unread marks, hidden and collapsed folders and Loom's settings survive restarts. OpenCode's built-in list doesn't see them.
 - **Only git and gh talk to the network.** Loom runs your local git and GitHub CLI with your existing credentials. It has no account, server or analytics of its own.
-- **Faster refreshes on big repos.** Folders refresh every 60 seconds, or every 10 seconds with git's file watcher on. Run this once in each repo's main checkout (worktrees share the setting), then run `git status` once in each worktree so the watcher saves its first snapshot:
-
-  ```sh
-  git config core.fsmonitor true
-  git config core.untrackedCache true
-  ```
 
 ## Development
 

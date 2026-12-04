@@ -2,12 +2,7 @@ let demoCiPrompt = desktopText["pr.fixCiPrompt"]
 ;(() => {
   function showPrompt() {
     const card = document.getElementById("prompt-sample")
-    const values = { branch: "feat/flag-cache", count: "1" }
     function preview() {
-      document.querySelector("[data-expanded-prompt]").textContent = demoCiPrompt.replace(
-        /\{\{\s*(branch|count)\s*\}\}/g,
-        (_, key) => values[key],
-      )
       card.querySelector("[data-reset]").hidden = card.querySelector("[data-customized]").hidden =
         demoCiPrompt === desktopText["pr.fixCiPrompt"]
     }
@@ -34,7 +29,6 @@ let demoCiPrompt = desktopText["pr.fixCiPrompt"]
       }
     }
     card.querySelector("[data-edit]").onclick = edit
-    document.querySelector("[data-prompt-shortcut]").onclick = edit
     card.querySelector("[data-reset]").onclick = (e) =>
       desktopPreview.confirm(e.currentTarget, {
         title: "Reset “Fix CI” to the default?",

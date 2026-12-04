@@ -30,8 +30,17 @@
   let navigation = 0
   const origin = location.protocol === "file:" || location.origin === "null" ? "*" : location.origin
   const send = (data) => frame.contentWindow.postMessage(data, origin)
-  const defaults = (id) =>
-    publishedEditorialChoices[id] || { topic: editorialBlocks[id][0].topic, copy: "statement", format: "original" }
+  const sourceFor = (id) => (Object.hasOwn(editorialBlocks, id) ? id : targets.find((item) => item.id === id)?.sourceId)
+  const defaults = (id) => {
+    const source = sourceFor(id)
+    return (
+      publishedEditorialChoices[source] || {
+        topic: editorialBlocks[source][0].topic,
+        copy: "statement",
+        format: "original",
+      }
+    )
+  }
   function isDefault(id, pick) {
     const base = defaults(id)
     return pick.topic === base.topic && pick.copy === base.copy && pick.format === base.format
@@ -39,8 +48,11 @@
   const current = (id) => picks.get(id) || defaults(id)
   const surface = (item) => (item.slide ? "deck" : "site")
   const neighbors = () => targets.filter((item) => surface(item) === surface(active))
-  const angleOf = (id, topic) => editorialBlocks[id].find((angle) => angle.topic === topic)
-  const wording = (item, angle, copy) => angle[copy] || [item.title, item.lead]
+  const angleOf = (id, topic) => editorialBlocks[sourceFor(id)].find((angle) => angle.topic === topic)
+  const wording = (item, angle, copy) =>
+    item.sourceId && angle.topic === defaults(item.id).topic && copy === defaults(item.id).copy
+      ? [item.title, item.lead]
+      : angle[copy] || [item.title, item.lead]
   const printed = (title) => title.replace("|", " ")
 
   function persist() {
@@ -54,7 +66,7 @@
   }
   function render() {
     const pick = current(active.id)
-    const alternatives = editorialBlocks[active.id]
+    const alternatives = editorialBlocks[sourceFor(active.id)]
     const angle = angleOf(active.id, pick.topic)
     const group = neighbors()
     blockPicker.replaceChildren(
@@ -107,7 +119,10 @@
   }
   function sendDraft(id) {
     const pick = picks.get(id)
-    send({ kind: "loom:draft", id, draft: pick ? editorialDraft(id, pick) : null })
+    const draft = pick ? editorialDraft(sourceFor(id), pick) : null
+    const item = targets.find((target) => target.id === id)
+    if (draft && item.sourceId) draft.copy = wording(item, angleOf(id, pick.topic), pick.copy)
+    send({ kind: "loom:draft", id, draft })
   }
   function choose(id, navigate) {
     const item = targets.find((item) => item.id === id)
@@ -157,7 +172,7 @@
   }
   $("#editor").addEventListener("change", ({ target }) => {
     if (target === blockPicker) choose(target.value, true)
-    if (target.name === "angle") update({ topic: editorialBlocks[active.id][Number(target.value)].topic })
+    if (target.name === "angle") update({ topic: editorialBlocks[sourceFor(active.id)][Number(target.value)].topic })
     if (target.name === "copy") update({ copy: target.value })
     if (target.id === "format") update({ format: target.value })
   })
@@ -224,7 +239,9 @@
   addEventListener("message", ({ source, origin: from, data }) => {
     if (source !== frame.contentWindow || (origin !== "*" && from !== origin)) return
     if (data?.kind === "loom:ready") {
-      targets = data.targets.filter(({ id }) => Object.hasOwn(editorialBlocks, id))
+      targets = data.targets.filter(
+        ({ id, sourceId }) => Object.hasOwn(editorialBlocks, id) || Object.hasOwn(editorialBlocks, sourceId),
+      )
       $("#editor").disabled = false
       restore()
     } else if (data?.kind === "loom:at" && data.navigation === navigation && data.id !== active?.id)

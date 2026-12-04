@@ -40,8 +40,8 @@ body {
 }
 body > .wrap,
 .sec > .wrap,
-.ed-intro,
-.ps-slide.ps-unscaled {
+.site-slide,
+.ps-slide.ps-unscaled > .ps-body {
   max-width: 1392px;
   padding-inline: clamp(20px, 4.5vw, 76px);
 }
@@ -92,6 +92,8 @@ body > .wrap:has(> .nav) {
   position: absolute;
   right: 0;
   min-width: 175px;
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
   padding: 6px;
   background: var(--g2);
   border: 1px solid var(--rule);
@@ -162,6 +164,9 @@ body > .wrap:has(> .nav) {
   max-width: 43ch;
   color: var(--g9);
   font: 400 clamp(16px, 1.4vw, 20px)/1.55 var(--sans);
+}
+.ed-spread > .ed-lede {
+  margin: 0;
 }
 .ed-actions {
   display: flex;
@@ -315,7 +320,7 @@ body > .wrap:has(> .nav) {
   width: min(100%, 860px);
   margin-inline: auto;
 }
-#tour-lines .changes-excerpt {
+:is(#tour-lines, #changes) .changes-excerpt {
   width: 100%;
 }
 .changes-excerpt .excerpt-switch {
@@ -435,7 +440,7 @@ body > .wrap:has(> .nav) {
   overflow: auto;
 }
 :is(#thread-scene, #ready-scene, #draft-scene) .workflow-win,
-:is(#tour-lines, #tour-pr-tools) .stage .win {
+:is(#tour-lines, #tour-pr-tools, #changes, #prs) .stage .win {
   height: 570px;
 }
 .workflow-win .w-panel > .flow-panel {
@@ -748,16 +753,16 @@ body > .wrap:has(> .nav) {
   .workflow-win.review-expanded .review-dock {
     height: min(85dvh, 650px);
   }
-  :is(#tour-lines, #tour-pr-tools) .stage .win {
+  :is(#tour-lines, #tour-pr-tools, #changes, #prs) .stage .win {
     /* Match the stacked PR window: title bar, review panel, then session. */
     height: calc(38px + min(65dvh, 480px) + 240px);
   }
-  #tour-pr-tools .w-panel,
-  #tour-pr-tools .w-main:has(+ .w-panel[hidden]) {
+  :is(#tour-pr-tools, #prs) .w-panel,
+  :is(#tour-pr-tools, #prs) .w-main:has(+ .w-panel[hidden]) {
     flex: 1;
     min-height: 0;
   }
-  #tour-pr-tools .w-panel .review-dock {
+  :is(#tour-pr-tools, #prs) .w-panel .review-dock {
     height: 100%;
   }
 }
@@ -977,11 +982,43 @@ body > .wrap:has(> .nav) {
   padding: var(--slide-pad);
   gap: clamp(14px, 2vw, 30px);
 }
-.ps-slide.ps-unscaled {
+.site-slide {
+  display: grid;
+  gap: var(--air);
+  padding-block: var(--chapter-gap);
+  border-bottom: 1px solid var(--rule);
+}
+.site-slide .ps-fit {
+  position: static;
+  max-width: 100%;
   margin-inline: auto;
-  padding-block: 16px;
+}
+.site-slide .ps-head {
+  margin: 0;
+}
+.site-slide .ps-head:has(> .ed-cue[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.site-slide .ps-head h2 {
+  max-width: none;
+}
+.site-slide .changes-gallery {
+  margin-top: 0;
+}
+#install {
+  padding-bottom: var(--chapter-gap);
+}
+.ps-slide.ps-unscaled {
+  padding: 16px 0;
   gap: 12px;
   overflow: auto;
+}
+.ps-slide.ps-unscaled > .ps-head {
+  margin-inline: var(--slide-pad);
+}
+.ps-slide.ps-unscaled > .ps-body {
+  width: 100%;
+  margin-inline: auto;
 }
 .ps-unscaled .ps-body {
   flex: none;
@@ -1076,6 +1113,7 @@ body > .wrap:has(> .nav) {
   margin-block: auto;
 }
 .sec[data-treatment="case"]:not([data-revealed]) > .wrap > :not(.sec-head, .draft-evidence),
+.site-slide[data-treatment="case"]:not([data-revealed]) > .ps-body,
 .ps-slide[data-treatment="case"]:not([data-revealed]) > .ps-body,
 [data-treatment="case"]:not([data-revealed]) .ed-spread > #hero-figure {
   display: none;
@@ -1118,10 +1156,10 @@ body > .wrap:has(> .nav) {
   }
 }
 @media (max-width: 760px) {
-  #tour-flat .ps-head:has(> .ed-cue[hidden]) h2 {
+  :is(#tour-flat, #flat-list) .ps-head:has(> .ed-cue[hidden]) h2 {
     font-size: min(28px, 5.2vw);
   }
-  #tour-status .ps-head:has(> .ed-cue[hidden]) h2 {
+  :is(#tour-status, #sidebar) .ps-head:has(> .ed-cue[hidden]) h2 {
     font-size: min(28px, 5.5vw);
   }
   .draft-evidence ol {
