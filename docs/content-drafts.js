@@ -607,7 +607,7 @@ const editorialBlocks = {
         "One origin.|Two worktrees.",
         "The sessions inherit their checkout’s folder in the sidebar. Follow the refunds one through to its PR.",
       ],
-      note: ["Start with a prompt.|Finish with a reviewed change.", ""],
+      note: ["Start with an issue.|Finish with a reviewed change.", ""],
       demo: [
         "Pick a chat.|Follow its branch.",
         "Keep “Partial refunds” in mind. We’ll find it in the flat list and again under its worktree.",
