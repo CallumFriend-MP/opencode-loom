@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Diff toolbar playground</title>
+<style>
+  :root {
+    --bg: #151517;
+    --tx: #e8e8ea;
+    --mut: rgba(232, 232, 234, 0.55);
+    --faint: rgba(232, 232, 234, 0.35);
+    --bd: rgba(255, 255, 255, 0.1);
+    --hover: rgba(255, 255, 255, 0.06);
+    --green: #3fb950;
+    --red: #f85149;
+    --blue: #3b6fd1;
+    --amber: #f5a524;
+    --lime: #a3d93a;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: #0d0d0f;
+    color: var(--tx);
+    font: 13px -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 18px; color: var(--mut); max-width: 860px; line-height: 1.5; }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 14px 22px;
+    max-width: 1200px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    background: #121214;
+  }
+  .ctl b { display: block; margin-bottom: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--mut); text-transform: uppercase; }
+  .ctl label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+  .ctl input[type="range"] { width: 100%; }
+  .ctl .hint { margin-top: 4px; font-size: 11.5px; color: var(--mut); line-height: 1.4; }
+  .note {
+    max-width: 1200px; margin: 0 0 14px; padding: 10px 14px; border-left: 2px solid var(--blue);
+    background: #121214; color: var(--mut); line-height: 1.5;
+  }
+  .note b { color: var(--tx); font-weight: 600; }
+
+  /* Panel mock */
+  .panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 560px;
+    min-width: 360px;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    background: var(--bg);
+    overflow: hidden;
+    resize: horizontal;
+  }
+  .bar {
+    display: flex; flex-shrink: 0; align-items: center; gap: 6px;
+    height: 38px; padding: 0 10px; border-bottom: 1px solid var(--bd);
+    overflow: visible; white-space: nowrap;
+  }
+  .spacer { flex: 1; min-width: 0; }
+  .sep { flex-shrink: 0; width: 1px; height: 16px; margin: 0 2px; background: var(--bd); }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+    height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px;
+    background: none; color: var(--tx); font: inherit; cursor: pointer;
+  }
+  .btn:hover, .btn[aria-expanded="true"] { background: var(--hover); }
+  .btn.outlined { border-color: var(--bd); }
+  .btn .chev { color: var(--mut); }
+  .btn:disabled { opacity: 0.4; cursor: default; background: none; }
+  .ibtn {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--mut); cursor: pointer;
+  }
+  .ibtn:hover { background: var(--hover); color: var(--tx); }
+  .ibtn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.1); color: var(--tx); }
+  .ibtn:disabled { opacity: 0.35; cursor: default; background: none; }
+  .add { color: var(--green); }
+  .del { color: var(--red); }
+  .muted { color: var(--mut); }
+  .branch-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Current viewed count */
+  .vcount { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--mut); padding: 0 4px; }
+  .vbar { width: 60px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+  .vbar i { display: block; height: 100%; background: var(--lime); }
+  .vcount.clickable { cursor: pointer; border-radius: 6px; height: 26px; padding: 0 8px; }
+  .vcount.clickable:hover { background: var(--hover); color: var(--tx); }
+  .vcount .done { color: var(--green); }
+
+  /* Split Files control */
+  .split {
+    display: inline-flex; flex-shrink: 0; align-items: stretch; height: 26px;
+    border: 1px solid var(--bd); border-radius: 6px;
+  }
+  .split > button {
+    display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--tx);
+    font: inherit; cursor: pointer; padding: 0 7px;
+  }
+  .split > button:hover, .split > button[aria-expanded="true"] { background: var(--hover); }
+  .split > button:first-child { border-radius: 5px 0 0 5px; color: var(--mut); }
+  .split > button:first-child[aria-pressed="true"] { color: var(--tx); background: rgba(255, 255, 255, 0.1); }
+  .split > button:last-child { border-left: 1px solid var(--bd); border-radius: 0 5px 5px 0; }
+  .split > button:only-child { border-left: 0; border-radius: 5px; }
+  .ring { flex-shrink: 0; }
+
+  /* Popovers */
+  .pop-slot { position: relative; flex-shrink: 0; display: inline-flex; }
+  .pop {
+    position: absolute; top: calc(100% + 4px); right: 0; z-index: 10;
+    width: 340px; max-height: 380px; display: flex; flex-direction: column;
+    border: 1px solid var(--bd); border-radius: 8px; background: #1b1b1e;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+  .pop.left { right: auto; left: 0; width: 230px; }
+  .pop-head { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--bd); }
+  .pop-head input[type="search"] {
+    flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--bd); border-radius: 6px;
+    background: #121214; color: var(--tx); font: inherit; outline: none;
+  }
+  .pop-head label { display: inline-flex; align-items: center; gap: 4px; color: var(--mut); font-size: 12px; cursor: pointer; }
+  .pop-list { overflow: auto; padding: 4px; }
+  .pop-sub { padding: 6px 8px 2px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.03em; }
+  .row {
+    display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; border-radius: 5px; cursor: pointer;
+  }
+  .row:hover { background: var(--hover); }
+  .row .name { flex-shrink: 0; }
+  .row .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 12px; }
+  .row.viewed .name { color: var(--mut); }
+  .badge { width: 12px; font: 600 11px var(--mono); color: var(--amber); }
+  .menu-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 5px; cursor: pointer; }
+  .menu-row:hover { background: var(--hover); }
+  .menu-row.off { opacity: 0.4; cursor: default; background: none; }
+
+  .check {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 14px; height: 14px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 3px; cursor: pointer;
+  }
+  .check[data-on] { background: var(--blue); border-color: var(--blue); }
+
+  /* Body */
+  .body { display: flex; flex: 1; min-height: 0; }
+  .diffs { flex: 1; min-width: 0; overflow: auto; }
+  .tree { width: 38%; min-width: 220px; max-width: 420px; border-left: 1px solid var(--bd); overflow: auto; padding: 6px; }
+  .fh {
+    position: sticky; top: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px;
+    border-bottom: 1px solid var(--bd); background: var(--bg); font-family: var(--mono); font-size: 12px; cursor: pointer;
+  }
+  .fh .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fh .path b { font-weight: 600; }
+  .fh.viewed .path { color: var(--mut); }
+  .fh.flash { animation: flash 1.1s ease-out; }
+  @keyframes flash { from { background: rgba(59, 111, 209, 0.45); } to { background: var(--bg); } }
+  .vbox {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--bd);
+    border-radius: 6px; font: 12px -apple-system, system-ui, sans-serif; color: var(--mut); cursor: pointer;
+  }
+  .vbox[data-on] { color: var(--tx); border-color: rgba(59, 111, 209, 0.6); }
+  .code { padding: 6px 0; font: 12px/18px var(--mono); border-bottom: 1px solid var(--bd); }
+  .code div { padding: 0 12px; white-space: pre; color: var(--mut); }
+  .code .a { background: rgba(63, 185, 80, 0.12); color: #b7e4c0; }
+  .code .d { background: rgba(248, 81, 73, 0.12); color: #f2b8b5; }
+</style>
+</head>
+<body>
+<h1>Diff toolbar playground</h1>
+<p class="lead">
+  Compares the current Changes toolbar with three alternatives for the viewed count and the Files menu. Tick
+  <b>Viewed</b> on file headers to watch the count change. Drag the panel's bottom-right corner to make it narrower.
+</p>
+
+<div class="controls">
+  <div class="ctl">
+    <b>Variant</b>
+    <label><input type="radio" name="variant" value="current" checked /> Current</label>
+    <label><input type="radio" name="variant" value="a" /> 1: Merged Files control</label>
+    <label><input type="radio" name="variant" value="b" /> 2: Clickable count</label>
+    <label><input type="radio" name="variant" value="c" /> 3: No count</label>
+  </div>
+  <div class="ctl">
+    <b>State</b>
+    <label><input type="checkbox" id="hasPr" checked /> Branch has a PR</label>
+    <label><input type="checkbox" id="docked" /> File list docked</label>
+    <label><input type="checkbox" id="oneCommit" /> Single-commit view</label>
+    <div class="hint">The single-commit view shows 3 of the PR's 17 files.</div>
+  </div>
+  <div class="ctl" id="labelCtl">
+    <b>Option 1 label</b>
+    <label><input type="radio" name="label" value="left" checked /> "11 left"</label>
+    <label><input type="radio" name="label" value="frac" /> "6/17"</label>
+    <label><input type="radio" name="label" value="ring" /> Ring + "17"</label>
+  </div>
+  <div class="ctl">
+    <b>Context lines</b>
+    <label><input type="radio" name="ctx" value="three" checked /> Three buttons</label>
+    <label><input type="radio" name="ctx" value="menu" /> One dropdown</label>
+    <div class="hint">Count scope: <select id="scope"><option value="view">Files in this view</option><option value="pr">Whole PR</option></select></div>
+  </div>
+</div>
+
+<div class="note" id="note"></div>
+
+<div class="panel" id="panel" style="width: 1100px">
+  <div class="bar" id="bar"></div>
+  <div class="body">
+    <div class="diffs" id="diffs"></div>
+    <div class="tree" id="tree" hidden></div>
+  </div>
+</div>
+
+<script>
+  const FILES = [
+    ["packages/api/src/orders/OrderValidationService.ts", 48, 31],
+    ["packages/api/src/orders/OrderValidationService.test.ts", 62, 4],
+    ["packages/api/src/orders/schema.ts", 12, 9],
+    ["packages/api/src/orders/index.ts", 3, 1],
+    ["packages/api/src/pricing/discounts.ts", 21, 18],
+    ["packages/api/src/pricing/discounts.test.ts", 30, 2],
+    ["packages/api/src/pricing/currency.ts", 6, 6],
+    ["packages/web/src/checkout/CheckoutForm.tsx", 24, 40],
+    ["packages/web/src/checkout/useCheckout.ts", 11, 7],
+    ["packages/web/src/checkout/Summary.tsx", 8, 12],
+    ["packages/web/src/components/PriceTag.tsx", 5, 3],
+    ["packages/web/src/i18n/en.json", 4, 0],
+    ["packages/shared/src/money.ts", 9, 14],
+    ["packages/shared/src/money.test.ts", 18, 0],
+    ["docs/orders.md", 14, 6],
+    ["package.json", 2, 2],
+    ["CHANGELOG.md", 7, 1],
+  ].map(([path, add, del], i) => ({ path, add, del, viewed: [0, 2, 3, 6, 11, 15].includes(i), collapsed: false }))
+  FILES.forEach((f) => (f.collapsed = f.viewed))
+  const COMMIT_FILES = new Set([0, 1, 4])
+
+  const state = {
+    variant: "current", label: "left", ctx: "three", scope: "view",
+    hasPr: true, docked: false, oneCommit: false,
+    open: null, query: "", hideViewed: false, split: false, allLines: false,
+  }
+
+  const NOTES = {
+    current: "<b>Current.</b> Count and bar sit after the branch; the Files menu is separated from the tree toggle by five buttons, and both use a folder icon.",
+    a: "<b>Option 1.</b> One control at the far right. The icon docks the list; the chevron opens the popover (hidden while docked). The label carries review progress when there's a PR and the file count otherwise. The popover can hide viewed files and lists unviewed first.",
+    b: "<b>Option 2.</b> Plain \"6/17\" text, no bar. Clicking jumps to the next unviewed file. The Files menu moves next to the tree toggle with a list icon.",
+    c: "<b>Option 3.</b> No count: header checkboxes, dimming and auto-collapse carry progress. The Files menu moves next to the tree toggle.",
+  }
+
+  const I = {
+    commit: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v4.5M8 10.5V15"/></svg>',
+    branch: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5" r="1.5"/><path d="M4.5 5v6M11.5 6.5c0 3-7 2-7 4.5"/></svg>',
+    chev: '<svg class="chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>',
+    folder: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.5 4.5v8h13v-7H8L6.5 3.5h-5z"/></svg>',
+    list: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.5" cy="4" r=".8" fill="currentColor"/><circle cx="2.5" cy="8" r=".8" fill="currentColor"/><circle cx="2.5" cy="12" r=".8" fill="currentColor"/></svg>',
+    sidebar: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 2.5v11"/></svg>',
+    sidebarOn: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 2.5h3a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-3z" fill="currentColor"/></svg>',
+    less: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M7 4h7M7 8h7M7 12h7M1.5 8h3"/></svg>',
+    more: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M7 4h7M7 8h7M7 12h7M1.5 8h3M3 6.5v3"/></svg>',
+    all: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M7 4h7M7 8h7M7 12h7M3 2.5v11M1.5 4L3 2.5 4.5 4M1.5 12L3 13.5 4.5 12"/></svg>',
+    openIn: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M9 2.5h4.5V7M13.5 2.5L7 9M11.5 9.5v4h-9v-9h4"/></svg>',
+    dots: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg>',
+    split: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8 2.5v11"/></svg>',
+    collapse: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 8h12M5 3l3 3 3-3M5 13l3-3 3 3"/></svg>',
+    expand: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10 6l3.5-3.5M6 10l-3.5 3.5M10 2.5h3.5V6M6 13.5H2.5V10"/></svg>',
+    tick: '<svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="2.4"><path d="M3 8.5l3 3 7-7"/></svg>',
+  }
+
+  const viewFiles = () => (state.oneCommit ? FILES.filter((_, i) => COMMIT_FILES.has(i)) : FILES)
+  const progress = () => {
+    const scope = state.scope === "pr" ? FILES : viewFiles()
+    const viewed = scope.filter((f) => f.viewed).length
+    return { viewed, total: scope.length, left: scope.length - viewed }
+  }
+  const check = (on) => `<span class="check" ${on ? "data-on" : ""}>${on ? I.tick : ""}</span>`
+  const ibtn = (icon, label, attrs = "") => `<button class="ibtn" title="${label}" aria-label="${label}" ${attrs}>${icon}</button>`
+  const ring = (p) => {
+    const r = 6, c = 2 * Math.PI * r, done = p.total ? p.viewed / p.total : 0
+    const color = p.left === 0 ? "var(--green)" : "var(--lime)"
+    return `<svg class="ring" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="${r}" fill="none" stroke="rgba(255,255,255,.15)" stroke-width="2"/><circle cx="8" cy="8" r="${r}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="${c * done} ${c}" transform="rotate(-90 8 8)" stroke-linecap="round"/></svg>`
+  }
+
+  // ---- Toolbar pieces ----
+  const modeBtn = () => state.oneCommit
+    ? `<button class="btn outlined">${I.commit}<span style="font-family:var(--mono)">a1b2c3d</span><span class="muted">Validate discount codes</span>${I.chev}</button>`
+    : `<button class="btn outlined">${I.commit}<span>All commits</span><span class="add">+252</span><span class="del">−156</span>${I.chev}</button>`
+  const branchBtn = () => `<button class="btn outlined">${I.branch}<span class="branch-name">feature/order-validation</span>${I.chev}</button>`
+
+  const countCurrent = () => {
+    if (!state.hasPr) return ""
+    const p = progress()
+    return `<span class="vcount" title="${p.viewed} of ${p.total} files viewed"><span class="vbar"><i style="width:${(p.viewed / p.total) * 100}%"></i></span>${p.viewed} / ${p.total} viewed</span>`
+  }
+  const countB = () => {
+    if (!state.hasPr) return ""
+    const p = progress()
+    const body = p.left === 0 ? `<span class="done">All viewed</span>` : `${p.viewed}/${p.total} viewed`
+    return `<span class="vcount clickable" data-act="next" title="${p.left ? "Jump to next unviewed file" : "Every file is viewed"}">${body}</span>`
+  }
+
+  const ctxGroup = () => {
+    if (state.ctx === "three")
+      return `<span class="sep"></span>${ibtn(I.less, "Less context")}${ibtn(I.more, "More context")}${ibtn(I.all, "Show all lines", `aria-pressed="${state.allLines}" data-act="all"`)}`
+    return `<span class="sep"></span><span class="pop-slot"><button class="btn" data-act="pop:ctx" aria-expanded="${state.open === "ctx"}">${I.all}<span class="muted">${state.allLines ? "All lines" : "3 lines"}</span>${I.chev}</button>${
+      state.open === "ctx"
+        ? `<div class="pop left"><div class="pop-list">
+            <div class="menu-row" data-act="noop">${I.less} Less context</div>
+            <div class="menu-row" data-act="noop">${I.more} More context</div>
+            <div class="menu-row" data-act="all">${I.all} Show all lines <span class="spacer"></span>${check(state.allLines)}</div>
+          </div></div>` : ""}</span>`
+  }
+
+  const rightCommon = () =>
+    ibtn(I.openIn, "Open in editor") + ibtn(I.dots, "More") +
+    ibtn(I.split, "Split view", `aria-pressed="${state.split}" data-act="split"`) +
+    ibtn(I.collapse, "Collapse all") + ibtn(I.expand, "Expand panel")
+  const treeToggle = () => ibtn(state.docked ? I.sidebarOn : I.sidebar, state.docked ? "Hide file list" : "Show file list", `aria-pressed="${state.docked}" data-act="dock"`)
+
+  const filesMenu = (icon) => state.docked ? "" :
+    `<span class="pop-slot"><button class="btn outlined" data-act="pop:files" aria-expanded="${state.open === "files"}" title="${viewFiles().length} files changed">${icon}<span>${viewFiles().length}</span>${I.chev}</button>${state.open === "files" ? filesPop(false) : ""}</span>`
+
+  const splitLabel = () => {
+    const n = viewFiles().length
+    if (!state.hasPr) return `<span>${n}</span>`
+    const p = progress()
+    if (state.label === "ring") return `${ring(p)}<span>${n}</span>`
+    if (state.label === "frac") return `<span>${p.viewed}/${p.total}</span>`
+    return p.left === 0 ? `<span class="add">All viewed</span>` : `<span>${p.left} left</span>`
+  }
+  const filesSplit = () => {
+    const p = progress()
+    const tip = state.hasPr ? `${p.viewed} of ${p.total} viewed · ${viewFiles().length} files` : `${viewFiles().length} files changed`
+    const toggle = `<button aria-pressed="${state.docked}" data-act="dock" title="${state.docked ? "Hide file list" : "Show file list"}">${state.docked ? I.sidebarOn : I.sidebar}</button>`
+    const menu = state.docked
+      ? `<button title="${tip}" data-act="noop" style="cursor:default">${splitLabel()}</button>`
+      : `<button data-act="pop:files" aria-expanded="${state.open === "files"}" title="${tip}">${splitLabel()}${I.chev}</button>`
+    return `<span class="pop-slot"><span class="split">${toggle}${menu}</span>${state.open === "files" ? filesPop(true) : ""}</span>`
+  }
+
+  function filesPop(smart) {
+    const canHide = smart && state.hasPr
+    return `<div class="pop"><div class="pop-head"><input type="search" id="q" placeholder="Search files" value="${state.query}" />${
+      canHide ? `<label data-act="hideViewed">${check(state.hideViewed)} Hide viewed</label>` : ""
+    }</div><div class="pop-list" id="poplist">${popRows(smart)}</div></div>`
+  }
+  function popRows(smart) {
+    const q = state.query.trim().toLowerCase()
+    let files = viewFiles().filter((f) => !q || f.path.toLowerCase().includes(q))
+    const row = (f) => {
+      const slash = f.path.lastIndexOf("/")
+      return `<div class="row ${f.viewed && state.hasPr ? "viewed" : ""}" data-jump="${f.path}">${
+        state.hasPr ? `<span data-viewed="${f.path}">${check(f.viewed)}</span>` : ""
+      }<span class="badge">M</span><span class="name">${f.path.slice(slash + 1)}</span><span class="dir">${slash > 0 ? f.path.slice(0, slash) : ""}</span></div>`
+    }
+    if (!(smart && state.hasPr)) return files.map(row).join("")
+    if (state.hideViewed) files = files.filter((f) => !f.viewed)
+    const todo = files.filter((f) => !f.viewed), done = files.filter((f) => f.viewed)
+    return (todo.length ? `<div class="pop-sub">To review · ${todo.length}</div>` + todo.map(row).join("") : "") +
+      (done.length ? `<div class="pop-sub">Viewed · ${done.length}</div>` + done.map(row).join("") : "")
+  }
+
+  function renderBar() {
+    const v = state.variant
+    let html = modeBtn() + branchBtn()
+    if (v === "current") html += countCurrent() + ctxGroup() + `<span class="spacer"></span>` + filesMenu(I.folder) + rightCommon() + treeToggle()
+    if (v === "a") html += ctxGroup() + `<span class="spacer"></span>` + rightCommon() + filesSplit()
+    if (v === "b") html += countB() + ctxGroup() + `<span class="spacer"></span>` + rightCommon() + filesMenu(I.list) + treeToggle()
+    if (v === "c") html += ctxGroup() + `<span class="spacer"></span>` + rightCommon() + filesMenu(I.list) + treeToggle()
+    document.getElementById("bar").innerHTML = html
+    const q = document.getElementById("q")
+    if (q) {
+      q.focus()
+      q.setSelectionRange(q.value.length, q.value.length)
+    }
+  }
+
+  function renderDiffs() {
+    document.getElementById("diffs").innerHTML = viewFiles().map((f) => {
+      const slash = f.path.lastIndexOf("/")
+      const box = state.hasPr ? `<span class="vbox" data-viewed="${f.path}" ${f.viewed ? "data-on" : ""}>${check(f.viewed)} Viewed</span>` : ""
+      const code = f.collapsed ? "" : `<div class="code">
+        <div>  export function validate(order: Order) {</div>
+        <div class="d">-   if (!order.items.length) return false</div>
+        <div class="a">+   if (order.items.length === 0) return { ok: false, reason: "empty" }</div>
+        <div class="a">+   const total = sum(order.items.map((item) => item.price))</div>
+        <div>    return checkDiscounts(order, total)</div>
+        <div>  }</div></div>`
+      return `<div class="fh ${f.viewed && state.hasPr ? "viewed" : ""}" data-fh="${f.path}" data-toggle="${f.path}">
+        <span class="muted">${f.collapsed ? "›" : "⌄"}</span>
+        <span class="path">${f.path.slice(0, slash + 1)}<b>${f.path.slice(slash + 1)}</b></span>
+        <span class="add">+${f.add}</span><span class="del">−${f.del}</span><span class="spacer"></span>${box}</div>${code}`
+    }).join("")
+  }
+
+  function renderTree() {
+    const tree = document.getElementById("tree")
+    tree.hidden = !state.docked
+    if (!state.docked) return
+    tree.innerHTML = viewFiles().map((f) => {
+      const slash = f.path.lastIndexOf("/")
+      return `<div class="row ${f.viewed && state.hasPr ? "viewed" : ""}" data-jump="${f.path}">${
+        state.hasPr ? `<span data-viewed="${f.path}">${check(f.viewed)}</span>` : ""
+      }<span class="badge">M</span><span class="name">${f.path.slice(slash + 1)}</span><span class="dir">${slash > 0 ? f.path.slice(0, slash) : ""}</span></div>`
+    }).join("")
+  }
+
+  function render() {
+    document.getElementById("note").innerHTML = NOTES[state.variant]
+    document.getElementById("labelCtl").style.opacity = state.variant === "a" ? 1 : 0.4
+    renderBar()
+    renderDiffs()
+    renderTree()
+  }
+
+  function jump(path) {
+    const file = FILES.find((f) => f.path === path)
+    if (file.collapsed) {
+      file.collapsed = false
+      renderDiffs()
+    }
+    const el = document.querySelector(`[data-fh="${CSS.escape(path)}"]`)
+    const diffs = document.getElementById("diffs")
+    diffs.scrollTo({ top: el.offsetTop, behavior: "smooth" })
+    el.classList.remove("flash")
+    void el.offsetWidth
+    el.classList.add("flash")
+  }
+
+  document.addEventListener("click", (event) => {
+    const t = event.target
+    const viewedEl = t.closest("[data-viewed]")
+    if (viewedEl) {
+      const f = FILES.find((x) => x.path === viewedEl.dataset.viewed)
+      f.viewed = !f.viewed
+      f.collapsed = f.viewed
+      return render()
+    }
+    const jumpEl = t.closest("[data-jump]")
+    if (jumpEl) {
+      state.open = null
+      render()
+      return jump(jumpEl.dataset.jump)
+    }
+    const toggleEl = t.closest("[data-toggle]")
+    if (toggleEl) {
+      const f = FILES.find((x) => x.path === toggleEl.dataset.toggle)
+      f.collapsed = !f.collapsed
+      return renderDiffs()
+    }
+    const act = t.closest("[data-act]")?.dataset.act
+    if (!act) {
+      if (state.open && !t.closest(".pop")) {
+        state.open = null
+        renderBar()
+      }
+      return
+    }
+    if (act.startsWith("pop:")) {
+      const name = act.slice(4)
+      state.open = state.open === name ? null : name
+      state.query = ""
+      return renderBar()
+    }
+    if (act === "dock") {
+      state.docked = !state.docked
+      document.getElementById("docked").checked = state.docked
+      state.open = null
+      return render()
+    }
+    if (act === "split") state.split = !state.split
+    if (act === "all") state.allLines = !state.allLines
+    if (act === "hideViewed") state.hideViewed = !state.hideViewed
+    if (act === "next") {
+      const next = viewFiles().find((f) => !f.viewed)
+      if (next) jump(next.path)
+      return
+    }
+    renderBar()
+  })
+
+  document.addEventListener("input", (event) => {
+    if (event.target.id === "q") {
+      state.query = event.target.value
+      document.getElementById("poplist").innerHTML = popRows(state.variant === "a")
+      return
+    }
+    const { name, id, value, checked } = event.target
+    if (name === "variant") state.variant = value
+    if (name === "label") state.label = value
+    if (name === "ctx") state.ctx = value
+    if (id === "scope") state.scope = value
+    if (id === "hasPr") state.hasPr = checked
+    if (id === "docked") state.docked = checked
+    if (id === "oneCommit") state.oneCommit = checked
+    state.open = null
+    render()
+  })
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.open) {
+      state.open = null
+      renderBar()
+    }
+  })
+
+  render()
+</script>
+</body>
+</html>

@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Activity strip alignment playground</title>
+<style>
+  :root {
+    --bg: #151517;
+    --tx: #e8e8ea;
+    --mut: rgba(232, 232, 234, 0.55);
+    --bd: rgba(255, 255, 255, 0.1);
+    --green: #3fb950;
+    --blue: #3b6fd1;
+    --amber: #f5a524;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: #0d0d0f;
+    color: var(--tx);
+    font: 13px -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 18px; color: var(--mut); max-width: 820px; line-height: 1.5; }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 14px 22px;
+    max-width: 1200px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    background: #121214;
+  }
+  .ctl b { display: block; margin-bottom: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--mut); text-transform: uppercase; }
+  .ctl label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+  .ctl input[type="range"] { width: 100%; }
+  .ctl .hint { margin-top: 4px; font-size: 11.5px; color: var(--mut); line-height: 1.4; }
+  .readout { font-variant-numeric: tabular-nums; }
+  .readout.ok { color: var(--green); }
+  .readout.off { color: var(--amber); }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+  .presets button {
+    padding: 5px 10px; border: 1px solid var(--bd); border-radius: 6px;
+    background: #17171a; color: var(--tx); font: inherit; cursor: pointer;
+  }
+  .presets button:hover { background: #1f1f23; }
+
+  .stage { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 28px; align-items: flex-start; padding-bottom: 8px; }
+  .col h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--mut); }
+  .zoomwrap { transform-origin: top left; }
+
+  /* Sidebar mock. Geometry copied from tree.css; the 11px side padding stands in for the host panel's. */
+  .sidebar {
+    --side: 11px;
+    --bleed: 0px;
+    --inset: 8px;
+    --radius: 8px;
+    --trim: 4px; /* rows end this far inside the container: list margin -3, padding 1, 6px scrollbar gutter */
+    position: relative;
+    width: 262px;
+    padding: 8px var(--side) 12px;
+    background: var(--bg);
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .sidebar.bleed { --bleed: var(--side); --radius: 0px; --trim: 0px; }
+  .wts { position: relative; }
+  .search { display: flex; align-items: center; gap: 4px; padding: 0 0 10px; }
+  .input {
+    flex: 1; min-width: 0; height: 30px; padding: 0 9px;
+    display: flex; align-items: center;
+    border: 1px solid var(--bd); border-radius: 8px;
+    background: rgba(255, 255, 255, 0.035); color: var(--mut);
+  }
+  .funnel {
+    position: relative; width: 24px; height: 24px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 6px; color: var(--mut);
+  }
+  .funnel:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+  .funnel::after {
+    content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--blue); box-shadow: 0 0 0 1.5px var(--bg);
+  }
+  .funnel svg { width: 14px; height: 14px; }
+
+  .strip {
+    display: flex; align-items: center; gap: 6px;
+    min-height: 22px; margin: -2px 3px 4px 5px;
+    white-space: nowrap; overflow: hidden;
+  }
+  /* Row variant: the strip's box is a session row's box. */
+  .strip.rowbox {
+    margin: -2px calc(var(--trim) - var(--bleed)) 4px calc(-1 * var(--bleed));
+    padding-left: calc(var(--bleed) + var(--inset) - 3px);
+    border-radius: var(--radius);
+  }
+  .strip.rowbox.hover-row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .strip.rowbox.filter-row[data-filtered] { background: color-mix(in srgb, var(--blue) 24%, transparent); }
+  .strip.rowbox.filter-row[data-filtered] .sgroup[aria-pressed="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+  .sgroup {
+    display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px;
+    height: 20px; padding: 0 3px; border: 0; border-radius: 5px;
+    background: transparent; color: inherit; font: inherit; cursor: pointer;
+  }
+  .sgroup:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .strip.rowbox.hover-row:hover .sgroup:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+  .sgroup[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 24%, transparent); }
+  .scount { font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .spinner {
+    width: 12px; height: 12px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .wait { width: 12px; height: 12px; color: var(--amber); }
+  .dot { width: 7px; height: 7px; margin: 0 2.5px; border-radius: 50%; background: var(--blue); }
+  .spush { flex: 1; }
+  .ssep { flex: none; width: 1px; height: 12px; background: var(--bd); }
+  .prs { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; }
+  .pr {
+    display: flex; align-items: center; flex-shrink: 0;
+    padding: 1px 2px; border: 1px solid transparent; border-radius: 4px;
+    color: var(--green); cursor: pointer;
+  }
+  .pr:hover { border-color: color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); }
+  .pr svg { width: 12px; height: 12px; display: block; }
+  .prfold svg { width: 12px; height: 12px; color: var(--green); }
+
+  .list { margin-right: -3px; padding: 0 1px 0 0; overflow-y: scroll; scrollbar-gutter: stable; }
+  .list::-webkit-scrollbar { width: 6px; }
+  .list::-webkit-scrollbar-thumb { background: transparent; }
+  /* Edge to edge: the list spans the whole panel. A real build would need an overlay scrollbar here. */
+  .bleed .list { margin: 0 calc(-1 * var(--bleed)); padding: 0; overflow: hidden; scrollbar-gutter: auto; }
+  .label { padding: 4px calc(var(--bleed) + var(--inset)) 3px; font-size: 11px; font-weight: 500; opacity: 0.45; }
+  .pinned { position: relative; margin-bottom: 10px; padding-bottom: 10px; }
+  .pinned::after {
+    content: ""; position: absolute; left: calc(var(--bleed) + var(--inset)); right: calc(var(--bleed) + var(--inset)); bottom: 0;
+    height: 1px; background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+  .row {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    min-height: 26px; padding: 2px calc(var(--bleed) + var(--inset)); border-radius: var(--radius); cursor: pointer;
+  }
+  .row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .row.sel { background: color-mix(in srgb, currentColor 12%, transparent); }
+  .row .pin { width: 14px; height: 14px; opacity: 0.5; flex: none; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .muted { color: var(--mut); font-size: 12px; flex: none; }
+
+  .guides { position: absolute; top: 0; bottom: 0; left: 0; right: 0; pointer-events: none; display: none; }
+  .show-guides .guides { display: block; }
+  .guide { position: absolute; top: -8px; bottom: -12px; width: 0; border-left: 1px dashed; }
+  .guide.funnel-c { border-color: rgba(90, 140, 240, 1); }
+  .guide.row-edge { border-color: rgba(245, 165, 36, 0.7); }
+  .guide.content-edge { border-color: rgba(63, 185, 80, 0.6); }
+  .legend { display: flex; gap: 14px; margin: 0 0 12px; font-size: 11px; color: var(--mut); }
+  .legend i { display: inline-block; width: 14px; border-top: 1px dashed; vertical-align: middle; margin-right: 5px; }
+  .measure { margin-top: 6px; font-size: 11.5px; color: var(--mut); }
+</style>
+</head>
+<body>
+<h1>Activity strip alignment</h1>
+<p class="lead">
+  The left column is what ships now; the right column follows the controls. Hover the strip and the rows, and click a
+  strip group to try the filtered state. "Edge to edge" runs hover backgrounds across the whole panel with square
+  corners, while text keeps the content inset. The search box stays where it is in every option.
+</p>
+
+<div class="presets">
+  <button data-preset="a">A · Row box, rounded, 8px inset</button>
+  <button data-preset="b">B · Row box, rounded, 4px inset</button>
+  <button data-preset="c">C · Edge to edge, 8px inset</button>
+  <button data-preset="d">D · Edge to edge, 4px inset</button>
+  <button data-preset="e">E · Edge to edge, 0 inset (text on the search box's edge)</button>
+</div>
+
+<div class="controls">
+  <div class="ctl">
+    <b>Hover background</b>
+    <label><input type="radio" name="extent" value="inset" checked /> Inset, rounded (current)</label>
+    <label><input type="radio" name="extent" value="bleed" /> Edge to edge, square</label>
+  </div>
+  <div class="ctl">
+    <b>Content inset <span class="readout" id="insetv"></span></b>
+    <input type="range" id="inset" min="0" max="10" step="1" value="8" />
+    <div class="hint">Left and right padding for rows, labels, the divider and the strip. Measured from the search box's edges.</div>
+  </div>
+  <div class="ctl">
+    <b>Strip box</b>
+    <label><input type="radio" name="box" value="rowbox" checked /> Same box as session rows</label>
+    <label><input type="radio" name="box" value="float" /> Floating (current margins)</label>
+  </div>
+  <div class="ctl">
+    <b>PR position</b>
+    <label><input type="radio" name="pralign" value="funnel" checked /> Centered under the funnel</label>
+    <label><input type="radio" name="pralign" value="inset" /> Right edge on the content inset</label>
+    <div class="hint">Offset from funnel center: <span class="readout" id="off"></span></div>
+  </div>
+  <div class="ctl">
+    <b>Strip hover</b>
+    <label><input type="radio" name="hover" value="button" /> Button tint only (current)</label>
+    <label><input type="radio" name="hover" value="row" checked /> Full-width row tint + button tint</label>
+  </div>
+  <div class="ctl">
+    <b>Filtered state</b>
+    <label><input type="radio" name="filter" value="button" /> Highlight the clicked group only (current)</label>
+    <label><input type="radio" name="filter" value="row" checked /> Highlight the whole strip</label>
+  </div>
+  <div class="ctl">
+    <b>Content</b>
+    <label><input type="radio" name="content" value="mixed" checked /> Marks + one PR</label>
+    <label><input type="radio" name="content" value="pronly" /> One PR only</label>
+    <label><input type="radio" name="content" value="many" /> Marks + three PRs</label>
+    <label><input type="radio" name="content" value="folded" /> Marks + folded PRs</label>
+  </div>
+  <div class="ctl">
+    <b>View</b>
+    <label><input type="checkbox" id="guides" checked /> Show guides</label>
+    <label>Zoom <select id="zoom"><option value="1">1×</option><option value="1.5" selected>1.5×</option><option value="2">2×</option></select></label>
+  </div>
+</div>
+
+<div class="legend">
+  <span><i style="border-color:rgba(90,140,240,1)"></i>Funnel center</span>
+  <span><i style="border-color:rgba(245,165,36,.7)"></i>Row background edges</span>
+  <span><i style="border-color:rgba(63,185,80,.6)"></i>Content inset</span>
+</div>
+
+<div class="stage" id="stage"></div>
+
+<script>
+const ICON = {
+  funnel: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>',
+  pr: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5c0-1.1-.9-2-2-2H7.5M9 3 7.5 4.5 9 6"/></svg>',
+  pin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M9.5 2.5 13.5 6.5 11 7.5 8.5 10 8 13 3 8l3-.5L8.5 5z"/><path d="m5.5 10.5-3 3"/></svg>',
+  wait: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.5v4M8 11v.5" stroke-linecap="round"/></svg>',
+}
+const SIDE = 11
+const state = {
+  extent: "inset", inset: 8, box: "rowbox", pralign: "funnel", hover: "row", filter: "row",
+  content: "mixed", guides: true, zoom: 1.5, filtered: { current: null, proposal: null },
+}
+const PRESETS = {
+  a: { extent: "inset", inset: 8 },
+  b: { extent: "inset", inset: 4 },
+  c: { extent: "bleed", inset: 8 },
+  d: { extent: "bleed", inset: 4 },
+  e: { extent: "bleed", inset: 0 },
+}
+
+function stripInner(which) {
+  const pressed = (k) => (state.filtered[which] === k ? "true" : "false")
+  const marks = `<button class="sgroup" data-k="wait" aria-pressed="${pressed("wait")}"><span class="wait">${ICON.wait}</span></button><button class="sgroup" data-k="run" aria-pressed="${pressed("run")}"><span class="spinner"></span></button><button class="sgroup" data-k="unread" aria-pressed="${pressed("unread")}"><span class="dot"></span></button>`
+  const pr = `<span class="pr">${ICON.pr}</span>`
+  const c = state.content
+  const hasMarks = c !== "pronly"
+  const prs = c === "many" ? `<span class="prs">${pr}${pr}${pr}</span>` : c === "folded" ? `<span class="sgroup prfold">${ICON.pr}<span class="scount">5</span></span>` : `<span class="prs">${pr}</span>`
+  return `${hasMarks ? marks : ""}<span class="spush"></span>${hasMarks ? '<span class="ssep"></span>' : ""}${prs}`
+}
+
+// Strip right padding inside its row box. The last PR item is 18px wide with its 12px icon centered;
+// the funnel's center sits 12px inside the search row's right edge.
+function stripPadRight() {
+  const bleed = state.extent === "bleed" ? SIDE : 0
+  const trim = state.extent === "bleed" ? 0 : 4
+  const pad = state.pralign === "funnel" ? 3 - trim + bleed : bleed + state.inset - 3
+  return Math.max(0, pad)
+}
+
+function sidebar(which) {
+  const proposal = which === "proposal"
+  const cls = ["strip"]
+  let style = ""
+  if (proposal && state.box === "rowbox") {
+    cls.push("rowbox")
+    if (state.hover === "row") cls.push("hover-row")
+    if (state.filter === "row") cls.push("filter-row")
+    style = `padding-right:${stripPadRight()}px`
+  }
+  const sbcls = ["sidebar"]
+  if (state.guides) sbcls.push("show-guides")
+  if (proposal && state.extent === "bleed") sbcls.push("bleed")
+  const vars = proposal ? `--inset:${state.inset}px` : ""
+  const filtered = state.filtered[which] ? "data-filtered" : ""
+  return `
+  <div class="${sbcls.join(" ")}" style="${vars}">
+    <div class="wts">
+      <div class="search"><div class="input">Search sessions</div><span class="funnel">${ICON.funnel}</span></div>
+      <div class="${cls.join(" ")}" style="${style}" ${filtered} data-which="${which}">${stripInner(which)}</div>
+      <div class="list">
+        <div class="pinned">
+          <div class="label">Pinned</div>
+          <div class="row"><span class="pin">${ICON.pin}</span><span class="name">presentation</span><span class="muted">opencode-loom</span></div>
+          <div class="row sel"><span class="pin">${ICON.pin}</span><span class="name">Review local skill evals</span><span class="muted">dev</span></div>
+        </div>
+        <div class="label">Recent</div>
+        <div class="row"><span class="spinner" style="margin:0 1px"></span><span class="name">Fix flaky checkout test</span><span class="muted">2m</span></div>
+        <div class="row"><span class="dot" style="margin:0 3.5px"></span><span class="name">Refund ledger cleanup</span><span class="muted">1h</span></div>
+        <div class="row"><span style="width:14px;flex:none"></span><span class="name">Draft release notes</span><span class="muted">3h</span></div>
+      </div>
+      <div class="guides"></div>
+    </div>
+  </div>`
+}
+
+function placeGuides(col) {
+  const wts = col.querySelector(".wts")
+  const g = col.querySelector(".guides")
+  const base = wts.getBoundingClientRect()
+  const s = state.zoom
+  const x = (v) => (v - base.left) / s
+  const f = col.querySelector(".funnel").getBoundingClientRect()
+  const row = col.querySelector(".row").getBoundingClientRect()
+  const name = col.querySelector(".pinned .row .pin").getBoundingClientRect()
+  const muted = col.querySelector(".pinned .row .muted").getBoundingClientRect()
+  const lines = [
+    ["row-edge", x(row.left)],
+    ["row-edge", x(row.right)],
+    ["content-edge", x(name.left)],
+    ["content-edge", x(muted.right)],
+    ["funnel-c", x(f.left + f.width / 2)],
+  ]
+  g.innerHTML = lines.map(([c, v]) => `<span class="guide ${c}" style="left:${v}px"></span>`).join("")
+  const prs = col.querySelectorAll(".strip .pr svg, .strip .prfold svg")
+  const last = prs[prs.length - 1]
+  if (!last) return null
+  const icon = last.getBoundingClientRect()
+  return (icon.left + icon.width / 2 - (f.left + f.width / 2)) / s
+}
+
+function syncControls() {
+  for (const el of document.querySelectorAll("input[type=radio]")) el.checked = state[el.name] === el.value
+  document.getElementById("inset").value = state.inset
+  document.getElementById("insetv").textContent = `${state.inset}px`
+}
+
+function render() {
+  syncControls()
+  const stage = document.getElementById("stage")
+  stage.innerHTML = ["current", "proposal"].map((w) => `
+    <div class="col" data-col="${w}">
+      <h2>${w === "current" ? "Current" : "Proposal"}</h2>
+      <div class="zoomwrap" style="transform:scale(${state.zoom}); width:${264 * state.zoom}px">${sidebar(w)}</div>
+      <div class="measure"></div>
+    </div>`).join("")
+  requestAnimationFrame(() => {
+    for (const col of stage.querySelectorAll(".col")) {
+      col.querySelector(".zoomwrap").style.height = col.querySelector(".sidebar").offsetHeight * state.zoom + "px"
+      const off = placeGuides(col)
+      const text = off == null ? "n/a" : `${off > 0 ? "+" : ""}${off.toFixed(1)}px`
+      col.querySelector(".measure").textContent = off == null ? "" : `Last PR icon center vs funnel center: ${text}`
+      if (col.dataset.col === "proposal") {
+        const el = document.getElementById("off")
+        el.textContent = text
+        el.className = "readout " + (off != null && Math.abs(off) <= 0.5 ? "ok" : "off")
+      }
+    }
+  })
+}
+
+document.addEventListener("change", (e) => {
+  const t = e.target
+  if (t.type === "radio") state[t.name] = t.value
+  if (t.id === "guides") state.guides = t.checked
+  if (t.id === "zoom") state.zoom = Number(t.value)
+  render()
+})
+document.getElementById("inset").addEventListener("input", (e) => {
+  state.inset = Number(e.target.value)
+  render()
+})
+document.addEventListener("click", (e) => {
+  const preset = e.target.closest("[data-preset]")
+  if (preset) {
+    Object.assign(state, PRESETS[preset.dataset.preset])
+    render()
+    return
+  }
+  const g = e.target.closest(".sgroup[data-k]")
+  if (!g) return
+  const which = g.closest(".strip").dataset.which
+  state.filtered[which] = state.filtered[which] === g.dataset.k ? null : g.dataset.k
+  render()
+})
+render()
+</script>
+</body>
+</html>

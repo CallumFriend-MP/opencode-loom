@@ -6,11 +6,14 @@ import type {
   ReviewPrSearch,
   GitResult,
   PrCheck,
+  ConversationCursors,
+  OlderConversation,
   PrConversationComment,
   PrReviewer,
   PullRequest,
   PullRequestDetails,
   PullRequests,
+  PullRequestStatuses,
 } from "./rpc"
 
 const TIMEOUT_MS = 30_000
@@ -70,6 +73,7 @@ const QUERY = `query($q: String!, $r: String!, $n: Int!) {
 }`
 
 type Node = {
+  id?: string
   number: number
   title: string
   url: string
@@ -106,26 +110,43 @@ const toPullRequests = (nodes: Partial<Node>[] | undefined): PullRequest[] =>
         comments: node.comments.totalCount + threads.reduce((sum, thread) => sum + thread.comments.totalCount, 0),
         unresolved: threads.filter((thread) => !thread.isResolved).length,
         ...(node.author?.login ? { author: node.author.login } : {}),
+        ...(node.id ? { id: node.id } : {}),
       }
     })
     .sort((a, b) => b.updated - a.updated)
+
+const folderRepos = async (directories: readonly string[]) => {
+  const found = await Promise.all(directories.map(async (directory) => [directory, await repoOf(directory)] as const))
+  const folders: Record<string, string[]> = {}
+  for (const [directory, repo] of found) if (repo) folders[repo] = [...(folders[repo] ?? []), directory]
+  return { folders, list: Object.keys(folders).sort() }
+}
+
+const searchScopes = (list: readonly string[]) => {
+  const scope = list.map((repo) => `repo:${repo}`)
+  return {
+    mine: ["is:pr", "is:open", "author:@me", ...scope].join(" "),
+    requested: ["is:pr", "is:open", "draft:false", "review-requested:@me", ...scope].join(" "),
+  }
+}
+
+const ghFailed = (output: Output, list: string[], folders: Record<string, string[]>): PullRequests | undefined => {
+  if (output.code === "ENOENT") return { status: "missing", repos: list, folders, prs: [] }
+  if (output.code === 0) return undefined
+  const message = `${output.stderr}\n${output.stdout}`.trim()
+  const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
+  return { status: loggedOut ? "logged-out" : "error", message, repos: list, folders, prs: [] }
+}
 
 /**
  * In the GitHub repos behind these folders: the `gh` user's open and draft pull requests, and other open pull requests
  * waiting on their review.
  */
 export async function pullRequests(directories: readonly string[]): Promise<PullRequests> {
-  const folders: Record<string, string[]> = {}
-  for (const directory of directories) {
-    const repo = await repoOf(directory)
-    if (repo) folders[repo] = [...(folders[repo] ?? []), directory]
-  }
-  const list = Object.keys(folders).sort()
+  const { folders, list } = await folderRepos(directories)
   if (list.length === 0) return { status: "ok", repos: [], folders, prs: [], requested: [] }
 
-  const scope = list.map((repo) => `repo:${repo}`)
-  const mine = ["is:pr", "is:open", "author:@me", ...scope].join(" ")
-  const requested = ["is:pr", "is:open", "draft:false", "review-requested:@me", ...scope].join(" ")
+  const { mine, requested } = searchScopes(list)
   const output = await run("gh", [
     "api",
     "graphql",
@@ -138,12 +159,8 @@ export async function pullRequests(directories: readonly string[]): Promise<Pull
     "-F",
     `n=${MAX_PRS}`,
   ])
-  if (output.code === "ENOENT") return { status: "missing", repos: list, folders, prs: [] }
-  if (output.code !== 0) {
-    const message = `${output.stderr}\n${output.stdout}`.trim()
-    const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
-    return { status: loggedOut ? "logged-out" : "error", message, repos: list, folders, prs: [] }
-  }
+  const failure = ghFailed(output, list, folders)
+  if (failure) return failure
 
   type Search = { nodes: Partial<Node>[] } | null
   const data = (JSON.parse(output.stdout) as { data: { mine: Search; requested: Search } }).data
@@ -156,7 +173,250 @@ export async function pullRequests(directories: readonly string[]): Promise<Pull
   }
 }
 
+// GitHub works out a review decision per PR at query time, which makes it the slowest field by far; the list leaves it
+// and the check rollup to pullRequestStatuses so rows can show first.
+const PR_LIST_LIGHT_FIELDS = `nodes {
+      ... on PullRequest {
+        id
+        number
+        title
+        url
+        isDraft
+        updatedAt
+        headRefName
+        baseRefName
+        isCrossRepository
+        author { login }
+        repository { nameWithOwner }
+        comments { totalCount }
+        reviewThreads(first: 100) { nodes { isResolved comments { totalCount } } }
+      }
+    }`
+
+const LIGHT_QUERY = `query($q: String!, $n: Int!) { search(query: $q, type: ISSUE, first: $n) { ${PR_LIST_LIGHT_FIELDS} } }`
+
+/**
+ * One half of pullRequests, `only` the user's own PRs (in `prs`) or those waiting on their review (in `requested`),
+ * without review decisions and checks (left empty, with `partial` set) so it returns sooner. Each PR carries its `id`
+ * for pullRequestStatuses.
+ */
+export async function pullRequestList(
+  directories: readonly string[],
+  only: "mine" | "requested",
+): Promise<PullRequests> {
+  const { folders, list } = await folderRepos(directories)
+  if (list.length === 0) return { status: "ok", repos: [], folders, prs: [], requested: [], partial: false }
+
+  const query = searchScopes(list)[only]
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${LIGHT_QUERY}`,
+    "-f",
+    `q=${query}`,
+    "-F",
+    `n=${MAX_PRS}`,
+  ])
+  const failure = ghFailed(output, list, folders)
+  if (failure) return failure
+  const nodes = (JSON.parse(output.stdout) as { data: { search: { nodes: Partial<Node>[] } | null } }).data.search
+    ?.nodes
+  const found = toPullRequests(nodes?.map((node) => ({ ...node, reviewDecision: null, commits: { nodes: [] } })))
+  return only === "mine"
+    ? { status: "ok", repos: list, folders, prs: found, partial: true }
+    : { status: "ok", repos: list, folders, prs: [], requested: found, partial: true }
+}
+
+const STATUS_QUERY = `query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest { id reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+  }
+}`
+// Small batches queried side by side finish well before one large one.
+const STATUS_BATCH = 5
+
+/** Review decision and check rollup for each pull request id; ids GitHub couldn't resolve are left out. */
+export async function pullRequestStatuses(ids: readonly string[]): Promise<PullRequestStatuses> {
+  const unique = [...new Set(ids)].slice(0, MAX_PRS * 2)
+  const batches: string[][] = []
+  for (let i = 0; i < unique.length; i += STATUS_BATCH) batches.push(unique.slice(i, i + STATUS_BATCH))
+  const outputs = await Promise.all(
+    batches.map((batch) =>
+      run("gh", ["api", "graphql", "-f", `query=${STATUS_QUERY}`, ...batch.flatMap((id) => ["-f", `ids[]=${id}`])]),
+    ),
+  )
+  const statuses: PullRequestStatuses["statuses"] = {}
+  let failed: Output | undefined
+  for (const output of outputs) {
+    if (output.code !== 0) {
+      failed ??= output
+      continue
+    }
+    type StatusNode = Partial<Pick<Node, "reviewDecision" | "commits">> & { id?: string }
+    const nodes = (JSON.parse(output.stdout) as { data: { nodes: (StatusNode | null)[] } }).data.nodes
+    for (const node of nodes) {
+      if (!node?.id) continue
+      statuses[node.id] = {
+        review: node.reviewDecision ?? "",
+        checks: node.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? "",
+      }
+    }
+  }
+  if (failed && Object.keys(statuses).length === 0)
+    return { status: "error", message: `${failed.stderr}\n${failed.stdout}`.trim(), statuses }
+  return { status: "ok", statuses }
+}
+
+// Comments and review summaries, newest 50 of each; `before` pages back to older ones.
+const CONVERSATION_FIELDS = `comments(last: 50) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes { id author { login __typename } body createdAt lastEditedAt url }
+      }
+      reviews(last: 50) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes { id author { login __typename } state body submittedAt lastEditedAt url }
+      }`
+
+type ConversationPage<T> = { pageInfo?: { hasPreviousPage: boolean; startCursor: string | null }; nodes?: T[] }
+type CommentNode = {
+  id: string
+  author: ActorNode
+  body: string
+  createdAt: string
+  lastEditedAt: string | null
+  url: string
+}
+type ReviewNode = {
+  id: string
+  author: ActorNode
+  state: string
+  body: string
+  submittedAt: string | null
+  lastEditedAt: string | null
+  url: string
+}
+
+const parseConversation = (node: {
+  comments?: ConversationPage<CommentNode>
+  reviews?: ConversationPage<ReviewNode>
+}): PrConversationComment[] =>
+  [
+    ...(node.comments?.nodes ?? [])
+      .filter((comment) => comment.body.trim().length > 0)
+      .map((comment) => ({
+        id: comment.id,
+        author: comment.author?.login ?? "ghost",
+        isBot: comment.author?.__typename === "Bot",
+        body: comment.body,
+        created: Date.parse(comment.createdAt),
+        ...(comment.lastEditedAt ? { edited: Date.parse(comment.lastEditedAt) } : {}),
+        url: comment.url,
+      })),
+    ...(node.reviews?.nodes ?? [])
+      .filter((review) => review.state !== "PENDING" && !!review.submittedAt && review.body.trim().length > 0)
+      .map((review) => ({
+        id: review.id,
+        author: review.author?.login ?? "ghost",
+        isBot: review.author?.__typename === "Bot",
+        ...(REVIEW_ROLE[review.state] ? { role: REVIEW_ROLE[review.state] } : {}),
+        body: review.body,
+        created: Date.parse(review.submittedAt!),
+        ...(review.lastEditedAt ? { edited: Date.parse(review.lastEditedAt) } : {}),
+        url: review.url,
+      })),
+  ].sort((a, b) => a.created - b.created)
+
+/** Where older comments and reviews start, for whichever of the two has more; undefined when nothing is older. */
+const conversationCursors = (node: {
+  comments?: ConversationPage<CommentNode>
+  reviews?: ConversationPage<ReviewNode>
+}): ConversationCursors | undefined => {
+  const comments = node.comments?.pageInfo?.hasPreviousPage
+    ? (node.comments.pageInfo.startCursor ?? undefined)
+    : undefined
+  const reviews = node.reviews?.pageInfo?.hasPreviousPage ? (node.reviews.pageInfo.startCursor ?? undefined) : undefined
+  return comments || reviews ? { ...(comments ? { comments } : {}), ...(reviews ? { reviews } : {}) } : undefined
+}
+
+const OLDER_PAGES = 5
+
+const OLDER_CONVERSATION_QUERY = `query($owner: String!, $name: String!, $number: Int!, $comments: String, $reviews: String, $withComments: Boolean!, $withReviews: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(last: 50, before: $comments) @include(if: $withComments) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes { id author { login __typename } body createdAt lastEditedAt url }
+      }
+      reviews(last: 50, before: $reviews) @include(if: $withReviews) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes { id author { login __typename } state body submittedAt lastEditedAt url }
+      }
+    }
+  }
+}`
+
+/** The next older page of a pull request's comments and review summaries, before the given cursors. */
+export async function olderConversation(
+  repo: string,
+  number: number,
+  cursors: ConversationCursors,
+): Promise<OlderConversation> {
+  const [owner, name] = repo.split("/")
+  if (!owner || !name || !Number.isInteger(number) || (!cursors.comments && !cursors.reviews))
+    return { status: "error", message: "Invalid request" }
+  const conversation: PrConversationComment[] = []
+  let next: ConversationCursors | undefined = cursors
+  // A page can hold only reviews without text (line comments live in threads), which show nothing; keep paging
+  // until something shows or nothing older is left, within a few requests.
+  for (let page = 0; next && conversation.length === 0 && page < OLDER_PAGES; page++) {
+    const output = await run("gh", [
+      "api",
+      "graphql",
+      "-f",
+      `query=${OLDER_CONVERSATION_QUERY}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-F",
+      `number=${number}`,
+      "-F",
+      `withComments=${!!next.comments}`,
+      "-F",
+      `withReviews=${!!next.reviews}`,
+      ...(next.comments ? ["-f", `comments=${next.comments}`] : []),
+      ...(next.reviews ? ["-f", `reviews=${next.reviews}`] : []),
+    ])
+    if (output.code === "ENOENT") return { status: "missing" }
+    if (output.code !== 0) return { status: "error", message: `${output.stderr}\n${output.stdout}`.trim() }
+    let pr: { comments?: ConversationPage<CommentNode>; reviews?: ConversationPage<ReviewNode> } | null | undefined
+    try {
+      pr = (
+        JSON.parse(output.stdout) as {
+          data?: {
+            repository?: {
+              pullRequest?: { comments?: ConversationPage<CommentNode>; reviews?: ConversationPage<ReviewNode> } | null
+            } | null
+          }
+        }
+      ).data?.repository?.pullRequest
+    } catch {
+      return { status: "error", message: "Unexpected response from GitHub CLI" }
+    }
+    if (!pr) return { status: "error", message: "Pull request not found" }
+    conversation.push(...parseConversation(pr))
+    next = conversationCursors(pr)
+  }
+  return {
+    status: "ok",
+    conversation: conversation.sort((a, b) => a.created - b.created),
+    ...(next ? { more: next } : {}),
+  }
+}
+
 const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     viewerPermission
     mergeCommitAllowed
@@ -227,25 +487,7 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           }
         }
       }
-      comments(last: 50) {
-        nodes {
-          id
-          author { login __typename }
-          body
-          createdAt
-          url
-        }
-      }
-      reviews(last: 50) {
-        nodes {
-          id
-          author { login __typename }
-          state
-          body
-          submittedAt
-          url
-        }
-      }
+      ${CONVERSATION_FIELDS}
       reviewThreads(first: 100) {
         nodes {
           id
@@ -367,17 +609,27 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   if (output.code === "ENOENT") return { status: "missing" }
   if (output.code !== 0) {
     const message = `${output.stderr}\n${output.stdout}`.trim()
+    // Also what GitHub says for an issue's number: issues and PRs share numbers.
+    if (/Could not resolve to a PullRequest/i.test(message)) {
+      return { status: "error", message: `No pull request #${number} in ${repo}` }
+    }
     const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
     return { status: loggedOut ? "logged-out" : "error", message }
   }
   let pr: Record<string, any> | null
   let repoNode: Record<string, any> = {}
+  let viewer = ""
   try {
-    const repository = (
+    const data = (
       JSON.parse(output.stdout) as {
-        data?: { repository?: (Record<string, any> & { pullRequest?: Record<string, any> | null }) | null }
+        data?: {
+          viewer?: { login?: string } | null
+          repository?: (Record<string, any> & { pullRequest?: Record<string, any> | null }) | null
+        }
       }
-    ).data?.repository
+    ).data
+    viewer = data?.viewer?.login ?? ""
+    const repository = data?.repository
     repoNode = repository ?? {}
     pr = repository?.pullRequest ?? null
   } catch {
@@ -417,38 +669,8 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     .map(([login, state]) => ({ login, state }))
     .sort((a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login))
 
-  const conversation: PrConversationComment[] = [
-    ...((pr.comments?.nodes ?? []) as { id: string; author: ActorNode; body: string; createdAt: string; url: string }[])
-      .filter((comment) => comment.body.trim().length > 0)
-      .map((comment) => ({
-        id: comment.id,
-        author: comment.author?.login ?? "ghost",
-        isBot: comment.author?.__typename === "Bot",
-        body: comment.body,
-        created: Date.parse(comment.createdAt),
-        url: comment.url,
-      })),
-    ...(
-      (pr.reviews?.nodes ?? []) as {
-        id: string
-        author: ActorNode
-        state: string
-        body: string
-        submittedAt: string | null
-        url: string
-      }[]
-    )
-      .filter((review) => review.state !== "PENDING" && !!review.submittedAt && review.body.trim().length > 0)
-      .map((review) => ({
-        id: review.id,
-        author: review.author?.login ?? "ghost",
-        isBot: review.author?.__typename === "Bot",
-        ...(REVIEW_ROLE[review.state] ? { role: REVIEW_ROLE[review.state] } : {}),
-        body: review.body,
-        created: Date.parse(review.submittedAt!),
-        url: review.url,
-      })),
-  ].sort((a, b) => a.created - b.created)
+  const conversation = parseConversation(pr)
+  const conversationMore = conversationCursors(pr)
 
   const threads = (pr.reviewThreads.nodes as ThreadNode[]).map((thread) => ({
     id: thread.id,
@@ -493,6 +715,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       mergeable: pr.mergeable ?? "",
       mergeState: pr.mergeStateStatus ?? "",
       viewerIsAuthor: !!pr.viewerDidAuthor,
+      viewer,
       viewerReview: pr.viewerLatestReview?.state ?? "",
       description: typeof pr.body === "string" ? pr.body : "",
       headSha: typeof pr.headRefOid === "string" ? pr.headRefOid : "",
@@ -512,6 +735,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       checkItems,
       reviewers,
       conversation,
+      ...(conversationMore ? { conversationMore } : {}),
       threads,
     },
   }
@@ -593,7 +817,6 @@ export async function mergePullRequest(input: {
   sha: string
   method: "merge" | "squash" | "rebase"
   title?: string
-  message?: string
   branch?: string
   deleteBranch?: boolean
 }): Promise<GitResult> {
@@ -612,19 +835,81 @@ export async function mergePullRequest(input: {
     "-f",
     `sha=${sha}`,
   ]
-  if (method !== "rebase" && input.title?.trim()) args.push("-f", `commit_title=${input.title.trim()}`)
-  if (method !== "rebase" && input.message?.trim()) args.push("-f", `commit_message=${input.message.trim()}`)
-  const merged = await run("gh", args)
-  if (merged.code !== 0) return ghResult(merged, "Couldn't merge pull request")
+  const commit: string[] = []
+  if (method !== "rebase" && input.title?.trim()) commit.push("-f", `commit_title=${input.title.trim()}`)
+  const merged = await run("gh", [...args, ...commit])
+  if (merged.code !== 0) {
+    if (!/asynchronous merge endpoint/i.test(`${merged.stderr}\n${merged.stdout}`))
+      return ghResult(merged, "Couldn't merge pull request")
+    const result = await mergeAsync(repo, number, sha, method, commit)
+    if (result) return result
+  }
   if (input.deleteBranch && input.branch && /^(?!-)(?!.*\.\.)[\w./-]+$/.test(input.branch)) {
     const deleted = await run("gh", ["api", "-X", "DELETE", `repos/${repo}/git/refs/heads/${input.branch}`])
-    if (deleted.code !== 0)
+    // Something else (such as the repo's own auto-delete) already removed it, which is the outcome asked for.
+    if (deleted.code !== 0 && !/Reference does not exist/i.test(`${deleted.stderr}\n${deleted.stdout}`))
       return {
         ok: true,
         output: `Merged, but the branch wasn't deleted: ${deleted.stderr.trim() || deleted.stdout.trim()}`,
       }
   }
   return { ok: true, output: "" }
+}
+
+const ASYNC_MERGE_POLL_MS = 1_000
+const ASYNC_MERGE_WAIT_MS = 45_000
+
+type AsyncMerge = { status?: string; details?: { message?: string; uuid?: string } }
+
+const parseAsyncMerge = (stdout: string): AsyncMerge | undefined => {
+  try {
+    return JSON.parse(stdout) as AsyncMerge
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Merges through the asynchronous endpoint, which GitHub requires for stacked PRs, and waits for the background merge
+ * to finish. Returns undefined once the PR is merged; any other outcome is returned as the final result, so callers
+ * must not delete the head branch then: deleting it before the merge lands would close the PR instead.
+ */
+async function mergeAsync(
+  repo: string,
+  number: number,
+  sha: string,
+  method: string,
+  commit: string[],
+): Promise<GitResult | undefined> {
+  const started = await run("gh", [
+    "api",
+    "-X",
+    "PUT",
+    `repos/${repo}/pulls/${number}/merge-async`,
+    "-f",
+    `merge_method=${method}`,
+    "-f",
+    `sha=${sha}`,
+    "-f",
+    "merge_action=direct_merge",
+    ...commit,
+  ])
+  let state = parseAsyncMerge(started.stdout)
+  // A 409 means a merge for this PR is already pending; follow that one instead.
+  if (started.code !== 0 && !state?.details?.uuid) return ghResult(started, "Couldn't merge pull request")
+  const uuid = state?.details?.uuid
+  const deadline = Date.now() + ASYNC_MERGE_WAIT_MS
+  while (state?.status === "pending") {
+    if (!uuid || Date.now() > deadline)
+      return { ok: true, output: "GitHub is still merging in the background. Refresh in a moment to see the result." }
+    await new Promise((resolve) => setTimeout(resolve, ASYNC_MERGE_POLL_MS))
+    const polled = await run("gh", ["api", `repos/${repo}/pulls/${number}/merge-async/${uuid}`])
+    if (polled.code !== 0) return ghResult(polled, "Couldn't check the merge result")
+    state = parseAsyncMerge(polled.stdout)
+  }
+  if (state?.status === "merged") return undefined
+  if (state?.status === "enqueued") return { ok: true, output: "Added to the merge queue." }
+  return { ok: false, output: state?.details?.message || "Couldn't merge pull request" }
 }
 
 /** Submits a "changes requested" review as the `gh` user; GitHub requires the summary `body`. */

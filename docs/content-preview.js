@@ -1,49 +1,31 @@
-window.initContentPreview = function ({ slides, go, fit }) {
-  const root = document.documentElement
-  root.classList.add("lab-preview")
-  const origin = location.protocol === "file:" || location.origin === "null" ? "*" : location.origin
-  const send = (data) => parent.postMessage(data, origin)
-  const sections = Array.from(document.querySelectorAll("main#top > section"))
-  const drafts = new Map()
-  const published = new WeakMap()
-  let active = ""
-  let navigation = 0
-  let navigating = false
-  function copyNodes(block) {
-    return {
-      heading: block.querySelector(".ed-title, .sec-head h2, .ps-head h2"),
-      lead: block.querySelector(".ed-lede, .sec-head .lede, .ed-cue"),
-    }
+function editorialCopyNodes(block) {
+  return {
+    heading: block.querySelector(".ed-title, .sec-head h2, .ps-head h2"),
+    lead: block.querySelector(".ed-lede, .sec-head .lede, .ed-cue"),
   }
-  const targets = sections.map((block) => {
-    const { heading, lead } = copyNodes(block)
-    return {
-      id: block.id,
-      name: block.querySelector(".sec-num")?.textContent.replace(/^\[\d+\]\s*/, "") || "Opening",
-      title: heading.children.length
-        ? Array.from(heading.children, (el) => el.textContent).join("|")
-        : heading.textContent,
-      lead: lead.textContent,
-    }
-  })
-  slides.forEach((slide, i) => {
-    const cue = document.createElement("div")
-    cue.innerHTML = slide.cue
-    targets.push({ id: slide.id, name: slide.chapter, slide: i + 1, title: slide.title, lead: cue.textContent })
-  })
+}
+
+const renderEditorialBlock = (() => {
+  const originals = new WeakMap()
+  const published = Object.fromEntries(
+    Object.entries(publishedEditorialChoices).map(([id, pick]) => [id, editorialDraft(id, pick)]),
+  )
   function element(tag, text, className) {
     const el = document.createElement(tag)
     el.textContent = text
     if (className) el.className = className
     return el
   }
-  function apply(id) {
-    const block = document.getElementById(id)
-    if (!block) return
-    const { heading, lead } = copyNodes(block)
-    const draft = drafts.get(id)
-    if (!draft && !published.has(block)) return
-    if (!published.has(block)) published.set(block, { title: heading.innerHTML, lead: lead.innerHTML })
+  return function render(block, override, fit) {
+    const draft = override ?? published[block.id]
+    const stored = originals.get(block)
+    if (draft === stored?.active) return
+    const { heading, lead } = editorialCopyNodes(block)
+    const optionalIntro = heading.closest("[data-draft-intro]")
+    if (optionalIntro) optionalIntro.hidden = !draft?.copy
+    const source = stored || { title: heading.innerHTML, lead: lead.innerHTML }
+    source.active = draft
+    originals.set(block, source)
     if (draft?.copy) {
       const [title, body] = draft.copy
       if (heading.matches(".ed-title") && title.includes("|")) {
@@ -52,9 +34,10 @@ window.initContentPreview = function ({ slides, go, fit }) {
       } else heading.textContent = title
       lead.textContent = body
     } else {
-      heading.innerHTML = published.get(block).title
-      lead.innerHTML = published.get(block).lead
+      heading.innerHTML = source.title
+      lead.innerHTML = source.lead
     }
+    lead.hidden = !lead.textContent.trim()
     block.querySelector(".draft-evidence")?.remove()
     delete block.dataset.revealed
     const format = draft?.format || "original"
@@ -78,7 +61,7 @@ window.initContentPreview = function ({ slides, go, fit }) {
           const expanded = block.toggleAttribute("data-revealed")
           reveal.textContent = expanded ? "Hide full block" : "Show full block"
           reveal.setAttribute("aria-expanded", String(expanded))
-          fit()
+          fit?.()
         })
         panel.append(element("p", draft.example, "case-text"), reveal)
       }
@@ -86,7 +69,39 @@ window.initContentPreview = function ({ slides, go, fit }) {
       if (spread) spread.append(panel)
       else block.querySelector(".sec-head, .ps-head").after(panel)
     }
-    fit()
+    fit?.()
+  }
+})()
+
+window.initContentPreview = function ({ slides, go, fit }) {
+  const root = document.documentElement
+  root.classList.add("lab-preview")
+  const origin = location.protocol === "file:" || location.origin === "null" ? "*" : location.origin
+  const send = (data) => parent.postMessage(data, origin)
+  const sections = Array.from(document.querySelectorAll("main#top > section"))
+  const drafts = new Map()
+  let active = ""
+  let navigation = 0
+  let navigating = false
+  const targets = sections.map((block) => {
+    const { heading, lead } = editorialCopyNodes(block)
+    return {
+      id: block.id,
+      name: block.querySelector(".sec-num")?.textContent.replace(/^\[\d+\]\s*/, "") || "Opening",
+      title: heading.children.length
+        ? Array.from(heading.children, (el) => el.textContent).join("|")
+        : heading.textContent,
+      lead: lead.textContent,
+    }
+  })
+  slides.forEach((slide, i) => {
+    const cue = document.createElement("div")
+    cue.innerHTML = slide.cue
+    targets.push({ id: slide.id, name: slide.chapter, slide: i + 1, title: slide.title, lead: cue.textContent })
+  })
+  function apply(id) {
+    const block = document.getElementById(id)
+    if (block) renderEditorialBlock(block, drafts.get(id), fit)
   }
   function report(id) {
     if (navigating || id === active) return

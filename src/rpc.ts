@@ -69,6 +69,15 @@ export type PullRequest = {
   base?: string
   /** The head branch lives in a fork. */
   fork?: boolean
+  /** GraphQL node id, for githubPullRequestStatuses. */
+  id?: string
+}
+
+/** Review decisions and check rollups by pull request id, filled in after a partial list. */
+export type PullRequestStatuses = {
+  status: "ok" | "error"
+  message?: string
+  statuses: Record<string, { review: string; checks: string }>
 }
 
 /** `missing`: no `gh` on the PATH; `logged-out`: `gh` isn't signed in; `error`: anything else, with `message`. */
@@ -82,6 +91,8 @@ export type PullRequests = {
   prs: PullRequest[]
   /** Other people's open pull requests waiting on the `gh` user's review. */
   requested?: PullRequest[]
+  /** Review decisions and checks aren't loaded yet; githubPullRequestStatuses fills them in. */
+  partial?: boolean
 }
 
 /** The open, draft or merged pull request for a folder's checked-out branch (closed PRs are ignored). */
@@ -190,7 +201,19 @@ export type PrConversationComment = {
   role?: string
   body: string
   created: number
+  /** When the comment was last edited, if ever. */
+  edited?: number
   url: string
+}
+
+/** Where a pull request's older comments and review summaries start; a side is absent once nothing is older. */
+export type ConversationCursors = { comments?: string; reviews?: string }
+
+export type OlderConversation = {
+  status: "ok" | "missing" | "logged-out" | "error"
+  message?: string
+  conversation?: PrConversationComment[]
+  more?: ConversationCursors
 }
 
 export type PullRequestDetails = {
@@ -220,6 +243,8 @@ export type PullRequestDetails = {
     mergeState: string
     /** The `gh` user opened this PR, so GitHub won't let them approve it. */
     viewerIsAuthor: boolean
+    /** The `gh` user's login; empty if GitHub didn't report it. */
+    viewer?: string
     /** The `gh` user's latest review state (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING), or empty. */
     viewerReview: string
     /** The PR's description as Markdown; empty when it has none. */
@@ -233,6 +258,7 @@ export type PullRequestDetails = {
       canMerge: boolean
       methods: ("merge" | "squash" | "rebase")[]
       defaultMethod: string
+      /** The repo deletes head branches itself once their PR merges. */
       deleteBranch: boolean
       queue: boolean
     }
@@ -240,6 +266,8 @@ export type PullRequestDetails = {
     checkItems: PrCheck[]
     reviewers: PrReviewer[]
     conversation: PrConversationComment[]
+    /** Set when GitHub has older comments or review summaries than the ones loaded. */
+    conversationMore?: ConversationCursors
     threads: ReviewThread[]
   }
 }
@@ -307,6 +335,7 @@ const pullRequestSchema = {
     author: { type: "string" },
     base: { type: "string" },
     fork: { type: "boolean" },
+    id: { type: "string" },
   },
   required: [
     "repo",
@@ -321,6 +350,46 @@ const pullRequestSchema = {
     "comments",
     "unresolved",
   ],
+  additionalProperties: false,
+} as const
+
+const pullRequestsInput = {
+  type: "object",
+  properties: { directories: { type: "array", items: { type: "string" } } },
+  required: ["directories"],
+  additionalProperties: false,
+} as const
+
+const pullRequestsOutput = {
+  type: "object",
+  properties: {
+    status: { type: "string", enum: ["ok", "missing", "logged-out", "error"] },
+    message: { type: "string" },
+    repos: { type: "array", items: { type: "string" } },
+    folders: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+    prs: { type: "array", items: pullRequestSchema },
+    requested: { type: "array", items: pullRequestSchema },
+    partial: { type: "boolean" },
+  },
+  required: ["status", "repos", "folders", "prs"],
+  additionalProperties: false,
+} as const
+
+/**
+ * A pull request the agent created or showed in a session. `auto`: the plugin noticed the agent creating it, rather than
+ * the agent asking to show it. `at`: when, in epoch ms.
+ */
+export type AgentPr = { repo: string; number: number; auto: boolean; at: number }
+
+const AGENT_PR = {
+  type: "object",
+  properties: {
+    repo: { type: "string" },
+    number: { type: "number" },
+    auto: { type: "boolean" },
+    at: { type: "number" },
+  },
+  required: ["repo", "number", "auto", "at"],
   additionalProperties: false,
 } as const
 
@@ -371,6 +440,10 @@ export const Loom = Rpc.define({
         type: "object",
         properties: {
           current: { type: "string" },
+          /** The remote's default branch, from origin/HEAD. */
+          defaultBranch: { type: "string" },
+          /** In a linked worktree, the branch it was made for. */
+          home: { type: "string" },
           branches: {
             type: "array",
             items: {
@@ -523,6 +596,33 @@ export const Loom = Rpc.define({
       },
       output: result,
     },
+    githubOlderConversation: {
+      input: {
+        type: "object",
+        properties: {
+          repo: { type: "string" },
+          number: { type: "number" },
+          cursors: {
+            type: "object",
+            properties: { comments: { type: "string" }, reviews: { type: "string" } },
+            additionalProperties: false,
+          },
+        },
+        required: ["repo", "number", "cursors"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "missing", "logged-out", "error"] },
+          message: { type: "string" },
+          conversation: { type: "array" },
+          more: { type: "object" },
+        },
+        required: ["status"],
+        additionalProperties: false,
+      },
+    },
     githubPullRequest: {
       input: {
         type: "object",
@@ -606,7 +706,6 @@ export const Loom = Rpc.define({
           sha: { type: "string" },
           method: { type: "string", enum: ["merge", "squash", "rebase"] },
           title: { type: "string" },
-          message: { type: "string" },
           branch: { type: "string" },
           deleteBranch: { type: "boolean" },
         },
@@ -677,23 +776,44 @@ export const Loom = Rpc.define({
       output: result,
     },
     githubPullRequests: {
+      input: pullRequestsInput,
+      output: pullRequestsOutput,
+    },
+    githubPullRequestList: {
       input: {
         type: "object",
-        properties: { directories: { type: "array", items: { type: "string" } } },
-        required: ["directories"],
+        properties: {
+          directories: { type: "array", items: { type: "string" } },
+          only: { type: "string", enum: ["mine", "requested"] },
+        },
+        required: ["directories", "only"],
+        additionalProperties: false,
+      },
+      output: pullRequestsOutput,
+    },
+    githubPullRequestStatuses: {
+      input: {
+        type: "object",
+        properties: { ids: { type: "array", items: { type: "string" } } },
+        required: ["ids"],
         additionalProperties: false,
       },
       output: {
         type: "object",
         properties: {
-          status: { type: "string", enum: ["ok", "missing", "logged-out", "error"] },
+          status: { type: "string", enum: ["ok", "error"] },
           message: { type: "string" },
-          repos: { type: "array", items: { type: "string" } },
-          folders: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
-          prs: { type: "array", items: pullRequestSchema },
-          requested: { type: "array", items: pullRequestSchema },
+          statuses: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              properties: { review: { type: "string" }, checks: { type: "string" } },
+              required: ["review", "checks"],
+              additionalProperties: false,
+            },
+          },
         },
-        required: ["status", "repos", "folders", "prs"],
+        required: ["status", "statuses"],
         additionalProperties: false,
       },
     },
@@ -818,6 +938,37 @@ export const Loom = Rpc.define({
       },
       output: result,
     },
+    // Each folder's GitHub repo, from its `origin`; folders without one are left out.
+    githubFolderRepos: {
+      input: {
+        type: "object",
+        properties: { directories: { type: "array", items: directory } },
+        required: ["directories"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { repos: { type: "object", additionalProperties: { type: "string" } } },
+        required: ["repos"],
+        additionalProperties: false,
+      },
+    },
+    // The pull requests the agent recently created or showed in each of these sessions, oldest first; sessions without
+    // any are left out.
+    agentPrs: {
+      input: {
+        type: "object",
+        properties: { sessionIDs: { type: "array", items: { type: "string" } } },
+        required: ["sessionIDs"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { prs: { type: "object", additionalProperties: { type: "array", items: AGENT_PR } } },
+        required: ["prs"],
+        additionalProperties: false,
+      },
+    },
     githubSearchReviewPrs: {
       input: {
         type: "object",
@@ -906,6 +1057,15 @@ export const Loom = Rpc.define({
         type: "object",
         properties: { runID: { type: "string" }, text: { type: "string" } },
         required: ["runID", "text"],
+        additionalProperties: false,
+      },
+    },
+    // The agent created or showed a pull request in a session; also kept for agentPrs.
+    openPr: {
+      schema: {
+        type: "object",
+        properties: { sessionID: { type: "string" }, ...AGENT_PR.properties },
+        required: ["sessionID", ...AGENT_PR.required],
         additionalProperties: false,
       },
     },

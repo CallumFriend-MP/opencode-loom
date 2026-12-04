@@ -72,8 +72,8 @@ const SCROLL_HL_DEBOUNCE_MS = 40
 const FILE_HEAD_HEIGHT = 34
 const STICKY_SCOPE_HEIGHT = 24
 const FLASH_MS = 900
-// Digit advance of the default 12.5px code font, used until the real font can be measured.
-const DIGIT_PX = 7.6
+const REVEAL_PIN_MS = 3_000
+const REVEAL_STOP_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const
 const IDENT_HIGHLIGHT = "wcp-ident"
 const MAX_IDENT_RANGES = 400
 const IDENT_STOPWORDS = new Set(
@@ -94,22 +94,6 @@ const caretAt = (x: number, y: number): { node: Node; offset: number } | undefin
   if (position) return { node: position.offsetNode, offset: position.offset }
   const range = doc.caretRangeFromPoint?.(x, y)
   return range ? { node: range.startContainer, offset: range.startOffset } : undefined
-}
-
-const digitWidths = new Map<string, number>()
-const digitWidthOf = (el: Element | undefined) => {
-  if (!el) return DIGIT_PX
-  const style = getComputedStyle(el)
-  const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-  let width = digitWidths.get(font)
-  if (width === undefined) {
-    const context = document.createElement("canvas").getContext("2d")
-    if (!context) return DIGIT_PX
-    context.font = font
-    width = context.measureText("0").width || DIGIT_PX
-    digitWidths.set(font, width)
-  }
-  return width
 }
 
 const IDENT_CHAR = /[\w$]/
@@ -548,7 +532,13 @@ export type ChangesPanelDeps = {
     get: (sessionID: string) => { mode: WorkMode; commit?: CommitView } | undefined
     set: (sessionID: string, view: { mode: WorkMode; commit?: CommitView }) => void
   }
-  openIn?: (directory: string) => { label: string; run: () => void } | undefined
+  /** Whether the session shows its side panels expanded, restored when this panel is shown again. */
+  expanded?: {
+    get: (sessionID: string) => boolean
+    set: (sessionID: string, expanded: boolean) => void
+  }
+  /** Opens the folder, or a file in it, in the app chosen in settings; undefined when there is nothing to offer. */
+  openIn?: (directory: string, file?: string) => { label: string; icon: IconName; run: () => void } | undefined
   /** External request (e.g. clicking a PR thread filename) to reveal a file in this session's Changes panel. */
   revealTarget?: () => { sessionID: string; path: string; seq: number } | undefined
   /** Asks the session's panel to show all branch commits, as after checking a PR out for review. */
@@ -572,7 +562,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const current = ctx.sessions.current()
       return !!current && current.id === props.sessionID && ctx.layout.state(panelKey, current) === "visible"
     }
-    const collapse = () => {
+    const unexpand = () => {
       if (!expanded()) return
       setExpanded(false)
       if (restoreWidth !== undefined) {
@@ -581,22 +571,33 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       }
     }
     // Hides the conversation through the app's markup (see changes.css); without that markup, widens the panel instead.
-    const toggleExpanded = () => {
-      if (expanded()) {
-        collapse()
-        return
-      }
+    const expand = () => {
+      if (expanded()) return
       setExpanded(true)
       const supported = !!document.querySelector('[data-pane-row] > [data-slot="session-chat-panel"]')
       if (supported) return
       restoreWidth = ctx.layout.side.width(panelKey)
       ctx.layout.side.resize(panelKey, 4_000)
     }
-    // Never leave the conversation hidden after switching sessions, switching side-panel tabs, or closing the panel.
+    const collapse = () => {
+      unexpand()
+      deps.expanded?.set(props.sessionID, false)
+    }
+    const toggleExpanded = () => {
+      if (expanded()) {
+        collapse()
+        return
+      }
+      expand()
+      deps.expanded?.set(props.sessionID, true)
+    }
+    // Never leave the conversation hidden after switching sessions, switching side-panel tabs, or closing the panel;
+    // the saved state expands it again when this session's panel is shown.
     createEffect(() => {
-      if (!visible()) collapse()
+      const restore = visible() && deps.expanded?.get(props.sessionID)
+      untrack(() => (restore ? expand() : unexpand()))
     })
-    onCleanup(collapse)
+    onCleanup(unexpand)
 
     const savedView = untrack(() => deps.view?.get(props.sessionID))
     const [workMode, setWorkMode] = createSignal<WorkMode>(savedView?.mode ?? "unstaged")
@@ -1202,14 +1203,36 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     })
 
     // Picking a file in the tree scrolls its diff into view, expanding it first when it was collapsed.
+    // Diffs load lazily and grow from a short placeholder as they near the viewport, so a single scroll lands on
+    // whatever file ends up at the old offset. The target stays pinned to the top until layout settles or the
+    // person scrolls themselves.
+    let stopPinning: (() => void) | undefined
+    onCleanup(() => stopPinning?.())
     const reveal = (path: string) => {
       setSelected(path)
       setCollapsedFiles(path, false)
+      stopPinning?.()
       queueMicrotask(() => {
         const section = sections.get(path)
         const container = scroller()
         if (!section || !container) return
-        container.scrollTo({ top: section.offsetTop, behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        let frame = 0
+        const deadline = performance.now() + REVEAL_PIN_MS
+        const stop = () => {
+          cancelAnimationFrame(frame)
+          for (const type of REVEAL_STOP_EVENTS) container.removeEventListener(type, stop)
+          if (stopPinning === stop) stopPinning = undefined
+        }
+        const pin = () => {
+          if (!section.isConnected || performance.now() > deadline) return stop()
+          const max = container.scrollHeight - container.clientHeight
+          const top = Math.min(section.offsetTop, max)
+          if (Math.abs(container.scrollTop - top) > 1) container.scrollTop = top
+          frame = requestAnimationFrame(pin)
+        }
+        for (const type of REVEAL_STOP_EVENTS) container.addEventListener(type, stop, { passive: true })
+        stopPinning = stop
+        pin()
       })
     }
 
@@ -1325,11 +1348,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         wanted.delete(path)
       }
     }
-    // Counts the files of this view that GitHub lists for the PR.
+    // Counts the listed files of this view that GitHub lists for the PR.
     const viewedCount = createMemo(() => {
       if (!viewedTarget()) return undefined
       const map = viewed()
-      const known = files().filter((file) => map[file.path] !== undefined)
+      const known = listed().filter((file) => map[file.path] !== undefined)
       if (known.length === 0) return undefined
       return { viewed: known.filter((file) => map[file.path] === "VIEWED").length, total: known.length }
     })
@@ -1448,19 +1471,21 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [moreOpen, setMoreOpen] = createSignal(false)
     const [filesOpen, setFilesOpen] = createSignal(false)
     const [filesQuery, setFilesQuery] = createSignal("")
+    const [hideViewed, setHideViewed] = createSignal(false)
 
     // How much of the toolbar folds away, chosen from measured widths rather than fixed breakpoints: 1 moves the
-    // context controls into More, 2 also the view buttons, 3 also shortens the change-view picker to its counts and
-    // the viewed counter to "x/y". Widths of hidden groups are remembered from when they last showed.
+    // context controls into More, 2 also the view buttons, 3 also shortens the change-view picker to its counts.
+    // Widths of hidden groups are remembered from when they last showed.
     const [fold, setFold] = createSignal(0)
     const BAR_GAP = 6
-    const barWidths = { mode: 0, modeCompact: 0, viewed: 0, viewedCompact: 0, branch: 0, context: 0, view: 0 }
+    const barWidths = { mode: 0, modeCompact: 0, branch: 0, context: 0, view: 0 }
     let barEl: HTMLDivElement | undefined
     let modeEl: HTMLDivElement | undefined
-    let viewedEl: HTMLSpanElement | undefined
     let branchEl: HTMLSpanElement | undefined
     let contextEl: HTMLSpanElement | undefined
+    // The view buttons fold together but sit apart: Split and Collapse all, then Expand after a separator.
     let viewEl: HTMLSpanElement | undefined
+    let expandEl: HTMLSpanElement | undefined
     const measureBar = () => {
       if (!barEl || !barEl.isConnected) return
       const level = fold()
@@ -1468,13 +1493,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         if (level < 3) barWidths.mode = modeEl.offsetWidth
         else barWidths.modeCompact = modeEl.offsetWidth
       }
-      const viewedShown = !!viewedEl?.isConnected
-      if (viewedEl && viewedShown) {
-        if (level < 3) barWidths.viewed = viewedEl.offsetWidth
-        else barWidths.viewedCompact = viewedEl.offsetWidth
-      }
       if (contextEl?.isConnected && level < 1) barWidths.context = contextEl.offsetWidth
-      if (viewEl?.isConnected && level < 2) barWidths.view = viewEl.offsetWidth
+      if (viewEl?.isConnected && expandEl?.isConnected && level < 2)
+        barWidths.view = viewEl.offsetWidth + expandEl.offsetWidth
       const start = branchEl?.querySelector<HTMLElement>(".wcp-branch-start")
       barWidths.branch =
         branchEl?.isConnected && start ? branchEl.offsetWidth + start.scrollWidth - start.clientWidth : 0
@@ -1484,18 +1505,17 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       for (const child of barEl.children) {
         if (!(child instanceof HTMLElement) || child.offsetParent === null) continue
         items++
-        if (child === modeEl || child === viewedEl || child === branchEl || child === contextEl || child === viewEl)
+        if (child === modeEl || child === branchEl || child === contextEl || child === viewEl || child === expandEl)
           continue
         if (child.classList.contains("wcp-spacer")) continue
         fixed += child.offsetWidth
       }
-      const groups = (next: number) => (next < 1 ? 1 : 0) + (next < 2 ? 1 : 0)
-      const shown = items - (level < 1 ? 1 : 0) - (level < 2 ? 1 : 0)
+      const groups = (next: number) => (next < 1 ? 1 : 0) + (next < 2 ? 2 : 0)
+      const shown = items - groups(level)
       const need = (next: number) =>
         fixed +
         BAR_GAP * (shown + groups(next) - 1) +
         (next < 3 ? barWidths.mode : barWidths.modeCompact || barWidths.mode) +
-        (viewedShown ? (next < 3 ? barWidths.viewed : barWidths.viewedCompact || barWidths.viewed) : 0) +
         Math.min(barWidths.branch, BRANCH_MIN_WIDTH) +
         (next < 1 ? barWidths.context : 0) +
         (next < 2 ? barWidths.view : 0)
@@ -1967,73 +1987,203 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     }
 
-    // Stands in for the file list when it's hidden: a searchable list to jump to a file, with staging checkboxes.
-    const FilesMenu = () => {
+    // A ring filled by the share of files marked viewed on the PR.
+    const ViewedRing = (ringProps: { viewed: number; total: number }) => (
+      <svg
+        class="wcp-viewed-ring"
+        data-done={ringProps.viewed === ringProps.total ? "" : undefined}
+        width="14"
+        height="14"
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+      >
+        <circle class="wcp-viewed-ring-track" cx="8" cy="8" r="6" />
+        <circle
+          class="wcp-viewed-ring-fill"
+          cx="8"
+          cy="8"
+          r="6"
+          pathLength="100"
+          stroke-dasharray={`${Math.round((ringProps.viewed / ringProps.total) * 100)} 100`}
+          transform="rotate(-90 8 8)"
+        />
+      </svg>
+    )
+
+    // The file list's toggle joined with its stand-in for when the list is hidden: a searchable list to jump to a
+    // file, with staging checkboxes. The label shows the file count and, on a PR, how many files are marked viewed.
+    const FilesControl = () => {
+      const isViewed = (path: string) => viewedState(path) === "VIEWED"
+      // On a PR, files still to review come first, and Hide viewed drops the rest.
       const shown = () => {
         const needle = filesQuery().trim().toLowerCase()
-        return listed().filter((file) => !needle || file.path.toLowerCase().includes(needle))
+        const matches = listed().filter((file) => !needle || file.path.toLowerCase().includes(needle))
+        if (!viewedCount()) return matches
+        const pending = matches.filter((file) => !isViewed(file.path))
+        return hideViewed() ? pending : [...pending, ...matches.filter((file) => isViewed(file.path))]
       }
-      const label = () => ctx.plural("changes.filesChanged", listed().length)
+      const firstViewed = () => (viewedCount() ? shown().findIndex((file) => isViewed(file.path)) : -1)
+      const pendingCount = () => (firstViewed() === -1 ? shown().length : firstViewed())
+      const label = () => {
+        const files = ctx.plural("changes.filesChanged", listed().length)
+        const count = viewedCount()
+        return count ? `${files} · ${ctx.t("changes.viewedCountHint", count)}` : files
+      }
+      const Label = () => (
+        <>
+          <Show when={viewedCount()}>{(count) => <ViewedRing viewed={count().viewed} total={count().total} />}</Show>
+          <span class="wcp-files-count">{listed().length}</span>
+        </>
+      )
+      // Like the other searchable lists, the first match stays highlighted as the search changes, so Enter jumps to it.
+      const [highlight, setHighlight] = createSignal(0)
+      let list: HTMLDivElement | undefined
+      createEffect(on([filesQuery, filesOpen, hideViewed], () => setHighlight(0)))
+      const jump = (path: string) => {
+        reveal(path)
+        setFilesOpen(false)
+      }
+      const onSearchKey = (event: KeyboardEvent) => {
+        if (event.isComposing) return
+        const count = shown().length
+        if (event.key === "Enter") {
+          const file = shown()[Math.min(highlight(), count - 1)]
+          if (!file) return
+          event.preventDefault()
+          jump(file.path)
+          return
+        }
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
+        if (!step || count === 0) return
+        event.preventDefault()
+        const next = (Math.min(highlight(), count - 1) + step + count) % count
+        setHighlight(next)
+        list?.querySelectorAll(".wcp-file")[next]?.scrollIntoView({ block: "nearest" })
+      }
+      const hasFiles = () => listed().length > 0
       return (
-        <div class="wcp-files-menu-slot">
-          <ui.Tooltip value={label()}>
-            <button
-              type="button"
-              class="wcp-files-button"
-              aria-label={label()}
-              aria-expanded={filesOpen()}
-              onClick={() => setFilesOpen((open) => !open)}
-            >
-              <ui.Icon name="file-tree" size="small" />
-              <span class="wcp-files-count">{listed().length}</span>
-              <ui.Icon name="chevron-down" size="small" class="wcp-chevron" />
-            </button>
-          </ui.Tooltip>
-          <Show when={filesOpen()}>
-            <div class="wcp-files-menu" aria-label={label()}>
-              <input
-                ref={(element) => requestAnimationFrame(() => element.focus())}
-                type="search"
-                class="wcp-files-search"
-                placeholder={ctx.t("changes.search")}
-                aria-label={ctx.t("changes.search")}
-                value={filesQuery()}
-                onInput={(event) => setFilesQuery(event.currentTarget.value)}
-              />
-              <div class="wcp-files-list">
-                <For each={shown()}>
-                  {(file) => {
-                    const badge = badgeOf(file.path)
-                    const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ""
-                    return (
-                      <div
-                        class="wcp-row wcp-file"
-                        classList={{ "wcp-selected": selected() === file.path }}
-                        title={file.path}
-                        onClick={() => {
-                          reveal(file.path)
-                          setFilesOpen(false)
-                        }}
-                      >
-                        <Show when={!commitView()}>
-                          <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
-                        </Show>
-                        <ViewedBox path={file.path} />
-                        <span class="wcp-badge" style={{ color: badge.color }}>
-                          {badge.label}
-                        </span>
-                        <span class="wcp-name">{basename(file.path)}</span>
-                        <span class="wcp-files-dir">{folder}</span>
-                        <span class="wcp-spacer" />
-                        <span class="wcp-status" data-status={statusOf(file, mode())} />
-                      </div>
-                    )
-                  }}
-                </For>
-              </div>
+        <Show when={!narrow() || hasFiles()}>
+          <div class="wcp-files-menu-slot">
+            <div class="wcp-files-control">
+              {/* Too narrow for the file list, the toggle gives way to the menu instead of sitting disabled. */}
+              <Show when={!narrow()}>
+                <ui.Tooltip value={ctx.t(filesToggleLabel())}>
+                  <button
+                    type="button"
+                    class="wcp-files-toggle"
+                    aria-label={ctx.t(filesToggleLabel())}
+                    aria-pressed={treeShown()}
+                    onClick={() => deps.fileList.set(!deps.fileList.shown())}
+                  >
+                    <ui.Icon name={treeShown() ? "file-tree-active" : "file-tree"} size="small" />
+                  </button>
+                </ui.Tooltip>
+              </Show>
+              <Show when={hasFiles()}>
+                <Show
+                  when={!treeShown()}
+                  fallback={
+                    <ui.Tooltip value={label()}>
+                      <span class="wcp-files-button" role="img" aria-label={label()}>
+                        <Label />
+                      </span>
+                    </ui.Tooltip>
+                  }
+                >
+                  <ui.Tooltip value={label()}>
+                    <button
+                      type="button"
+                      class="wcp-files-button"
+                      aria-label={label()}
+                      aria-expanded={filesOpen()}
+                      onClick={() => setFilesOpen((open) => !open)}
+                    >
+                      <Label />
+                      <ui.Icon name="chevron-down" size="small" class="wcp-chevron" />
+                    </button>
+                  </ui.Tooltip>
+                </Show>
+              </Show>
             </div>
-          </Show>
-        </div>
+            <Show when={filesOpen() && !treeShown() && hasFiles()}>
+              <div class="wcp-files-menu" aria-label={label()}>
+                <div class="wcp-files-head">
+                  <input
+                    ref={(element) => requestAnimationFrame(() => element.focus())}
+                    type="search"
+                    class="wcp-files-search"
+                    placeholder={ctx.t("changes.search")}
+                    aria-label={ctx.t("changes.search")}
+                    value={filesQuery()}
+                    onInput={(event) => setFilesQuery(event.currentTarget.value)}
+                    onKeyDown={onSearchKey}
+                  />
+                  <Show when={viewedCount()}>
+                    <label class="wcp-files-hide">
+                      <input
+                        type="checkbox"
+                        class="wcp-check"
+                        checked={hideViewed()}
+                        onChange={(event) => setHideViewed(event.currentTarget.checked)}
+                      />
+                      {ctx.t("changes.hideViewed")}
+                    </label>
+                  </Show>
+                </div>
+                <div class="wcp-files-list" ref={list}>
+                  <Show when={shown().length === 0 && hideViewed() && !filesQuery().trim()}>
+                    <div class="wcp-menu-note">{ctx.t("changes.allViewed")}</div>
+                  </Show>
+                  <For each={shown()}>
+                    {(file, index) => {
+                      const badge = badgeOf(file.path)
+                      const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ""
+                      return (
+                        <>
+                          <Show when={viewedCount() && index() === 0 && pendingCount() > 0}>
+                            <div class="wcp-files-group">{ctx.t("changes.toReview", { count: pendingCount() })}</div>
+                          </Show>
+                          <Show when={index() === firstViewed()}>
+                            <div class="wcp-files-group">
+                              {ctx.t("changes.viewedGroup", { count: shown().length - pendingCount() })}
+                            </div>
+                          </Show>
+                          <div
+                            class="wcp-row wcp-file"
+                            classList={{
+                              "wcp-selected": selected() === file.path,
+                              "wcp-file-viewed": isViewed(file.path),
+                            }}
+                            data-highlight={Math.min(highlight(), shown().length - 1) === index() ? "" : undefined}
+                            title={file.path}
+                            onPointerMove={() => setHighlight(index())}
+                            onClick={() => jump(file.path)}
+                          >
+                            <Show when={!commitView()}>
+                              <Checkbox
+                                state={stageStateOf([file])}
+                                label={file.path}
+                                onToggle={() => toggle([file])}
+                              />
+                            </Show>
+                            <ViewedBox path={file.path} />
+                            <span class="wcp-badge" style={{ color: badge.color }}>
+                              {badge.label}
+                            </span>
+                            <span class="wcp-name">{basename(file.path)}</span>
+                            <span class="wcp-files-dir">{folder}</span>
+                            <span class="wcp-spacer" />
+                            <span class="wcp-status" data-status={statusOf(file, mode())} />
+                          </div>
+                        </>
+                      )
+                    }}
+                  </For>
+                </div>
+              </div>
+            </Show>
+          </div>
+        </Show>
       )
     }
 
@@ -2092,6 +2242,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 type="button"
                 class="wcp-commit-draft"
                 disabled={drafting() || !!committing() || changes.files.length === 0}
+                aria-busy={drafting()}
                 onClick={() => void draftCommitMessage()}
               >
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -2128,6 +2279,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   type="button"
                   class="wcp-commit-btn wcp-commit-primary"
                   disabled={!canCommit()}
+                  aria-busy={committing() === "commit"}
                   onClick={() => void submitCommit(false)}
                 >
                   {ctx.t(committing() === "commit" ? "changes.commit.committing" : "changes.commit.commit")}
@@ -2140,6 +2292,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   type="button"
                   class="wcp-commit-btn"
                   disabled={!canCommit()}
+                  aria-busy={committing() === "push"}
                   onClick={() => void submitCommit(true)}
                 >
                   {ctx.t(committing() === "push" ? "changes.commit.pushing" : "changes.commit.commitAndPush")}
@@ -2312,23 +2465,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               )
             }}
           </Show>
-          <Show when={viewedCount()}>
-            {(count) => (
-              <span
-                class="wcp-viewed-count"
-                ref={(element) => (viewedEl = element)}
-                data-compact={fold() >= 3 ? "" : undefined}
-                title={ctx.t("changes.viewedCountHint", { viewed: count().viewed, total: count().total })}
-              >
-                <span class="wcp-viewed-bar" aria-hidden="true">
-                  <i style={{ width: `${Math.round((count().viewed / count().total) * 100)}%` }} />
-                </span>
-                {fold() >= 3
-                  ? `${count().viewed}/${count().total}`
-                  : ctx.t("changes.viewedCount", { viewed: count().viewed, total: count().total })}
-              </span>
-            )}
-          </Show>
           <Show when={fold() < 1}>
             <span class="wcp-context-slot" ref={(element) => (contextEl = element)}>
               <span class="wcp-bar-sep" />
@@ -2385,8 +2521,61 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             </span>
           </Show>
           <span class="wcp-spacer" />
-          <Show when={!treeShown() && listed().length > 0}>
-            <FilesMenu />
+          <Show when={fold() < 2}>
+            <span class="wcp-view-group" ref={(element) => (viewEl = element)}>
+              <span
+                class="wcp-icon-toggle"
+                data-active={deps.prefs.layout() === "split" ? "" : undefined}
+                data-paused={splitPaused() ? "" : undefined}
+              >
+                <ui.Tooltip value={splitTooltip()}>
+                  <ui.IconButton
+                    icon={deps.icons.split}
+                    size="small"
+                    variant="ghost-muted"
+                    pressed={deps.prefs.layout() === "split"}
+                    label={splitTooltip()}
+                    onClick={() => deps.prefs.setLayout(deps.prefs.layout() === "split" ? "unified" : "split")}
+                  />
+                </ui.Tooltip>
+              </span>
+              <ui.Tooltip value={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}>
+                <ui.IconButton
+                  icon={allCollapsed() ? "expand" : "collapse"}
+                  size="small"
+                  variant="ghost-muted"
+                  disabled={listed().length === 0}
+                  label={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}
+                  onClick={toggleAll}
+                />
+              </ui.Tooltip>
+              <span class="wcp-bar-sep" />
+            </span>
+            <span class="wcp-view-group" ref={(element) => (expandEl = element)}>
+              <ui.Tooltip value={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}>
+                <ui.IconButton
+                  icon={expanded() ? deps.icons.collapse : deps.icons.expand}
+                  size="small"
+                  variant="ghost-muted"
+                  pressed={expanded()}
+                  label={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}
+                  onClick={toggleExpanded}
+                />
+              </ui.Tooltip>
+            </span>
+          </Show>
+          <Show when={deps.openIn?.(props.directory)}>
+            {(action) => (
+              <ui.Tooltip value={action().label}>
+                <ui.IconButton
+                  icon={action().icon}
+                  size="small"
+                  variant="ghost-muted"
+                  label={action().label}
+                  onClick={() => action().run()}
+                />
+              </ui.Tooltip>
+            )}
           </Show>
           <div class="wcp-more">
             <ui.Tooltip value={ctx.t("changes.more")}>
@@ -2562,22 +2751,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   <ui.Icon name="copy" size="small" class="wcp-more-icon" />
                   <span class="wcp-more-label">{ctx.t("changes.copyFiles")}</span>
                 </button>
-                <Show when={deps.openIn?.(props.directory)}>
-                  {(action) => (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="wcp-more-row"
-                      onClick={() => {
-                        action().run()
-                        setMoreOpen(false)
-                      }}
-                    >
-                      <ui.Icon name="arrow-up-right" size="small" class="wcp-more-icon" />
-                      <span class="wcp-more-label">{action().label}</span>
-                    </button>
-                  )}
-                </Show>
                 <Show when={!commitView() && workMode() !== "staged"}>
                   <div class="wcp-more-sep" role="separator" />
                   <button
@@ -2597,65 +2770,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               </div>
             </Show>
           </div>
-          <Show when={fold() < 2}>
-            <span class="wcp-view-group" ref={(element) => (viewEl = element)}>
-              <span
-                class="wcp-icon-toggle"
-                data-active={deps.prefs.layout() === "split" ? "" : undefined}
-                data-paused={splitPaused() ? "" : undefined}
-              >
-                <ui.Tooltip value={splitTooltip()}>
-                  <ui.IconButton
-                    icon={deps.icons.split}
-                    size="small"
-                    variant="ghost-muted"
-                    pressed={deps.prefs.layout() === "split"}
-                    label={splitTooltip()}
-                    onClick={() => deps.prefs.setLayout(deps.prefs.layout() === "split" ? "unified" : "split")}
-                  />
-                </ui.Tooltip>
-              </span>
-              <ui.Tooltip value={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}>
-                <ui.IconButton
-                  icon={allCollapsed() ? "expand" : "collapse"}
-                  size="small"
-                  variant="ghost-muted"
-                  disabled={listed().length === 0}
-                  label={ctx.t(allCollapsed() ? "changes.expandAll" : "changes.collapseAll")}
-                  onClick={toggleAll}
-                />
-              </ui.Tooltip>
-              <ui.Tooltip value={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}>
-                <ui.IconButton
-                  icon={expanded() ? deps.icons.collapse : deps.icons.expand}
-                  size="small"
-                  variant="ghost-muted"
-                  pressed={expanded()}
-                  label={ctx.t(expanded() ? "changes.collapse" : "changes.expand")}
-                  onClick={toggleExpanded}
-                />
-              </ui.Tooltip>
-            </span>
-          </Show>
-          {/* Too narrow for the file list, the toggle gives way to the Files menu instead of sitting disabled. */}
-          <Show when={!narrow()}>
-            <span class="wcp-files-toggle">
-              <ui.Tooltip value={ctx.t(filesToggleLabel())}>
-                <ui.IconButton
-                  icon={treeShown() ? "file-tree-active" : "file-tree"}
-                  size="small"
-                  variant="ghost-muted"
-                  pressed={treeShown()}
-                  label={ctx.t(filesToggleLabel())}
-                  onClick={() => deps.fileList.set(!deps.fileList.shown())}
-                />
-              </ui.Tooltip>
-            </span>
-          </Show>
+          <FilesControl />
         </div>
         <Show
           when={commitView() ? rangeLoaded() : changes.loaded}
-          fallback={<div class="wcp-empty wcp-empty-state">{error() ?? ctx.t("changes.loading")}</div>}
+          fallback={
+            <div class="wcp-empty wcp-empty-state">
+              <Show when={!error()} fallback={error()}>
+                <span class="wcp-loading">
+                  <span class="wts-spinner" aria-hidden="true" />
+                  {ctx.t("changes.loading")}
+                </span>
+              </Show>
+            </div>
+          }
         >
           <Show
             when={files().length > 0}
@@ -2742,6 +2870,21 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                   />
                                 </ui.Tooltip>
                               </span>
+                              <Show when={statusOf(file, mode()) !== "D" && deps.openIn?.(props.directory, file.path)}>
+                                {(action) => (
+                                  <span class="wcp-open-file" onClick={(event) => event.stopPropagation()}>
+                                    <ui.Tooltip value={action().label}>
+                                      <ui.IconButton
+                                        icon={action().icon}
+                                        size="small"
+                                        variant="ghost-muted"
+                                        label={action().label}
+                                        onClick={() => action().run()}
+                                      />
+                                    </ui.Tooltip>
+                                  </span>
+                                )}
+                              </Show>
                               <Show when={counts().added}>
                                 <span class="wcp-added">+{counts().added}</span>
                               </Show>
@@ -3317,12 +3460,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const gutterStyle = createMemo(() => {
       let max = 0
       for (const line of lines()) max = Math.max(max, line.old ?? 0, line.new ?? 0)
-      const digits = String(max).length
-      const digit = digitWidthOf(linesEl())
-      return {
-        "--wcp-gw": `${Math.max(40, Math.ceil(digits * digit + 20))}px`,
-        "--wcp-gw-split": `${Math.max(40, Math.ceil(digits * digit + 12))}px`,
-      }
+      return { "--wcp-digits": String(String(max).length) }
     })
 
     const measureWindow = () => {
@@ -3752,7 +3890,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             ? `L${start}`
             : `L${start}–${end}`
           : `${picked.length}L`
-      const targetLabel = `${basename(props.file.path)}:${rangeLabel}`
       const caps = partialCaps()
       const changedIndices = new Set<number>()
       for (let i = from; i <= to; i++) {
@@ -3791,7 +3928,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             when={props.commentOpen()}
             fallback={
               <div class="wcp-sel-pill">
-                <span class="wcp-sel-tag">{targetLabel}</span>
                 <ui.Tooltip value={ctx.t("changes.commentHint")}>
                   <button
                     type="button"
@@ -3884,11 +4020,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 rows={2}
                 value={commentDraft()}
                 disabled={posting()}
-                placeholder={
-                  toPr()
-                    ? ctx.t("changes.prCommentPlaceholder")
-                    : ctx.t("changes.commentPlaceholder", { target: targetLabel })
-                }
+                placeholder={toPr() ? ctx.t("changes.prCommentPlaceholder") : ctx.t("changes.commentPlaceholder")}
                 onInput={(event) => setCommentDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -3902,12 +4034,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 }}
               />
               <div class="wcp-inline-actions">
-                <span class="wcp-sel-tag">{targetLabel}</span>
-                <span class="wcp-inline-hint">
-                  {ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
-                    ? "⌘↵"
-                    : "Ctrl+Enter"}
-                </span>
                 <span class="wcp-spacer" />
                 <button type="button" class="wcp-sel-btn" onClick={() => props.setCommentOpen(false)}>
                   {ctx.t("changes.cancel")}
@@ -3916,9 +4042,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   type="button"
                   class="wcp-sel-btn wcp-sel-primary"
                   disabled={!commentDraft().trim() || (toPr() ? !prPosition || posting() : !props.canChat())}
+                  aria-busy={toPr() && posting()}
                   onClick={() => void submitComment()}
                 >
                   {toPr() ? ctx.t(posting() ? "changes.prPosting" : "changes.prPost") : ctx.t("changes.send")}
+                  <kbd class="wcp-inline-hint">
+                    {ctx.desktop?.os === "macos" ||
+                    (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
+                      ? "⌘↵"
+                      : "Ctrl+Enter"}
+                  </kbd>
                 </button>
               </div>
             </div>
@@ -3954,6 +4087,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         >
           {ctx.t(info.role === "from" ? "changes.movedTo" : "changes.movedFrom", { line: info.targetLine })}
         </button>
+      )
+    }
+
+    const renderLineEnd = (index?: number, hunk?: HunkMeta) => {
+      const pill = index === undefined ? null : renderMovePill(index)
+      const actions = hunk ? renderHunkActions(hunk) : null
+      if (!pill && !actions) return null
+      return (
+        <span class="wcp-line-anchor">
+          <span class="wcp-line-end">
+            {pill}
+            {actions}
+          </span>
+        </span>
       )
     }
 
@@ -3994,7 +4141,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               <span class="wcp-sr">{srLabels.blended}</span>
             </span>
             <span class="wcp-code" innerHTML={blendedHtmlOf(row.delIndex, row.addIndex) || " "} />
-            {row.hunkFirst ? renderHunkActions(row.hunkFirst) : null}
+            {renderLineEnd(undefined, row.hunkFirst)}
           </div>
         )
       }
@@ -4014,8 +4161,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               <Show when={srLabelOf(line.kind, !!moveInfo)}>{(label) => <span class="wcp-sr">{label()}</span>}</Show>
             </span>
             <span class="wcp-code" innerHTML={htmlOf(row.index) || " "} />
-            {renderMovePill(row.index)}
-            {row.hunkFirst ? renderHunkActions(row.hunkFirst) : null}
+            {renderLineEnd(row.index, row.hunkFirst)}
           </div>
         )
       }
@@ -4037,8 +4183,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               </Show>
             </span>
             <span class="wcp-code" innerHTML={item ? htmlOf(item.index) || " " : " "} />
-            {item ? renderMovePill(item.index) : null}
-            {hunkFirst ? renderHunkActions(hunkFirst) : null}
+            {renderLineEnd(item?.index, hunkFirst)}
           </div>
         )
       }

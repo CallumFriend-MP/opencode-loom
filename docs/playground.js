@@ -30,7 +30,12 @@
   let navigation = 0
   const origin = location.protocol === "file:" || location.origin === "null" ? "*" : location.origin
   const send = (data) => frame.contentWindow.postMessage(data, origin)
-  const defaults = (id) => ({ topic: editorialBlocks[id][0].topic, copy: "statement", format: "original" })
+  const defaults = (id) =>
+    publishedEditorialChoices[id] || { topic: editorialBlocks[id][0].topic, copy: "statement", format: "original" }
+  function isDefault(id, pick) {
+    const base = defaults(id)
+    return pick.topic === base.topic && pick.copy === base.copy && pick.format === base.format
+  }
   const current = (id) => picks.get(id) || defaults(id)
   const surface = (item) => (item.slide ? "deck" : "site")
   const neighbors = () => targets.filter((item) => surface(item) === surface(active))
@@ -102,13 +107,7 @@
   }
   function sendDraft(id) {
     const pick = picks.get(id)
-    if (!pick) return send({ kind: "loom:draft", id, draft: null })
-    const angle = angleOf(id, pick.topic)
-    send({
-      kind: "loom:draft",
-      id,
-      draft: { ...editorialTopics[pick.topic], copy: angle[pick.copy] || null, format: pick.format },
-    })
+    send({ kind: "loom:draft", id, draft: pick ? editorialDraft(id, pick) : null })
   }
   function choose(id, navigate) {
     const item = targets.find((item) => item.id === id)
@@ -121,13 +120,24 @@
   function restore(hash = location.hash) {
     if (!targets.length) return
     const params = new URLSearchParams(hash.slice(1))
+    // Older draft links stored a separate slide ID for each PR case.
+    const previousPRSlides = ["tour-pr", "tour-checkout", "tour-ci"]
+    const previousTarget = params.get("at")
+    if (previousPRSlides.includes(previousTarget)) params.set("at", "tour-pr-tools")
+    if (!params.has("tour-pr-tools")) {
+      const source =
+        previousPRSlides.includes(previousTarget) && params.has(previousTarget)
+          ? previousTarget
+          : previousPRSlides.find((id) => params.has(id))
+      if (source) params.set("tour-pr-tools", params.get(source))
+    }
     const previous = new Set(picks.keys())
     picks.clear()
     for (const { id } of targets) {
       const [topic, copy, format] = (params.get(id) || "").split(".")
       if (angleOf(id, topic) && Object.hasOwn(copyForms, copy) && Object.hasOwn(formats, format)) {
-        if (topic !== defaults(id).topic || copy !== "statement" || format !== "original")
-          picks.set(id, { topic, copy, format })
+        const pick = { topic, copy, format }
+        if (!isDefault(id, pick)) picks.set(id, pick)
       }
     }
     for (const id of new Set([...previous, ...picks.keys()])) sendDraft(id)
@@ -140,7 +150,7 @@
   function update(patch) {
     const id = active.id
     const pick = { ...current(id), ...patch }
-    if (pick.topic === defaults(id).topic && pick.copy === "statement" && pick.format === "original") picks.delete(id)
+    if (isDefault(id, pick)) picks.delete(id)
     else picks.set(id, pick)
     sendDraft(id)
     render()
@@ -180,7 +190,7 @@
   showEditor(!small.matches)
 
   $("#review").addEventListener("click", () => {
-    const lines = ["Loom · Editorial brief", "Unlisted blocks keep their site wording and full example.", ""]
+    const lines = ["Loom · Editorial brief", "Unlisted blocks keep their published wording and format.", ""]
     for (const item of targets.filter(({ id }) => picks.has(id))) {
       const pick = current(item.id)
       const angle = angleOf(item.id, pick.topic)

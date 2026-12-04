@@ -1,0 +1,3896 @@
+.wts {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+
+/* The built-in list and buttons are hidden only while the tree beside them has rendered; see left-sidebar.tsx. */
+.wts-left[data-ready][data-mode="replace"] + * {
+  display: none !important;
+}
+
+[data-slot="vertical-tabs-mount"] > div:has(> .wts-left[data-ready][data-nav="hidden"]) > [data-wts-nav] {
+  display: none !important;
+}
+
+.wts-left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wts-left[data-mode="replace"] {
+  flex: 1;
+}
+
+.wts-left[data-mode="above"] {
+  flex: 0 1 auto;
+  max-height: 50%;
+  margin-bottom: 8px;
+}
+
+.wts-left > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The left edge lines up with the session rows' text. On the right, the funnel glyph (1.8px inside its 16px icon, 4px
+   inside the 24px button) ends 8px from the content edge, in the column of the app's hide-sidebar glyph. */
+.wts-left .wts-search {
+  padding: 0 2px 10px 8px;
+}
+
+/* The app clips the sidebar at its edge, leaving the gap before the main panel empty. Its inbox layout lets the sidebar
+   paint into that gap with a clip margin; the tree does the same so its row highlights can fill it. */
+[data-slot="vertical-tabs-panel"]:has(.wts-left[data-ready]),
+[data-slot="vertical-tabs-mount"]:has(.wts-left[data-ready]) {
+  overflow-clip-margin: var(--shell-inline-inset, 8px);
+}
+
+/* The sidebar list spans from the sidebar's left edge to the main panel, so row highlights run edge to edge. Its native
+   scrollbar is hidden and .wts-scroll-thumb floats over the rows instead, shown only while scrolling. The list's right
+   padding ends row boxes at the sidebar's content edge, so their 8px padding ends text where the app's hide-sidebar
+   glyph ends. Overflowing edges fade softly. */
+.wts-left .wts-list {
+  --wts-list-overhang-end: calc(var(--sidebar-inset-end, 3px) + var(--shell-inline-inset, 8px));
+  --wts-row-bleed-start: var(--sidebar-inset-start, 11px);
+  --wts-row-bleed-end: var(--wts-list-overhang-end);
+  --wts-fade-top: 0px;
+  --wts-fade-bottom: 0px;
+  margin: 0 calc(-1 * var(--wts-list-overhang-end)) 0 calc(-1 * var(--sidebar-inset-start, 11px));
+  padding: 0 var(--wts-row-bleed-end) 12px var(--wts-row-bleed-start);
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--wts-fade-top),
+    #000 calc(100% - var(--wts-fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--wts-fade-top),
+    #000 calc(100% - var(--wts-fade-bottom)),
+    transparent 100%
+  );
+}
+
+.wts-left .wts-list[data-fade-top] {
+  --wts-fade-top: 20px;
+}
+
+.wts-left .wts-list[data-fade-bottom] {
+  --wts-fade-bottom: 32px;
+}
+
+.wts-left .wts-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Transparent side borders carry each row's background across the list's padding, so text, indents and absolutely
+   placed controls keep their positions. */
+.wts-left .wts-list .wts-row {
+  box-sizing: border-box;
+  width: calc(100% + var(--wts-row-bleed-start) + var(--wts-row-bleed-end));
+  margin: 0 calc(-1 * var(--wts-row-bleed-end)) 0 calc(-1 * var(--wts-row-bleed-start));
+  border-right: var(--wts-row-bleed-end) solid transparent;
+  border-left: var(--wts-row-bleed-start) solid transparent;
+  border-radius: 0;
+}
+
+.wts-list-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wts-scroll-thumb {
+  display: none;
+}
+
+/* Sized and moved from the list's scroll position; 4px wide, 1px from the sidebar's right edge. */
+.wts-left .wts-scroll-thumb {
+  position: absolute;
+  top: 0;
+  right: calc(1px - var(--sidebar-inset-end, 3px));
+  display: block;
+  width: 4px;
+  border-radius: 9999px;
+  background-color: transparent;
+}
+
+.wts-left .wts-scroll-thumb[data-idle] {
+  display: none;
+}
+
+.wts-left .wts-list[data-scrolling] + .wts-scroll-thumb,
+.wts-left .wts-scroll-thumb[data-dragging] {
+  background-color: var(--v2-border-border-muted, color-mix(in srgb, currentColor 28%, transparent));
+}
+
+.wts-left .wts-list[data-scrolling] + .wts-scroll-thumb:hover {
+  background-color: var(--v2-border-border-strong, color-mix(in srgb, currentColor 45%, transparent));
+}
+
+.wts-git-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wts-git-run-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.wts-git-run-status > :first-child {
+  flex-shrink: 0;
+}
+
+.wts-git-failed {
+  color: var(--v2-state-fg-danger, #e5484d);
+}
+
+.wts-git-progress {
+  overflow: hidden;
+  padding-left: 18px;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+  opacity: 0.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wts-git-toggle {
+  align-self: flex-start;
+  margin-left: 10px;
+}
+
+.wts-git-log {
+  max-height: min(240px, 45vh);
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  scrollbar-gutter: stable;
+}
+
+.wts-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(70vh, 640px);
+}
+
+/* In the pop-up the tabs, search box and rows share one left edge. */
+.wts-dialog .wts-search {
+  padding: 2px 6px 6px;
+}
+
+/* The reserved scrollbar gutter stands in for the list's right padding, so rows end where the search box does. */
+.wts-dialog .wts-list {
+  padding-right: 0;
+}
+
+.wts-dialog .wts-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.wts-dialog .wts-list::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: var(--v2-border-border-muted, color-mix(in srgb, currentColor 28%, transparent));
+}
+
+.wts-dialog .wts-list::-webkit-scrollbar-thumb:hover {
+  background-color: var(--v2-border-border-strong, color-mix(in srgb, currentColor 45%, transparent));
+}
+
+.wts-dialog > .wts,
+.wts-tabpanel,
+.wts-tabpanel > .wts {
+  flex: 1;
+  min-height: 0;
+}
+
+.wts-tabpanel {
+  display: flex;
+  flex-direction: column;
+}
+
+/* While the keyboard moves the highlight, the row under a resting pointer doesn't look highlighted too. */
+.wts-dialog[data-wts-keys] .wts-row:hover:not([data-wts-highlight], :focus-within) {
+  background: transparent;
+}
+
+/* Empty, loading and error messages, with their actions. */
+.wts-status.wts-empty {
+  flex-wrap: wrap;
+  opacity: 0.55;
+}
+
+.wts-empty-message {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wts-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wts-empty-actions:empty {
+  display: none;
+}
+
+/* A search with no matches: a short two-line message centered in the sidebar. */
+.wts-status.wts-empty:has(.wts-empty-search),
+.wts-empty-message:has(.wts-empty-search) {
+  justify-content: center;
+}
+
+.wts-empty-search {
+  white-space: pre-line;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.wts-dialog .wts-empty {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 48px 24px 24px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.wts-dialog .wts-empty-actions {
+  justify-content: center;
+}
+
+/* Keyboard shortcuts along the bottom of the pop-up, until the keyboard has been used there a few times. */
+.wts-hint-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 7px 14px;
+  border-top: 1px solid var(--v2-border-border-weak-base, color-mix(in srgb, currentColor 10%, transparent));
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.wts-hint-footer .wts-hint {
+  gap: 5px;
+}
+
+.wts-hint-hide {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The tabs stand in for the pop-up's title, which stays for screen readers only; this reaches into the app's dialog
+   markup, so if that changes the title simply shows above the tabs again. */
+[data-slot="dialog-container"]:has(.wts-dialog) {
+  position: relative;
+}
+
+/* Only the close button is left in the header: shrink the header to it and line it up with the tabs, 16px from the
+   right edge and centered on the tab row. */
+[data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-header"] {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
+  width: auto !important;
+  padding: 0 !important;
+  /* The app's own header rule can still stretch it across the tabs; only the close button takes clicks. */
+  pointer-events: none;
+}
+
+[data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-close-button"] {
+  margin: 0;
+  pointer-events: auto;
+}
+
+[data-slot="dialog-container"]:has(.wts-dialog) [data-slot="dialog-title-group"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.wts-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 12px 44px 6px 6px;
+}
+
+.wts-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+/* Tabs switch with Tab and Shift+Tab, never by focus, so a clicked tab shows no focus ring. */
+.wts-tab:focus,
+.wts-tab:focus-visible {
+  outline: none;
+}
+
+.wts-tab:hover {
+  opacity: 0.9;
+}
+
+.wts-tab[aria-selected="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  opacity: 1;
+}
+
+.wts-tab-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.wts-tab-count-alert {
+  background: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 32%, transparent);
+}
+
+.wts-context {
+  max-width: 35%;
+}
+
+.wts-search {
+  padding: 8px 8px 4px;
+}
+
+.wts-search [data-component="text-input-v2"] {
+  width: 100%;
+}
+
+/* A clear button sits inside the search box's right edge while it holds text. */
+.wts-search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.wts-search-field [data-component="text-input-v2"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.wts-search-field input[type="search"] {
+  padding-right: 26px;
+}
+
+.wts-search-field input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+
+.wts-search-field .wts-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+}
+
+.wts-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 6px 12px;
+  scrollbar-gutter: stable;
+}
+
+.wts-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  opacity: 0.7;
+}
+
+.wts-project + .wts-project {
+  margin-top: 10px;
+}
+
+.wts-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wts-row:hover,
+.wts-row:focus-within {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.wts-row[data-wts-highlight],
+.wts-more-button[data-wts-highlight] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+/* The outline marks the highlight only while it's driven from the keyboard; under the pointer it's a plain fill. */
+.wts-dialog[data-wts-keys] .wts-row[data-wts-highlight],
+.wts-dialog[data-wts-keys] .wts-more-button[data-wts-highlight] {
+  outline: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  outline-offset: -1px;
+}
+
+.wts-project-row {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.65;
+}
+
+.wts-worktree-row {
+  padding-right: 2px;
+}
+
+.wts-worktree-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 580;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wts-folder-empty {
+  opacity: 0.55;
+}
+
+.wts-folder-empty .wts-chevron {
+  visibility: hidden;
+}
+
+.wts-session-row {
+  min-height: 26px;
+  padding: 2px 8px 2px 42px;
+}
+
+.wts-session-row .wts-label {
+  opacity: 0.72;
+}
+
+.wts-session-row:hover .wts-label,
+.wts-session-row:focus-within .wts-label,
+.wts-session-row[data-wts-highlight] .wts-label,
+.wts-session-row.wts-active .wts-label,
+.wts-session-row.wts-unread .wts-label {
+  opacity: 1;
+}
+
+/* The folder icon and the spinner or dot line up with the folder name; branch and git lines sit below it. */
+.wts-flat .wts-worktree-row,
+.wts-flat .wts-worktree-toggle {
+  align-items: flex-start;
+}
+
+.wts-flat .wts-worktree-row .wts-stack > :first-child {
+  font-size: var(--wts-folder-size, 14px);
+  letter-spacing: var(--wts-folder-tracking, -0.005em);
+}
+
+.wts-flat .wts-folder-icon {
+  margin-top: var(--wts-folder-icon-top, 1.8px);
+  opacity: 0.6;
+}
+
+.wts-flat .wts-worktree-row:hover .wts-folder-icon,
+.wts-flat .wts-worktree-row:focus-within .wts-folder-icon {
+  opacity: 0.85;
+}
+
+.wts-flat .wts-folder-status {
+  height: var(--wts-folder-line-height, 18px);
+  align-items: center;
+}
+
+/* In the left sidebar the + floats over the end of the folder-name line instead of taking width from the row, so the
+   branch and git line keep their full width. While it shows, only the name line makes room for it. */
+.wts-flat .wts-worktree-row {
+  position: relative;
+  padding: 5px 8px;
+}
+
+.wts-flat .wts-actions {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  height: var(--wts-folder-line-height, 18px);
+  margin-right: 0;
+}
+
+.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)) .wts-actions {
+  right: 28px;
+}
+
+/* The marker floats on the name line too, so the branch and git line use the row's full width. The name line makes
+   room with a margin rather than padding, because scrolling text is clipped at the border, not inside the padding. */
+.wts-flat .wts-folder-status,
+.wts-flat .wts-folder-status:not(:empty) {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  height: var(--wts-folder-line-height, 18px);
+  margin-right: 0;
+}
+
+/* When a folder has neither branch nor git counts, center its single line vertically. */
+.wts-flat .wts-worktree-row:has(.wts-meta:empty),
+.wts-flat .wts-worktree-row:has(.wts-meta:empty) .wts-worktree-toggle {
+  align-items: center;
+}
+
+.wts-flat .wts-worktree-row:has(.wts-meta:empty) .wts-folder-icon {
+  margin-top: 0;
+}
+
+/* Without git counts on the second line, center + and the status marker vertically and clear the branch line too. */
+.wts-flat .wts-worktree-row:not(:has(.wts-git)) .wts-actions,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)) .wts-folder-status {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)) .wts-stack > :first-child,
+.wts-flat .wts-worktree-row:hover .wts-stack > :first-child,
+.wts-flat .wts-worktree-row:focus-within .wts-stack > :first-child,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)):has(.wts-folder-status:not(:empty)) .wts-meta,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)):hover .wts-meta,
+.wts-flat .wts-worktree-row:not(:has(.wts-git)):focus-within .wts-meta {
+  margin-right: 20px;
+}
+
+.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)):is(:hover, :focus-within) .wts-stack > :first-child,
+.wts-flat
+  .wts-worktree-row:not(:has(.wts-git)):has(.wts-folder-status:not(:empty)):is(:hover, :focus-within)
+  .wts-meta {
+  margin-right: 40px;
+}
+
+.wts-worktree.wts-flat + .wts-worktree.wts-flat {
+  margin-top: 10px;
+}
+
+.wts-worktree.wts-flat.wts-collapsed + .wts-worktree.wts-flat {
+  margin-top: 3px;
+}
+
+/* Align folder names, branches, sessions, and Show more on a single 28px text rail (8px padding + 14px icon + 6px gap). */
+.wts-flat .wts-session-row {
+  position: relative;
+  padding-left: 28px;
+}
+
+/* Keep folder-pinned titles aligned with unpinned titles by placing a 12px pin directly under the folder icon. */
+.wts-flat .wts-session-row .wts-pin {
+  position: absolute;
+  left: 9px;
+  width: 12px;
+  height: 12px;
+  opacity: 0.42;
+}
+
+.wts-flat .wts-more {
+  padding-left: 20px;
+}
+
+.wts-more {
+  display: flex;
+  gap: 4px;
+  padding: 2px 0 4px 34px;
+}
+
+.wts-more-button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.wts-more-button:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  opacity: 0.85;
+}
+
+.wts-active,
+.wts-active:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-weight: 500;
+}
+
+.wts-stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  row-gap: 2px;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.wts-subtext {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.5;
+}
+
+/* Keep git counts flush right on the branch line so they align under +, truncating the branch when narrow. */
+.wts-meta {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.wts-meta:empty {
+  display: none;
+}
+
+.wts-meta .wts-subtext {
+  opacity: 0.6;
+}
+
+.wts-branch {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wts-meta .wts-branch {
+  flex: 1;
+}
+
+.wts-meta .wts-git {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.wts-branch + .wts-git {
+  margin-left: auto;
+}
+
+.wts-git {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clickable counts: a border and tint appear on hover only; the transparent border and negative margin keep the layout fixed. */
+.wts-git-item {
+  display: flex;
+  align-items: center;
+  margin: -1px -4px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.wts-git-item:hover,
+.wts-git-item:focus-visible {
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  outline: none;
+}
+
+.wts-git-item:active {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.wts-git-icon {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  margin-right: -1px;
+}
+
+.wts-branch-pr {
+  flex-shrink: 0;
+  margin: -2px -8px -2px -3px;
+  padding: 1px 2px;
+}
+
+.wts-branch-pr .wts-git-icon {
+  margin-right: 0;
+}
+
+/* Corner dot on an open PR's icon: green ready to merge, red needs attention, amber checks running. */
+.wts-pr-mark {
+  position: relative;
+  display: inline-flex;
+}
+
+.wts-pr-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--v2-background-bg-base, #151517);
+}
+
+.wts-pr-dot[data-readiness="ready"] {
+  background: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-pr-dot[data-readiness="attention"] {
+  background: var(--syntax-diff-delete, #f85149);
+}
+
+.wts-pr-dot[data-readiness="running"] {
+  background: #d29922;
+}
+
+.wts-branch-pr-draft {
+  color: var(--v2-text-text-muted, currentColor);
+  opacity: 0.65;
+}
+
+.wts-branch-pr-draft:hover,
+.wts-branch-pr-draft:focus-visible {
+  opacity: 1;
+}
+
+.wts-branch-pr-open {
+  color: var(--v2-state-fg-success, var(--syntax-diff-add, #3fb950));
+}
+
+.wts-branch-pr-merged {
+  color: #a371f7;
+}
+
+.wts-git-down {
+  transform: rotate(180deg);
+}
+
+.wts-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wts-marquee {
+  display: block;
+}
+
+.wts-marquee[data-scrolling] {
+  text-overflow: clip;
+}
+
+.wts-mid-display {
+  white-space: pre;
+}
+
+.wts-marquee-text {
+  display: none;
+  white-space: pre;
+}
+
+.wts-marquee[data-scrolling] .wts-mid-display {
+  display: none;
+}
+
+.wts-marquee[data-scrolling] .wts-marquee-text {
+  display: inline-block;
+}
+
+.wts-muted {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.5;
+}
+
+.wts-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+/* The + keeps its space while hidden, so showing it on hover never re-wraps the branch and git line. */
+.wts-actions {
+  display: flex;
+  flex-shrink: 0;
+  visibility: hidden;
+}
+
+.wts-worktree-row:hover .wts-actions,
+.wts-worktree-row:focus-within .wts-actions {
+  visibility: visible;
+}
+
+.wts-folder-status {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.wts-folder-status:not(:empty) {
+  margin-right: 6px;
+}
+
+/* Same 14px box as the waiting and status markers, so the + lines up with them. */
+.wts-actions {
+  align-items: center;
+  margin-right: 6px;
+}
+
+.wts-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+.wts-add:hover,
+.wts-add:focus-visible {
+  opacity: 1;
+  outline: none;
+}
+
+/* Shown on hover just before the time or status, so the time keeps its place and the title gives up the room. */
+.wts-archive {
+  display: none;
+  flex-shrink: 0;
+}
+
+.wts-session-row:hover .wts-archive,
+.wts-session-row:focus-within .wts-archive {
+  display: flex;
+}
+
+.wts-add svg,
+.wts-add [data-component="icon"] {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+
+.wts-pinned {
+  position: relative;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+}
+
+.wts-pinned::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 1px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.wts-recent .wts-session-row,
+.wts-pinned .wts-session-row,
+.wts-active-list .wts-session-row,
+.wts-new-row {
+  padding-left: 8px;
+}
+
+.wts-pin {
+  flex-shrink: 0;
+  opacity: 0.5;
+}
+
+.wts-unread .wts-label {
+  font-weight: 600;
+}
+
+.wts-unread-count {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.wts-unread-count .wts-dot {
+  margin-right: 0;
+}
+
+.wts-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-01, #1f1f1f);
+  box-shadow: var(--v2-elevation-floating, 0 4px 16px rgb(0 0 0 / 0.35));
+  color: var(--v2-text-text-base, inherit);
+  font-size: 13px;
+}
+
+.wts-menu-item {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.wts-menu-item-highlight,
+.wts-menu-item:focus-visible {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  outline: none;
+}
+
+.wts-spinner {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin-right: 2px;
+  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  opacity: 0.8;
+  animation: wts-spin 0.8s linear infinite;
+}
+
+@keyframes wts-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wts-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.wts-dot-unread {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  opacity: 0.8;
+}
+
+.wts-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #4c6ef5;
+}
+
+.wts-menu-separator {
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 12%, transparent));
+}
+
+.wts-attention {
+  display: flex;
+  flex-shrink: 0;
+  color: var(--v2-state-fg-warning, #f5a524);
+}
+
+.wts-attention svg,
+.wts-attention [data-component="icon"] {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+
+.wts-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A folder's session count and last activity, swapped for + when the row is hovered or highlighted. */
+.wts-new-meta {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wts-new-plus {
+  display: none;
+  flex-shrink: 0;
+  margin-left: auto;
+  opacity: 0.6;
+}
+
+.wts-new-row:hover .wts-new-plus,
+.wts-new-row:focus-visible .wts-new-plus,
+.wts-new-row[data-wts-highlight] .wts-new-plus {
+  display: inline-flex;
+}
+
+.wts-new-row:hover .wts-new-meta,
+.wts-new-row:focus-visible .wts-new-meta,
+.wts-new-row[data-wts-highlight] .wts-new-meta {
+  display: none;
+}
+
+/* Full name of a cut-off label when scrolling is off; drawn by the plugin since native title tooltips don't show. */
+.wts-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 320px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02, #2a2a2a);
+  box-shadow: var(--v2-elevation-floating, 0 4px 16px rgb(0 0 0 / 0.35));
+  color: var(--v2-text-text-base, inherit);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* Model aliases: the editor dialog, the settings rows and the pop-up step between folder and session. */
+.wla-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+
+.wla-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.wla-grow {
+  flex: 1;
+}
+
+.wla-label {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.wla-editor [data-component="text-input-v2"] {
+  width: 100%;
+}
+
+.wla-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 8px;
+}
+
+.wla-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.wla-picker-search [data-component="text-input-v2"] {
+  flex: 1;
+}
+
+.wla-models {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 140px;
+  overflow-y: auto;
+  padding: 0 4px 4px;
+  scrollbar-gutter: stable;
+}
+
+.wla-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 4px;
+  border: 0;
+  background: var(--v2-background-bg-layer-01, #1f1f1f);
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wla-group:hover {
+  color: inherit;
+}
+
+.wla-group-count {
+  margin-left: auto;
+  padding-right: 4px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.wla-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding-right: 4px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.wla-model-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px 0 24px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The check sits in the indent so names stay aligned. */
+.wla-model[aria-selected="true"] .wla-model-pick {
+  padding-left: 6px;
+}
+
+.wla-model-provider {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-check {
+  flex-shrink: 0;
+  width: 12px;
+}
+
+/* The picked row's name takes only its own width, so the reasoning level follows it rather than the row's end. */
+.wla-model[aria-selected="true"] .wla-model-pick {
+  flex: 0 1 auto;
+  padding-right: 0;
+}
+
+.wla-model-reasoning {
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.wla-model-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-model:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.wla-model[aria-selected="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.wla-note {
+  padding: 12px 8px;
+  opacity: 0.6;
+}
+
+.wla-missing {
+  opacity: 0.45;
+}
+
+.wla-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.wla-down svg {
+  transform: rotate(180deg);
+}
+
+.wla-footer {
+  display: flex;
+  padding-top: 8px;
+}
+
+.wla-step-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 44px 4px 4px;
+}
+
+.wla-step-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-choice {
+  padding-left: 8px;
+}
+
+/* Model and reasoning over the provider, right-aligned. */
+.wla-choice-model {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  row-gap: 2px;
+  min-width: 0;
+  max-width: 60%;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.25;
+  opacity: 0.5;
+}
+
+.wla-choice-line {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wla-choice-line + .wla-choice-line {
+  opacity: 0.8;
+}
+
+.wla-remember {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding: 8px 14px 4px;
+  font-size: 12px;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.wla-remember:hover,
+.wla-remember:focus-within {
+  opacity: 1;
+}
+
+.wla-remember input {
+  margin: 0;
+  accent-color: currentColor;
+  cursor: pointer;
+}
+
+.wla-choice:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Pull requests tab: title over repo, number, draft and review state; counts and checks at the end. */
+.wts-pr-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 2px;
+}
+
+.wts-pr-bar .wts-spacer {
+  flex: 1;
+}
+
+.wts-pr-updated {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.wts-pr-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.wts-pr-seg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.wts-pr-seg-item:hover {
+  opacity: 0.9;
+}
+
+.wts-pr-seg-item[aria-checked="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 10%, transparent));
+  opacity: 1;
+}
+
+.wts-pr-seg-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+/* A failed refresh over a list that's still the last good one. */
+.wts-pr-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 6px 2px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #e3a33b 14%, transparent);
+  color: #e3a33b;
+  font-size: 12px;
+}
+
+.wts-pr-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wts-pr-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wts-pr-row {
+  text-align: left;
+}
+
+.wts-pr-line {
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.wts-pr-draft {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.wts-pr-review[data-review="APPROVED"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-pr-review[data-review="CHANGES_REQUESTED"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+/* Rows share the list's columns, so comments, open threads and checks line up from row to row; each column is as
+   wide as its widest entry and the title takes the rest. */
+.wts-pr-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  /* With `auto` rows, a list taller than the pop-up shrinks each row to its min-height and the text overlaps. */
+  grid-auto-rows: max-content;
+  align-content: start;
+  column-gap: 8px;
+}
+
+.wts-pr-list > .wts-pr-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.wts-pr-list .wts-stack {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+/* A row's title stretches over the cells it leaves empty before its first count or checks. */
+.wts-pr-list > .wts-pr-row:not(:has(.wts-pr-open)) .wts-stack {
+  grid-column: 1 / 3;
+}
+
+.wts-pr-list > .wts-pr-row:not(:has(.wts-pr-count)) .wts-stack {
+  grid-column: 1 / 4;
+}
+
+.wts-pr-list > .wts-pr-row:not(:has(.wts-pr-count, .wts-pr-checks)) .wts-stack {
+  grid-column: 1 / -1;
+}
+
+.wts-pr-list .wts-pr-meta {
+  display: contents;
+}
+
+.wts-pr-meta {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wts-pr-count {
+  display: flex;
+  grid-row: 1;
+  grid-column: 3;
+  justify-self: end;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+.wts-pr-count svg {
+  width: 12px;
+  height: 12px;
+}
+
+.wts-pr-open {
+  grid-column: 2;
+  color: #e3a33b;
+  opacity: 1;
+}
+
+.wts-pr-checks {
+  grid-row: 1;
+  grid-column: 4;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+.wts-pr-checks[data-checks="SUCCESS"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-pr-checks[data-checks="FAILURE"],
+.wts-pr-checks[data-checks="ERROR"] {
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+/* Pull request side panel. */
+[data-pane-row]:has(.wpr[data-expanded]) > [data-slot="session-chat-panel"] {
+  display: none !important;
+}
+
+[data-pane-row]:has(.wpr[data-expanded]) #review-panel {
+  flex: 1 1 auto !important;
+  width: auto !important;
+}
+
+[data-pane-row]:has(.wpr[data-expanded]) [data-slot="session-review-content"] {
+  width: 100% !important;
+}
+
+.wpr {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+
+.wpr-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 4px 10px 0 16px;
+}
+
+.wpr-bar-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 45%, transparent));
+}
+
+.wpr-bar-repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-bar-num {
+  flex-shrink: 0;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-weight: 600;
+}
+
+.wpr-bar-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 1px;
+}
+
+/* Approve sits after the review status in the author row, as a small pill rather than a toolbar button. */
+.wpr-approve {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--syntax-diff-add, #3fb950) 45%, transparent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--syntax-diff-add, #3fb950);
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-approve:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
+}
+
+.wpr-approve:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Request changes is the quieter of the two review actions: muted until hovered. */
+.wpr-request-changes {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.wpr-request-changes:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 45%, transparent);
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+.wpr-request-changes:disabled {
+  cursor: progress;
+  opacity: 0.5;
+}
+
+/* Merge: a tinted pill, the one finishing action on the author line. Green text on a faint green wash reads
+   better on dark themes than white text on solid green. */
+.wpr-merge-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.wpr-merge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--syntax-diff-add, #3fb950) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
+  color: var(--syntax-diff-add, #3fb950);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-merge:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 24%, transparent);
+}
+
+.wpr-merge:disabled {
+  pointer-events: none;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+  opacity: 0.6;
+}
+
+/* The dialog's split button: merge with the chosen method, or pick another from the caret's menu. */
+.wpr-merge-split {
+  position: relative;
+  display: inline-flex;
+}
+
+.wpr-merge-main,
+.wpr-merge-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border: 1px solid color-mix(in srgb, var(--syntax-diff-add, #3fb950) 40%, transparent);
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
+  color: var(--syntax-diff-add, #3fb950);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-merge-main {
+  padding: 0 14px;
+  border-radius: 6px;
+}
+
+.wpr-merge-caret {
+  width: 30px;
+  padding: 0;
+  border-radius: 0 6px 6px 0;
+}
+
+.wpr-merge-main:has(+ .wpr-merge-caret) {
+  border-right: 0;
+  border-radius: 6px 0 0 6px;
+}
+
+.wpr-merge-main:hover:not(:disabled),
+.wpr-merge-caret:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 24%, transparent);
+}
+
+/* A mouse click leaves focus on the button; only keyboard focus gets a ring. */
+.wpr-merge-split .wpr-merge-main:focus,
+.wpr-merge-split .wpr-merge-caret:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.wpr-merge-split .wpr-merge-main:focus-visible,
+.wpr-merge-split .wpr-merge-caret:focus-visible {
+  position: relative;
+  outline: 2px solid var(--wcp-check-blue, #3b6fd1);
+  outline-offset: 1px;
+}
+
+.wpr-merge-split .wpr-merge-caret[aria-expanded="true"] {
+  outline: none;
+}
+
+.wpr-merge-main:disabled,
+.wpr-merge-caret:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Opens upward: it sits in the dialog footer, and the dialog clips anything below it. */
+.wpr-merge-split .wpr-merge-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+  width: 300px;
+}
+
+.wpr-merge-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wpr-merge-option:hover,
+.wpr-merge-option:focus-visible {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  outline: none;
+}
+
+.wpr-merge-option-check {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  height: 18px;
+  align-items: center;
+}
+
+.wpr-merge-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wpr-merge-option-label {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.wpr-merge-option-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  opacity: 0.65;
+  white-space: normal;
+}
+
+.wpr-merge-caret svg,
+.wpr-merge-caret [data-component="icon"] {
+  color: inherit;
+}
+
+.wpr-merge-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.wpr-merge-field-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.wpr-merge-title {
+  field-sizing: content;
+  min-height: 32px;
+  max-height: 96px;
+  padding: 6px 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.wpr-merge-title:focus {
+  border-color: var(--wcp-check-blue, #3b6fd1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 25%, transparent);
+  outline: none;
+}
+
+.wpr-merge-delete {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.wpr-merge-auto-delete {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0.7;
+}
+
+.wpr-merge-auto-delete [data-component="icon"],
+.wpr-merge-auto-delete svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.wpr-merge-delete input {
+  flex-shrink: 0;
+  margin: 2px 0 0;
+  accent-color: var(--wcp-check-blue, #3b6fd1);
+}
+
+.wpr-merge-code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.wpr-review-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wpr-review-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0.7;
+}
+
+.wpr-review-input {
+  width: 100%;
+  min-height: 110px;
+  padding: 8px 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.wpr-review-input:focus {
+  border-color: var(--wcp-check-blue, #3b6fd1);
+  outline: none;
+}
+
+/* The Description tab: the PR's description, scrolling with the panel like the other tabs. */
+.wpr-desc-pane {
+  margin: 0;
+  padding: 12px 16px 16px;
+  font-size: 13px;
+}
+
+.wpr-copy-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.wpr-copy-btn[data-copied] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.wpr-scroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0 28px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  scrollbar-gutter: stable;
+}
+
+.wpr-rail {
+  flex-shrink: 0;
+  width: 215px;
+  overflow-y: auto;
+  padding: 8px 6px 20px;
+  border-left: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  scrollbar-gutter: stable;
+}
+
+.wpr-rail-toggle {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.wpr-rail-head {
+  padding: 2px 8px 6px;
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 45%, transparent));
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wpr-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wpr-rail-row:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-rail-active,
+.wpr-rail-active:hover {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 11%, transparent);
+  box-shadow: inset 2px 0 0 var(--v2-text-action-primary-base, #4f94f4);
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-rail-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-rail-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.55;
+}
+
+.wpr-scroll.wpr-scrolling {
+  scrollbar-color: var(--v2-border-border-muted, color-mix(in srgb, currentColor 28%, transparent)) transparent;
+}
+
+.wpr-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.wpr-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.wpr-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: transparent;
+}
+
+.wpr-scroll.wpr-scrolling::-webkit-scrollbar-thumb {
+  background-color: var(--v2-border-border-muted, color-mix(in srgb, currentColor 28%, transparent));
+}
+
+.wpr-scroll[data-fade-top]:not([data-fade-bottom]) {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 100%);
+}
+
+.wpr-scroll[data-fade-bottom]:not([data-fade-top]) {
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 18px), transparent 100%);
+}
+
+.wpr-scroll[data-fade-top][data-fade-bottom] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 18px), transparent 100%);
+}
+
+.wpr-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 24px 16px;
+  opacity: 0.7;
+}
+
+.wpr-spacer {
+  flex: 1;
+}
+
+.wpr-more {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.wpr-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 204px;
+  padding: 4px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01, #1f1f1f);
+  box-shadow: var(--v2-elevation-floating, 0 6px 20px rgb(0 0 0 / 0.4));
+}
+
+.wpr-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-menu-row:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.wpr-menu-row:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wpr-menu-icon {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.wpr-menu-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.wpr-menu-sep {
+  height: 1px;
+  margin: 4px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.wpr-head {
+  flex-shrink: 0;
+  padding: 4px 16px 10px;
+}
+
+.wpr-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.wpr-state-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 48%, transparent));
+  opacity: 0.9;
+}
+
+.wpr-state-icon[data-kind="open"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-state-icon[data-kind="merged"] {
+  color: #a371f7;
+}
+
+.wpr-state-icon[data-kind="closed"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.wpr-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.wpr-title a:hover {
+  text-decoration: underline;
+}
+
+.wpr-meta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 24px;
+}
+
+.wpr-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+}
+
+.wpr-meta-who-row {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+
+/* Pushes reviewers to the right while they share the line, and stays behind on that line when they wrap, so a
+   wrapped reviewer list starts at the left. The negative margin cancels its gap so it never wraps by itself. */
+.wpr-meta-who-row::after {
+  content: "";
+  order: 1;
+  flex: 1 0 0;
+  margin-left: -8px;
+}
+
+.wpr-meta-who {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  min-width: 0;
+}
+
+.wpr-meta-author {
+  color: var(--v2-text-text-base, currentColor);
+  font-weight: 500;
+}
+
+.wpr-meta-sep {
+  opacity: 0.35;
+  user-select: none;
+}
+
+.wpr-meta-stats {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  margin: -1px -5px -1px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.wpr-meta-stats:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  text-decoration: underline;
+}
+
+/* The app's tooltip wrapper is the row's flex item, so it carries the shrinking and the button inside truncates.
+   This reaches into the app's markup; if that changes, long branch names just stop truncating. */
+.wpr-meta-row > [data-component="tooltip-v2-trigger"]:has(> .wpr-branch-inline) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.wpr-meta-row > [data-component="tooltip-v2-trigger"]:has(> .wpr-meta-stats) {
+  flex-shrink: 0;
+}
+
+.wpr-branch-inline {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-branch-inline:hover {
+  color: var(--v2-text-text-base, currentColor);
+  text-decoration: underline;
+}
+
+.wpr-branch-inline[data-copied] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-inline-status {
+  font-weight: 500;
+}
+
+.wpr-inline-status[data-tone="ok"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-inline-status[data-tone="danger"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-inline-status[data-tone="warn"] {
+  color: var(--v2-state-fg-warning, #e3a33b);
+}
+
+.wpr-revs-inline {
+  display: inline-flex;
+  order: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wpr-rev-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.wpr-rev-glyph {
+  font-weight: 600;
+  line-height: 1;
+}
+
+.wpr-rev-glyph[data-state="approved"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-rev-glyph[data-state="changes"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-rev-glyph[data-state="pending"] {
+  opacity: 0.55;
+}
+
+.wpr-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.wpr-dot[data-state="approved"] {
+  background: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-dot[data-state="changes"] {
+  background: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-dot[data-state="pending"] {
+  background: var(--v2-state-fg-warning, #e3a33b);
+}
+
+.wpr-dot[data-state="new"] {
+  background: var(--wcp-check-blue, #4f94f4);
+}
+
+.wpr-dot[data-state="draft"] {
+  background: var(--v2-text-text-faint, color-mix(in srgb, currentColor 48%, transparent));
+}
+
+/* Closed above and below, so the tint reads as its own strip rather than running into the tabs. */
+.wpr-blockers {
+  flex-shrink: 0;
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
+  background: color-mix(in srgb, currentColor 2.8%, transparent);
+}
+
+.wpr-blocker-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 12px 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wpr-blocker-summary:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 5%, transparent));
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-blocker-summary-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-blocker-summary-text strong {
+  color: var(--v2-text-text-base, currentColor);
+  font-weight: 500;
+}
+
+.wpr-blocker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px 4px 16px;
+  font-size: 12px;
+}
+
+/* Row actions (Fix conflicts, Fix CI, Pull, Checkout…) sized to the 12px text beside them, not toolbar buttons. */
+.wpr-blocker-row > button:not(.wpr-blocker-link),
+.wpr-blocker-row > [data-component="tooltip-v2-trigger"] > button {
+  flex-shrink: 0;
+  height: 24px !important;
+  min-height: 0 !important;
+  padding: 0 8px !important;
+  font-size: 12px !important;
+  gap: 5px;
+}
+
+.wpr-blocker-row > button:not(.wpr-blocker-link) svg,
+.wpr-blocker-row > [data-component="tooltip-v2-trigger"] > button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.wpr-blocker-summary + .wpr-blocker-row,
+.wpr-blocker-row + .wpr-blocker-row {
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 7%, transparent));
+}
+
+/* The message only takes the width it needs, so its action follows right after it at any panel width; long text
+   wraps with the action at its end. */
+.wpr-blocker-text,
+.wpr-blocker-link {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 74%, transparent));
+  overflow-wrap: anywhere;
+}
+
+.wpr-blocker-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wpr-blocker-link:hover {
+  color: var(--v2-text-text-base, currentColor);
+  text-decoration: underline;
+}
+
+.wpr-tabs {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.wpr-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  margin-bottom: -1px;
+  padding: 0 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-tab:hover {
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-tab[data-active] {
+  border-bottom-color: var(--wcp-check-blue, #4f94f4);
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-tab-count {
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.65;
+}
+
+.wpr-tab-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 8px 16px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 7%, transparent));
+  font-size: 12px;
+}
+
+/* These bars start with a ghost button; pull it out by its padding and icon inset so the glyph lines up with the
+   16px content edge below. */
+.wpr-tab-head > :first-child,
+.wpr-thread-bar > :first-child {
+  margin-left: -12px;
+}
+
+.wpr-thread-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  padding: 4px 10px 4px 16px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 6%, transparent));
+}
+
+.wpr-empty-tab {
+  padding: 16px;
+}
+
+.wpr-mono {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.wpr-added {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-deleted {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-checks-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.wpr-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 7px 16px;
+  font-size: 12px;
+}
+
+.wpr-check-row:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 4%, transparent));
+}
+
+.wpr-check-row + .wpr-check-row {
+  border-top: 1px solid color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.wpr-passed-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 14px 7px 16px;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 7%, transparent);
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.wpr-passed-toggle:hover {
+  color: var(--v2-text-text-base, currentColor);
+}
+
+/* A fixed box so a running check's spinner lines up with the pass and fail icons. */
+.wpr-check-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.wpr-check-status .wts-spinner {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
+
+.wpr-check-status[data-status="pass"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-check-status[data-status="fail"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-check-status[data-status="pending"] {
+  color: var(--v2-state-fg-warning, #e3a33b);
+}
+
+.wpr-check-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-check-dur {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.55;
+}
+
+.wpr-link-muted {
+  flex-shrink: 0;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 58%, transparent));
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.wpr-link-muted:hover {
+  color: var(--v2-text-text-base, currentColor);
+  text-decoration: underline;
+}
+
+.wpr-tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.wpr-tag[data-kind="open"] {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-tag[data-kind="outdated"] {
+  background: color-mix(in srgb, var(--v2-state-fg-warning, #e3a33b) 14%, transparent);
+  color: var(--v2-state-fg-warning, #e3a33b);
+}
+
+.wpr-tag[data-kind="new"] {
+  background: color-mix(in srgb, var(--wcp-check-blue, #4f94f4) 16%, transparent);
+  color: var(--wcp-check-blue, #4f94f4);
+}
+
+.wpr-muted {
+  margin: 0;
+  opacity: 0.6;
+}
+
+.wpr-md-wrap[data-clamped] {
+  max-height: 82px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
+}
+
+.wpr-more-link {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wcp-check-blue, #4f94f4);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.wpr-more-link:hover {
+  text-decoration: underline;
+}
+
+.wpr-markdown {
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
+/* Bots post buttons as linked images ("Fix in Cursor", badges), often a <picture> each, separated by &nbsp;. The
+   host's reset makes images blocks and adds a favicon to links, which stacks each button on its own line with empty
+   lines around it. Keep them inline in one row, as on GitHub. */
+.wpr-markdown :is(picture, img) {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.wpr-markdown a:has(img) .markdown-link-favicon {
+  display: none;
+}
+
+/* Full-bleed edge-to-edge thread sections mirroring the Changes diff list. */
+.wpr-thread + .wpr-thread {
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.wpr-thread-resolved {
+  opacity: 0.68;
+}
+
+.wpr-thread-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 7%, transparent));
+  background: transparent;
+  cursor: pointer;
+}
+
+.wpr-thread-head:hover {
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.wpr-thread-collapsed .wpr-thread-head {
+  border-bottom: 0;
+}
+
+.wpr-collapsed-meta {
+  flex-shrink: 0;
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 50%, transparent));
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.wpr-foot-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+}
+
+.wpr-thread-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 8px;
+  opacity: 0.44;
+  transition: opacity 140ms ease;
+}
+
+.wpr-subthread:hover .wpr-thread-foot,
+.wpr-subthread:focus-within .wpr-thread-foot {
+  opacity: 1;
+}
+
+.wpr-thread-collapse {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+.wpr-thread-collapse:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  opacity: 1;
+}
+
+.wpr-file-badge {
+  flex-shrink: 0;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* Single-line left-truncating path mirroring .wcp-path so filename and line stay visible. */
+.wpr-path-rtl {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-path-rtl bdi {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.wpr-path-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wpr-path-link:hover .wpr-path-file {
+  color: var(--wcp-check-blue, #4f94f4);
+  text-decoration: underline;
+}
+
+.wpr-path-dir {
+  opacity: 0.62;
+}
+
+.wpr-path-file {
+  font-weight: 600;
+}
+
+.wpr-thread-open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.wpr-thread-copy,
+.wpr-thread-open {
+  opacity: 0.45;
+  transition: opacity 0.12s;
+}
+
+.wpr-thread-head:hover .wpr-thread-copy,
+.wpr-thread-head:hover .wpr-thread-open,
+.wpr-thread-copy:focus-within,
+.wpr-thread-open:focus-within,
+.wpr-thread-copy[data-copied] {
+  opacity: 1;
+}
+
+/* Inline diff hunk context inside a review thread. */
+.wpr-hunk {
+  overflow-x: auto;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 6%, transparent));
+  background: color-mix(in srgb, currentColor 1.8%, transparent);
+  font-family: var(--wcp-mono, var(--font-family-mono, ui-monospace, monospace));
+  font-feature-settings: var(--font-family-mono--font-feature-settings, normal);
+  font-size: 11px;
+  line-height: 18px;
+  opacity: 0.82;
+  transition: opacity 140ms ease;
+}
+
+.wpr-thread:hover .wpr-hunk {
+  opacity: 1;
+}
+
+.wpr-hunk-line {
+  display: flex;
+  min-width: 100%;
+  width: max-content;
+  padding-right: 10px;
+}
+
+.wpr-hunk-line[data-kind="add"] {
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 8.5%, transparent);
+}
+
+.wpr-hunk-line[data-kind="del"] {
+  background: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 8.5%, transparent);
+}
+
+.wpr-hunk-num {
+  flex-shrink: 0;
+  width: 40px;
+  padding-right: 10px;
+  text-align: right;
+  opacity: 0.45;
+  user-select: none;
+}
+
+.wpr-hunk-sign {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  opacity: 0.75;
+  user-select: none;
+}
+
+.wpr-hunk-line[data-kind="add"] .wpr-hunk-sign {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wpr-hunk-line[data-kind="del"] .wpr-hunk-sign {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-hunk-code {
+  white-space: pre;
+}
+
+.wpr-hunk-line[data-kind="ctx"] .wpr-hunk-code {
+  opacity: 0.72;
+}
+
+.wpr-comment {
+  padding: 10px 16px 8px;
+  line-height: 1.56;
+}
+
+.wpr-comment + .wpr-comment {
+  border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.wpr-comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.wpr-author {
+  font-weight: 600;
+}
+
+.wpr-role-tag {
+  padding: 0 5px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 4px;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.wpr-role-tag[data-kind="bot"] {
+  border-color: color-mix(in srgb, #a371f7 34%, transparent);
+  background: color-mix(in srgb, #a371f7 12%, transparent);
+  color: #b88cff;
+}
+
+/* Composers stop at the comments' reading width, so their buttons land under the text, not at the panel's far edge.
+   The width lives on the grid column because `ch` on each child would resolve against that child's own font size. */
+.wpr-reply-box {
+  display: grid;
+  grid-template-columns: minmax(0, 76ch);
+  gap: 7px;
+  padding: 10px 16px;
+  border-top: 1px solid color-mix(in srgb, currentColor 7%, transparent);
+  background: color-mix(in srgb, currentColor 2.2%, transparent);
+}
+
+.wpr-reply-input {
+  width: 100%;
+  min-height: 60px;
+  max-height: 200px;
+  padding: 7px 9px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 13%, transparent));
+  border-radius: 6px;
+  background: var(--v2-background-bg-base, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.wpr-reply-input:focus {
+  outline: none;
+  border-color: var(--wcp-check-blue, #3b6fd1);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 35%, transparent);
+}
+
+.wpr-reply-input:disabled {
+  opacity: 0.55;
+}
+
+.wpr-reply-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wpr-kbd-hint {
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 45%, transparent));
+  font-size: 11px;
+}
+
+.wpr-reply-ghost {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wpr-reply-ghost:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 4.5%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    filter 120ms ease;
+}
+
+.wpr-reply-btn:hover:not(:disabled) {
+  border-color: var(--v2-border-border-strong, color-mix(in srgb, currentColor 24%, transparent));
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 9%, transparent));
+}
+
+.wpr-reply-primary {
+  border-color: transparent;
+  background: var(--wcp-check-blue, #3b6fd1);
+  color: #fff;
+}
+
+.wpr-reply-primary:hover:not(:disabled) {
+  background: var(--wcp-check-blue, #3b6fd1);
+  filter: brightness(1.08);
+}
+
+.wpr-reply-btn:disabled,
+.wpr-reply-ghost:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.wpr-convo-compose {
+  border-top: 0;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 9%, transparent));
+}
+
+.wpr-convo-item {
+  padding: 12px 16px 8px;
+}
+
+.wpr-convo-section > :is(.wpr-convo-item, .wpr-convo-row) + :is(.wpr-convo-item, .wpr-convo-row) {
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.wpr-convo-unread {
+  box-shadow: inset 2px 0 0 var(--wcp-check-blue, #3b6fd1);
+}
+
+.wpr-flash {
+  animation: wpr-flash 1.6s ease-out;
+}
+
+@keyframes wpr-flash {
+  from {
+    background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 18%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.wpr-convo-older {
+  display: block;
+  width: 100%;
+  padding: 7px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
+  background: none;
+  color: var(--wcp-check-blue, #4f94f4);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wpr-convo-older:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 5%, transparent));
+}
+
+.wpr-convo-older:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.wpr-convo-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* A read comment folded to one line; clicking it opens the full comment. */
+.wpr-convo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 16px;
+  border: 0;
+  background: none;
+  color: var(--v2-text-text-weak, color-mix(in srgb, currentColor 62%, transparent));
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wpr-convo-row:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 5%, transparent));
+}
+
+.wpr-convo-row .wpr-author {
+  flex-shrink: 0;
+}
+
+.wpr-convo-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-convo-row-age {
+  flex-shrink: 0;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.wpr-tab-count[data-unread] {
+  color: var(--wcp-check-blue, #4f94f4);
+  opacity: 1;
+}
+
+.wpr-scroll:focus {
+  outline: none;
+}
+
+.wpr-convo-warning {
+  box-shadow: inset 2px 0 0 var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-tag[data-kind="warning"] {
+  background: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 16%, transparent);
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-convo-foot {
+  display: flex;
+  justify-content: flex-start;
+  gap: 2px;
+  margin-top: 4px;
+  opacity: 0.44;
+  transition: opacity 140ms ease;
+}
+
+.wpr-convo-item:hover .wpr-convo-foot,
+.wpr-convo-item:focus-within .wpr-convo-foot {
+  opacity: 1;
+}
+
+.wpr-thread-new .wpr-thread-head {
+  box-shadow: inset 2px 0 0 var(--wcp-check-blue, #3b6fd1);
+}
+
+.wpr-comment-new {
+  box-shadow: inset 2px 0 0 var(--wcp-check-blue, #3b6fd1);
+}
+
+/* The pop-up's keyboard shortcuts, in the tooltip of a keyboard button at the end of the tab row. */
+.wts-tabs-end {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.wts-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.wts-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Review PR picker */
+.wrv {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.wrv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  height: 320px;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+
+.wrv-empty {
+  padding: 24px 8px;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.wrv-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wrv-row[data-active] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.wrv-line,
+.wrv-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wrv-number {
+  flex-shrink: 0;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font-variant-numeric: tabular-nums;
+}
+
+.wrv-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wrv-sub {
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font-size: 11.5px;
+}
+
+.wrv-branch {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wrv-meta {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.wrv-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 70%, transparent));
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.wrv-badge[data-state="merged"] {
+  background: color-mix(in srgb, #8957e5 18%, transparent);
+  color: #a371f7;
+}
+
+.wrv-badge[data-state="closed"] {
+  background: color-mix(in srgb, #f85149 15%, transparent);
+  color: #f85149;
+}
+
+/* Merged and closed PRs stay listed so a pasted link explains itself, but can't be picked. */
+.wrv-row[data-closed],
+.wts-pr-row[data-closed] {
+  cursor: default;
+}
+
+.wrv-row[data-closed] .wrv-title,
+.wrv-row[data-closed] .wrv-number,
+.wts-pr-row[data-closed] .wts-label {
+  opacity: 0.6;
+}
+
+.wrv-closed-note {
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 70%, transparent));
+}
+
+.wts-pr-link-spinner {
+  display: inline-block;
+  margin-left: 8px;
+  vertical-align: -1px;
+}
+
+.wts-pr-link-title {
+  margin-left: 6px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.wrv-hint {
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 45%, transparent));
+  font-size: 11px;
+}
+
+/* Agent prompts in settings: a badge for customized prompts and the editor dialog. */
+.wts-prompt-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wts-prompt-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 22%, transparent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wts-prompt-badge-updated {
+  background: color-mix(in srgb, #e3a33b 22%, transparent);
+}
+
+.wts-prompt-outdated {
+  color: #e3a33b;
+}
+
+.wts-spacer-flex {
+  flex: 1;
+}
+
+.wts-prompt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wts-prompt-input {
+  width: 100%;
+  min-height: 200px;
+  padding: 8px 10px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.wts-prompt-input:focus {
+  border-color: var(--wcp-check-blue, #3b6fd1);
+  outline: none;
+}
+
+.wts-prompt-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.65;
+}
+
+/* The sidebar PR icon's tooltip: number and state, the title, then one line per review, checks and merge fact. */
+.wts-pr-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 300px;
+  padding: 2px 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.wts-pr-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.wts-pr-tip-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+
+.wts-pr-tip-state {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.wts-pr-tip-state[data-state="open"] {
+  color: var(--v2-state-fg-success, var(--syntax-diff-add, #3fb950));
+}
+
+.wts-pr-tip-state[data-state="merged"] {
+  color: #a371f7;
+}
+
+.wts-pr-tip-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.wts-pr-tip-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.wts-pr-tip-fact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wts-pr-tip-glyph {
+  width: 10px;
+  text-align: center;
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.wts-pr-tip-fact[data-tone="good"] .wts-pr-tip-glyph {
+  color: var(--syntax-diff-add, #3fb950);
+  opacity: 1;
+}
+
+.wts-pr-tip-fact[data-tone="bad"] .wts-pr-tip-glyph {
+  color: var(--syntax-diff-delete, #f85149);
+  opacity: 1;
+}
+
+.wts-pr-tip-fact[data-tone="wait"] .wts-pr-tip-glyph {
+  color: #d29922;
+  opacity: 1;
+}
+
+.wts-pr-tip-fact[data-tone="new"] .wts-pr-tip-glyph {
+  color: var(--wcp-check-blue, #4f94f4);
+  opacity: 1;
+}
+
+.wts-pr-unread {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wcp-check-blue, #4f94f4);
+}
+
+/* Activity strip under the left sidebar's search: session marks grouped by state, then the open PRs.
+   The marks are the same ones the session rows use. The left margin puts the first mark in the rows' icon column,
+   assuming the 3px button padding below. */
+.wts-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  margin: -2px 3px 4px 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.wts-strip-group {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wts-strip-group:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.wts-strip-group[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 24%, transparent);
+}
+
+.wts-strip .wts-spinner,
+.wts-strip .wts-dot {
+  margin: 0;
+}
+
+.wts-strip-wait {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: var(--v2-state-fg-warning, #f5a524);
+}
+
+.wts-strip-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.wts-strip-prs {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The PR icons sit in the strip without the branch line's negative margins. */
+.wts-strip-prs .wts-branch-pr {
+  margin: 0;
+}
+
+.wts-strip-pr-icon {
+  color: var(--v2-state-fg-success, var(--syntax-diff-add, #3fb950));
+}
+
+.wts-strip-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  font-size: 12px;
+}
+
+.wts-strip-tip-folder {
+  opacity: 0.6;
+}
+
+/* Shown above the list while a strip group filters it. */
+.wts-strip-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 14%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.wts-strip-filter-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wts-strip-filter-clear {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* A small group's marks are separate buttons, each opening its session. */
+.wts-strip-singles {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+/* Sidebar filter: a funnel at the right of the search box. The button and menu reuse the Changes file filter's
+   classes (wcp-filter*); these rules only place it and fit the longer list. */
+.wts-search:has(.wts-filter) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wts-search:has(.wts-filter) .wts-search-field {
+  flex: 1;
+}
+
+/* Beside the taller search box the button is normal-sized and stays flat while a filter is on; the dot alone marks
+   it, tucked against the funnel instead of the button's corner. */
+.wts-filter .wcp-filter-trigger[data-active]::after {
+  top: 5px;
+  right: 5px;
+  box-shadow: 0 0 0 1.5px var(--v2-background-bg-base, #151517);
+}
+
+.wts-filter-shield {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 999;
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.wcp-filter-menu.wts-filter-menu {
+  position: fixed;
+  right: auto;
+  z-index: 1000;
+  width: 224px;
+  overflow-y: auto;
+  color: var(--v2-text-text-base, inherit);
+  font-size: 13px;
+}
+
+/* Muted lines under a filter row: the "Idle after" choices and short explanations. */
+.wts-filter-age {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px 8px;
+}
+
+.wts-filter-sub {
+  padding: 0 6px 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 55%, transparent));
+}
+
+.wts-filter-age-chip {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.wts-filter-age-chip:hover {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.wts-filter-age-chip[aria-checked="true"] {
+  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 22%, transparent);
+  color: var(--v2-text-text-base, inherit);
+}
+
+.wts-filter-sep {
+  flex-shrink: 0;
+  height: 1px;
+  margin: 0 2px 4px;
+  background: var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+/* Work in flight shows a spinner, not a static glyph: busy buttons, running checks, loading states.
+   App-rendered buttons (data-component) draw their own loader when busy. */
+.wpr button[aria-busy="true"]:not([data-component])::before,
+.wcp button[aria-busy="true"]:not([data-component])::before {
+  content: "";
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: wts-spin 0.8s linear infinite;
+}
+
+.wcp button[aria-busy="true"]:not([data-component]) > svg {
+  display: none;
+}
+
+.wpr-empty-message,
+.wcp-loading,
+.wts-pr-checks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wpr-tab-spinner {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+}
+
+.wts-pr-tip-glyph .wts-spinner {
+  width: 9px;
+  height: 9px;
+  margin: 0;
+}
+
+.wts-pr-checks .wts-spinner {
+  margin: 0;
+}
+
+/* A PR icon's running-checks dot pulses, the closest a 5px dot gets to a spinner. */
+.wts-pr-dot[data-readiness="running"] {
+  animation: wts-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes wts-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wpr button[aria-busy="true"]:not([data-component])::before,
+  .wcp button[aria-busy="true"]:not([data-component])::before,
+  .wts-pr-dot[data-readiness="running"] {
+    animation: none;
+  }
+}
+
+/* Review PR: the pop-up step listing where to check the pull request out. Disabled folders stay listed with the reason. */
+.wts-review-choice {
+  align-items: flex-start;
+}
+
+.wts-review-choice .wts-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wts-review-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.wts-review-sub code {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.wts-review-sub [data-tone="bad"] {
+  color: var(--syntax-diff-delete, #f85149);
+}
+
+.wts-review-sub [data-tone="good"] {
+  color: var(--syntax-diff-add, #3fb950);
+}
+
+.wts-review-sub [data-tone="info"],
+.wts-pr-folder[data-tone="info"] {
+  color: var(--wcp-check-blue, #3b6fd1);
+}
+
+.wts-review-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 10.5px;
+  font-weight: 400;
+}

@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process"
 import { realpath } from "node:fs/promises"
-import { isAbsolute } from "node:path"
+import { isAbsolute, resolve as resolvePath } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import {
   approvePullRequest,
@@ -9,8 +9,11 @@ import {
   commentPullRequestLines,
   markPullRequestReady,
   mergePullRequest,
+  olderConversation,
   pullRequestDetails,
+  pullRequestList,
   pullRequests,
+  pullRequestStatuses,
   pullRequestViewedFiles,
   setFileViewed,
   replyReviewThread,
@@ -34,7 +37,16 @@ import {
   unstage,
 } from "./changes"
 import { DEFAULT_COMMIT_INSTRUCTIONS } from "./prompts"
-import { type DiffMode, type GitBranch, type GitResult, type GitState, Loom, type ReviewCheckout } from "./rpc"
+import {
+  type AgentPr,
+  type ConversationCursors,
+  type DiffMode,
+  type GitBranch,
+  type GitResult,
+  type GitState,
+  Loom,
+  type ReviewCheckout,
+} from "./rpc"
 
 const STATUS_TIMEOUT_MS = 10_000
 const NETWORK_TIMEOUT_MS = 5 * 60_000
@@ -53,6 +65,22 @@ const capture = (directory: string, args: string[], signal?: AbortSignal) =>
       (error, stdout) => resolve(error ? undefined : stdout),
     )
   })
+
+// The branch a linked worktree was made for. Its HEAD log starts without naming one, so it's the branch the oldest
+// recorded switch left, or the checked-out branch when the worktree has never switched. Only an existing local branch
+// counts.
+const SWITCH = /^checkout: moving from (.+) to .+$/
+const worktreeHome = (reflog: string, current: string | undefined, branches: GitBranch[]) => {
+  const local = (name: string | undefined) =>
+    !!name && branches.some((branch) => !branch.remote && branch.name === name)
+  const switches = reflog
+    .split("\n")
+    .map((line) => SWITCH.exec(line)?.[1])
+    .filter((name): name is string => !!name)
+  if (switches.length === 0) return local(current) ? current : undefined
+  // Oldest first; a worktree made detached left a commit, not a branch.
+  return switches.reverse().find(local)
+}
 
 const WATCHED_TTL_MS = 5 * 60_000
 const watchedCache = new Map<string, { value: boolean; checked: number }>()
@@ -136,6 +164,91 @@ const fetchRepo = (directory: string) =>
     )
   })
 
+const PR_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/i
+const PR_SHORT = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
+
+// A GitHub pull request URL or `owner/repo#number`.
+const parsePrReference = (text: string) => {
+  const match = PR_URL.exec(text) ?? PR_SHORT.exec(text.trim())
+  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[3]) } : undefined
+}
+
+const AGENT_PR_PREFIX = "agent-pr/"
+const AGENT_PR_SESSIONS_KEPT = 200
+const AGENT_PRS_PER_SESSION = 20
+const MAX_SESSION_DEPTH = 10
+// After a `gh pr create` that printed no PR link: when to ask `gh` for the branch's PR, from the call's end.
+const PR_WATCH_DELAYS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000]
+// GitHub's clock and ours may disagree a little about when the PR was created.
+const CREATED_SLACK_MS = 60_000
+
+// The open PR of the branch checked out in `directory`, if `gh` finds one.
+const currentBranchPr = (directory: string) =>
+  new Promise<{ repo: string; number: number; created: number } | undefined>((done) => {
+    execFile(
+      "gh",
+      ["pr", "view", "--json", "url,createdAt,state"],
+      { cwd: directory, timeout: STATUS_TIMEOUT_MS, env: { ...GIT_ENV, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } },
+      (error, stdout) => {
+        if (error) return done(undefined)
+        try {
+          const view = JSON.parse(stdout) as { url?: string; createdAt?: string; state?: string }
+          const pr = view.url && view.state === "OPEN" ? parsePrReference(view.url) : undefined
+          done(pr && view.createdAt ? { ...pr, created: Date.parse(view.createdAt) } : undefined)
+        } catch {
+          done(undefined)
+        }
+      },
+    )
+  })
+
+// False when GitHub says there's no such PR (an issue's number, say); undefined when `gh` can't tell, e.g. it isn't
+// installed or signed in, so the PR is shown anyway. Asks GraphQL directly: `gh pr view` also accepts issue numbers.
+const PR_EXISTS_QUERY =
+  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){number}}}"
+const prExists = (pr: { repo: string; number: number }) =>
+  new Promise<boolean | undefined>((done) => {
+    const [owner, name] = pr.repo.split("/")
+    execFile(
+      "gh",
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${PR_EXISTS_QUERY}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${pr.number}`,
+      ],
+      { timeout: STATUS_TIMEOUT_MS, env: { ...GIT_ENV, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } },
+      (error, stdout, stderr) => {
+        if (!error) return done(true)
+        done(/Could not resolve to a (PullRequest|Repository)/i.test(`${stderr}${stdout}`) ? false : undefined)
+      },
+    )
+  })
+
+const GH_PR_CREATE = /\bgh\s+pr\s+(create|new)\b/
+// MCP tools such as GitHub's `create_pull_request`, possibly behind a server prefix (`github_`, `github.`). Anchored so
+// review tools such as `create_pull_request_review`, whose results link the reviewed PR, don't count.
+const CREATE_PR_TOOL = /(^|[_.])(create_?pull_?request|pull_?request_?create)(_with_copilot)?$/i
+
+// The text a tool returned, from its content parts and structured output.
+const resultText = (result: {
+  output?: unknown
+  content?: string | ReadonlyArray<{ type: string; text?: string }>
+}) => {
+  const parts: string[] = []
+  if (typeof result.content === "string") parts.push(result.content)
+  else for (const part of result.content ?? []) if (part.type === "text" && part.text) parts.push(part.text)
+  if (typeof result.output === "string") parts.push(result.output)
+  else if (result.output !== undefined) parts.push(JSON.stringify(result.output))
+  return parts.join("\n")
+}
+
 export default Plugin.define({
   // Kept from the plugin's first name: the app keys saved settings and panel tabs by this id.
   id: "opencode-worktree-sidebar",
@@ -181,7 +294,7 @@ export default Plugin.define({
 
       gitBranches: async (input, context) => {
         const { directory } = input as { directory: string }
-        const [current, locals, remotes] = await Promise.all([
+        const [current, locals, remotes, remoteHead, dirs, reflog] = await Promise.all([
           capture(directory, ["branch", "--show-current"], context.signal),
           capture(
             directory,
@@ -193,6 +306,13 @@ export default Plugin.define({
             ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"],
             context.signal,
           ),
+          capture(directory, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], context.signal),
+          capture(
+            directory,
+            ["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"],
+            context.signal,
+          ),
+          capture(directory, ["reflog", "--format=%gs", "HEAD"], context.signal),
         ])
         const branches: GitBranch[] = []
         for (const line of (locals ?? "").split("\n")) {
@@ -206,7 +326,16 @@ export default Plugin.define({
           .slice(0, MAX_REMOTE_BRANCHES)
         for (const name of remoteNames) branches.push({ name, remote: true })
         const head = current?.trim()
-        return { branches, ...(head ? { current: head } : {}) }
+        const defaultBranch = remoteHead?.trim().replace(/^origin\//, "")
+        const [gitDir, commonDir] = (dirs ?? "").trim().split("\n")
+        const home =
+          gitDir && commonDir && gitDir !== commonDir ? worktreeHome(reflog ?? "", head, branches) : undefined
+        return {
+          branches,
+          ...(head ? { current: head } : {}),
+          ...(defaultBranch ? { defaultBranch } : {}),
+          ...(home ? { home } : {}),
+        }
       },
 
       gitChanges: (input, context) => {
@@ -323,6 +452,11 @@ export default Plugin.define({
         return result
       },
 
+      githubOlderConversation: (input) => {
+        const { repo, number, cursors } = input as { repo: string; number: number; cursors: ConversationCursors }
+        return olderConversation(repo, number, cursors)
+      },
+
       githubPullRequest: (input) => {
         const { repo, number } = input as { repo: string; number: number }
         return pullRequestDetails(repo, number)
@@ -382,6 +516,19 @@ export default Plugin.define({
         return pullRequests(directories.filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES))
       },
 
+      githubPullRequestList: (input) => {
+        const { directories, only } = input as { directories: string[]; only: "mine" | "requested" }
+        return pullRequestList(
+          directories.filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES),
+          only === "requested" ? "requested" : "mine",
+        )
+      },
+
+      githubPullRequestStatuses: (input) => {
+        const { ids } = input as { ids: string[] }
+        return pullRequestStatuses(ids)
+      },
+
       githubBranchPullRequests: (input) => {
         const { folders } = input as { folders: { directory: string; branch: string }[] }
         return branchPullRequests(folders.filter((item) => isAbsolute(item.directory)).slice(0, MAX_DIRECTORIES))
@@ -438,6 +585,32 @@ export default Plugin.define({
           : run(directory, runID, ["switch", local])
       },
 
+      githubFolderRepos: async (input) => {
+        const { directories } = input as { directories: string[] }
+        const repos: Record<string, string> = {}
+        await Promise.all(
+          directories
+            .filter((item) => isAbsolute(item))
+            .map(async (item) => {
+              const repo = await repoOf(item)
+              if (repo) repos[item] = repo
+            }),
+        )
+        return { repos }
+      },
+
+      agentPrs: async (input) => {
+        const { sessionIDs } = input as { sessionIDs: string[] }
+        const prs: Record<string, AgentPr[]> = {}
+        await Promise.all(
+          [...new Set(sessionIDs)].slice(0, MAX_DIRECTORIES).map(async (sessionID) => {
+            const offers = await storedOffers(sessionID)
+            if (offers.length > 0) prs[sessionID] = offers
+          }),
+        )
+        return { prs }
+      },
+
       githubSearchReviewPrs: async (input) => {
         const { directory, query } = input as { directory: string; query: string }
         if (!isAbsolute(directory)) return { status: "error", message: "Not an absolute path.", items: [] }
@@ -472,6 +645,138 @@ export default Plugin.define({
       fetchDisabled.delete(repo)
       if (fetched) lastFetch.set(repo, Date.now())
     }
+
+    // A subagent's session has no tab of its own, so its pull requests belong to the session the user started.
+    const rootSession = async (sessionID: string) => {
+      let id = sessionID
+      for (let depth = 0; depth < MAX_SESSION_DEPTH; depth++) {
+        const parent = await ctx.session
+          .get({ sessionID: id })
+          .then((session) => session.parentID)
+          .catch(() => undefined)
+        if (!parent) break
+        id = parent
+      }
+      return id
+    }
+
+    // Each session's recent offers are stored so a window that missed the live event (closed, still connecting, or
+    // without the session's tab) can still act on them later. A PR offered again replaces its earlier offer.
+    const storedOffers = async (sessionID: string) =>
+      ((await ctx.storage.get(`${AGENT_PR_PREFIX}${sessionID}`)) as { prs?: AgentPr[] } | undefined)?.prs ?? []
+    const showPr = async (sessionID: string, pr: { repo: string; number: number }, auto: boolean) => {
+      const root = await rootSession(sessionID)
+      const offer: AgentPr = { repo: pr.repo, number: pr.number, auto, at: Date.now() }
+      const key = `${AGENT_PR_PREFIX}${root}`
+      const fresh = await queued(key, async () => {
+        const stored = await storedOffers(root)
+        const same = (item: AgentPr) =>
+          item.repo.toLowerCase() === offer.repo.toLowerCase() && item.number === offer.number
+        // Noticing a PR the session already has, e.g. from a retried `gh pr create`, must not bring back a pill the
+        // user dismissed. Asking to show it always offers it again.
+        if (auto && stored.some(same)) return false
+        const kept = stored.filter((item) => !same(item))
+        await ctx.storage.set(key, { prs: [...kept, offer].slice(-AGENT_PRS_PER_SESSION), at: offer.at })
+        return true
+      })
+      if (!fresh) return
+      await registration.events.emit("openPr", { sessionID: root, ...offer })
+      void pruneAgentPrs()
+    }
+
+    const pruneAgentPrs = async () => {
+      const page = await ctx.storage.scan({ prefix: AGENT_PR_PREFIX, limit: 1_000 })
+      if (page.entries.length <= AGENT_PR_SESSIONS_KEPT) return
+      const at = (value: unknown) => (value as { at?: number } | undefined)?.at ?? 0
+      const oldest = [...page.entries]
+        .sort((a, b) => at(a.value) - at(b.value))
+        .slice(0, page.entries.length - AGENT_PR_SESSIONS_KEPT)
+      await Promise.all(oldest.map((entry) => ctx.storage.remove(entry.key)))
+    }
+
+    // `gh pr create --web`, or one run in the background, prints no PR link when the tool call ends. Asks `gh` a few
+    // times for the PR of the branch checked out where the command ran, and offers it once one that new exists.
+    const watchTimers = new Set<ReturnType<typeof setTimeout>>()
+    const watchForPr = async (sessionID: string, workdir: string | undefined, since: number) => {
+      const session = await ctx.session.get({ sessionID }).catch(() => undefined)
+      const base = session?.location.directory
+      const directory = workdir && isAbsolute(workdir) ? workdir : base && resolvePath(base, workdir ?? ".")
+      if (!directory) return
+      const check = async (attempt: number) => {
+        const found = await currentBranchPr(directory)
+        if (found && found.created >= since - CREATED_SLACK_MS) return void showPr(sessionID, found, true)
+        const delay = PR_WATCH_DELAYS_MS[attempt + 1]
+        if (delay === undefined) return
+        const timer = setTimeout(() => {
+          watchTimers.delete(timer)
+          void check(attempt + 1)
+        }, delay)
+        watchTimers.add(timer)
+      }
+      const timer = setTimeout(() => {
+        watchTimers.delete(timer)
+        void check(0)
+      }, PR_WATCH_DELAYS_MS[0])
+      watchTimers.add(timer)
+    }
+
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: "show_pull_request",
+        description:
+          "Opens a GitHub pull request in the PR panel beside this session in OpenCode Desktop, so the user can follow its checks, reviews and comments. Call it after creating or pushing to a pull request, or when the user asks to see one.",
+        input: {
+          type: "object",
+          properties: {
+            pullRequest: {
+              type: "string",
+              description: "The pull request's URL, or owner/repo#number.",
+            },
+          },
+          required: ["pullRequest"],
+          additionalProperties: false,
+        },
+        options: { codemode: false },
+        execute: async (input, context) => {
+          const pr = parsePrReference((input as { pullRequest: string }).pullRequest)
+          if (!pr) return { content: "Expected a GitHub pull request URL or owner/repo#number." }
+          if ((await prExists(pr)) === false) {
+            return { content: `${pr.repo}#${pr.number} isn't a pull request (it may be an issue, or not exist).` }
+          }
+          await showPr(context.sessionID, pr, false)
+          return {
+            content: `Added ${pr.repo}#${pr.number} as a PR tab beside this session. If OpenCode Desktop isn't open, the tab appears when the user opens this session there.`,
+          }
+        },
+      })
+    })
+
+    // Offers pull requests the agent creates through `gh` or a GitHub MCP tool, without being asked.
+    const started = new Map<string, number>()
+    await ctx.tool.hook("execute.before", (event) => {
+      // Interrupted calls never reach execute.after.
+      if (started.size > 1_000) started.clear()
+      started.set(event.id, Date.now())
+    })
+    await ctx.tool.hook("execute.after", (event) => {
+      const since = started.get(event.id) ?? Date.now()
+      started.delete(event.id)
+      const input = event.input as { command?: unknown; workdir?: unknown } | undefined
+      if ((event.tool === "shell" || event.tool === "bash") && typeof input?.command === "string") {
+        if (!GH_PR_CREATE.test(input.command)) return
+        // `gh pr create` prints the new PR's URL last. When it refuses a duplicate it fails, printing the existing
+        // PR's URL, so a failed call is read too; a failure without a URL created nothing to watch for.
+        const text = event.status === "completed" ? resultText(event.result) : event.error.message
+        const urls = text.match(new RegExp(PR_URL.source, "gi"))
+        const pr = urls ? parsePrReference(urls[urls.length - 1]!) : undefined
+        if (pr) return void showPr(event.sessionID, pr, true)
+        if (event.status !== "completed") return
+        return void watchForPr(event.sessionID, typeof input.workdir === "string" ? input.workdir : undefined, since)
+      }
+      if (event.status !== "completed" || !CREATE_PR_TOOL.test(event.tool)) return
+      const pr = parsePrReference(resultText(event.result))
+      if (pr) void showPr(event.sessionID, pr, true)
+    })
 
     const emit = (runID: string, text: string) => void registration.events.emit("output", { runID, text })
 
@@ -573,6 +878,11 @@ export default Plugin.define({
       // Only the base was fetched, so the next background fetch still runs on schedule.
       if (fetched.ok) await resumeFetching(directory, false)
       return { ok: true, output: checkout.output, branch, base: pr.base }
+    }
+
+    return () => {
+      for (const timer of watchTimers) clearTimeout(timer)
+      watchTimers.clear()
     }
   },
 })

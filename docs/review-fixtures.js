@@ -2,12 +2,16 @@
 const reviewFixtures = {
   refunds: {
     number: 481,
-    repo: "checkout-api",
+    repo: "acme/checkout-api",
+    url: "https://github.com/acme/checkout-api/pull/481",
+    description:
+      "Let a merchant refund part of a charge. The route creates the refund and applies the daily cap. The review asks whose cap that should be.",
     title: "feat(refunds): support partial refunds",
     branch: "feat/partial-refunds",
     base: "main",
     author: "author",
     viewer: "author",
+    mergeState: "BLOCKED",
     review: "Changes requested",
     reviewers: [
       { login: "maintainer", mark: "✓" },
@@ -121,6 +125,14 @@ const reviewFixtures = {
     update: { thread: 1, who: "reviewer", body: "The smaller merchant limit is the case I’d test here." },
     conversation: [
       {
+        who: "coverage-bot",
+        bot: true,
+        read: true,
+        age: "1h",
+        body: "Coverage 91.4% (+0.6%). All changed lines covered.",
+        nextBody: "⚠ Line coverage passes, but no test exercises a merchant with a custom cap.",
+      },
+      {
         who: "maintainer",
         role: "Approved",
         body: "The route looks good. One question on the cap in limits.ts.",
@@ -133,9 +145,93 @@ const reviewFixtures = {
       { name: "build / bundle", passed: true, duration: "19s" },
     ],
   },
+  ready: {
+    number: 482,
+    repo: "acme/checkout-api",
+    url: "https://github.com/acme/checkout-api/pull/482",
+    title: "Preserve the refund receipt ID",
+    description: "Return the original receipt ID on a retried refund so the caller can reconcile both responses.",
+    author: "author",
+    viewer: "author",
+    branch: "fix/receipt-id",
+    base: "main",
+    mergeState: "CLEAN",
+    review: "Approved",
+    reviewers: [{ login: "maintainer", mark: "✓" }],
+    commits: [
+      {
+        key: "receipt",
+        sha: "65c93fa",
+        title: "Return the stored receipt ID",
+        files: [
+          {
+            key: "receipt",
+            path: "src/refunds/receipt.ts",
+            start: 12,
+            before: ["  return request.id"],
+            after: ["  return receipt.id"],
+          },
+        ],
+      },
+    ],
+    threads: [
+      {
+        id: 1,
+        file: "receipt",
+        line: 12,
+        done: true,
+        comments: [
+          { who: "maintainer", body: "Does a retry return the original receipt ID?" },
+          { who: "author", body: "Yes. Both responses now use the stored receipt." },
+        ],
+      },
+    ],
+    conversation: [{ who: "maintainer", role: "Approved", read: true, body: "Checked the retry path. Ready to ship." }],
+    checks: [
+      { name: "unit-tests / refunds", passed: true, duration: "32s" },
+      { name: "build / bundle", passed: true, duration: "18s" },
+    ],
+  },
+  draft: {
+    number: 479,
+    repo: "acme/checkout-api",
+    url: "https://github.com/acme/checkout-api/pull/479",
+    title: "fix(fx): round sub-cent deltas half-even",
+    description: "Use half-even rounding for currency conversions. The regression test covers a tie at half a cent.",
+    author: "author",
+    viewer: "author",
+    branch: "fix/fx-rounding",
+    base: "main",
+    draft: true,
+    mergeState: "BLOCKED",
+    review: "",
+    reviewers: [],
+    commits: [
+      {
+        key: "round",
+        sha: "ece2631",
+        title: "Round ties to the even cent",
+        files: [
+          {
+            key: "round",
+            path: "src/fx/round.ts",
+            start: 8,
+            before: ["  return Math.round(cents)"],
+            after: ["  return roundHalfEven(cents)"],
+          },
+        ],
+      },
+    ],
+    threads: [],
+    conversation: [],
+    checks: [{ name: "unit-tests / fx", passed: true, duration: "11s" }],
+  },
   flags: {
     number: 1131,
-    repo: "web-app",
+    repo: "acme/web-app",
+    url: "https://github.com/acme/web-app/pull/1131",
+    description:
+      "Cache flag lookups for 30 seconds. Fresh hits avoid a call to the flag service; expired entries should reload. The second commit covers a fresh hit.",
     title: "Cache feature flags",
     branch: "feat/flag-cache",
     base: "main",
@@ -196,6 +292,14 @@ const reviewFixtures = {
     update: { thread: 1, who: "reviewer", body: "The expiry test reproduces it: expected false, received true." },
     conversation: [
       {
+        who: "preview-bot",
+        bot: true,
+        read: true,
+        age: "1h",
+        body: "Preview is deploying.",
+        nextBody: "Preview is ready for the latest commit.",
+      },
+      {
         who: "contributor",
         body: "The cache-hit test is in the second commit.",
         assessment:
@@ -208,6 +312,13 @@ const reviewFixtures = {
       { name: "build / bundle", passed: true, duration: "19s" },
     ],
   },
+}
+
+function demoPrFromLink(query) {
+  const match = /^(?:https?:\/\/)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(query.trim())
+  if (!match) return
+  const url = `https://github.com/${match[1].toLowerCase()}/pull/${match[2]}`
+  return Object.values(reviewFixtures).find((pr) => pr.url === url)
 }
 
 function reviewFiles(commits, key = "all") {

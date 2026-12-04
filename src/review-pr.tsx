@@ -59,9 +59,9 @@ export function pickReviewPr(
               .then((next) => {
                 if (current !== generation) return
                 setResult(next)
-                setHighlight(0)
+                setHighlight(Math.max(0, next.items.findIndex(reviewable)))
                 setLoading(false)
-                if (submitPending) pick(next.items[0])
+                if (submitPending) pick(next.items.find((item) => item.state === "open"))
               }),
           text.trim() ? SEARCH_DEBOUNCE_MS : 0,
         )
@@ -69,8 +69,10 @@ export function pickReviewPr(
       })
 
       const items = () => result()?.items ?? []
+      // A merged or closed PR has nothing left to review, so it's listed but can't be checked out.
+      const reviewable = (item: ReviewPrItem) => item.state === "open"
       const pick = (item: ReviewPrItem | undefined) => {
-        if (!item) return
+        if (!item || !reviewable(item)) return
         finish(item)
         dialog.close()
       }
@@ -140,14 +142,27 @@ export function pickReviewPr(
                     class="wrv-row"
                     data-review-row
                     aria-selected={highlight() === index()}
+                    aria-disabled={!reviewable(item)}
                     data-active={highlight() === index() ? "" : undefined}
+                    data-closed={reviewable(item) ? undefined : ""}
+                    title={
+                      reviewable(item)
+                        ? undefined
+                        : ctx.t(item.state === "merged" ? "review.mergedHint" : "review.closedHint")
+                    }
                     onPointerMove={() => setHighlight(index())}
                     onClick={() => pick(item)}
                   >
                     <span class="wrv-line">
                       <span class="wrv-number">#{item.number}</span>
                       <span class="wrv-title">{item.title}</span>
-                      <Show when={badge(item)}>{(text) => <span class="wrv-badge">{text()}</span>}</Show>
+                      <Show when={badge(item)}>
+                        {(text) => (
+                          <span class="wrv-badge" data-state={item.state}>
+                            {text()}
+                          </span>
+                        )}
+                      </Show>
                     </span>
                     <span class="wrv-sub">
                       <span class="wrv-branch">
@@ -155,6 +170,11 @@ export function pickReviewPr(
                       </span>
                       <Show when={item.fork}>
                         <span class="wrv-badge">{ctx.t("review.fork")}</span>
+                      </Show>
+                      <Show when={!reviewable(item)}>
+                        <span class="wrv-closed-note">
+                          {ctx.t(item.state === "merged" ? "review.mergedHint" : "review.closedHint")}
+                        </span>
                       </Show>
                       <span class="wrv-meta">
                         @{item.author}

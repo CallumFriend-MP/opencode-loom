@@ -1,0 +1,361 @@
+const desktopPreview = (() => {
+  const escape = (value) =>
+    String(value).replace(
+      /[&<>"']/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    )
+  const icon = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`
+  function searchField(label, value = "", large = false) {
+    return `<div data-component="text-input-v2" data-appearance="${large ? "large" : "base"}"><div data-slot="text-input-v2-value"><input data-slot="text-input-v2-input" type="search" aria-label="${escape(label)}" placeholder="${escape(label)}" value="${escape(value)}"></div></div>`
+  }
+  const button = (label, variant = "ghost", attrs = "") =>
+    `<button type="button" class="host-button" data-component="button-v2" data-size="normal" data-variant="${variant}" ${attrs}>${escape(label)}</button>`
+  function surface({ title, description, body = "", footer = "", close = true }) {
+    return `<div data-slot="dialog-content"><div data-slot="dialog-header"><div data-slot="dialog-title-group"><h2 data-slot="dialog-title">${escape(title)}</h2>
+      ${description ? `<p data-slot="dialog-description">${escape(description)}</p>` : ""}</div>
+      ${close ? `<button type="button" data-dialog-dismiss data-slot="dialog-close-button" aria-label="Close">${icon("x")}</button>` : ""}</div>
+      ${body ? `<div data-slot="dialog-body"><div class="host-scroll">${body}</div></div>` : ""}${footer ? `<div data-slot="dialog-footer">${footer}</div>` : ""}</div>`
+  }
+  function open(trigger, options) {
+    const dialog = document.createElement("dialog")
+    dialog.className = "app host-dialog"
+    dialog.ariaLabel = options.title
+    dialog.dataset.size = options.size || "normal"
+    dialog.dataset.slot = "dialog-container"
+    dialog.innerHTML = surface(options)
+    const layer = document.createElement("div")
+    layer.dataset.component = "dialog-v2"
+    layer.dataset.colorScheme = "dark"
+    layer.dataset.size = dialog.dataset.size
+    layer.toggleAttribute("data-fit", options.fit !== false)
+    layer.append(dialog)
+    ;(document.fullscreenElement || document.body).append(layer)
+    dialog.addEventListener("click", (e) => {
+      if (e.target.closest("[data-dialog-dismiss]")) dialog.close()
+      if (e.target !== dialog) return
+      const r = dialog.getBoundingClientRect()
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close()
+    })
+    dialog.addEventListener(
+      "close",
+      () => {
+        layer.remove()
+        if (
+          !document.querySelector("dialog[open]") &&
+          document.activeElement === document.body &&
+          trigger.isConnected &&
+          trigger.checkVisibility()
+        )
+          trigger.focus({ preventScroll: true })
+        options.onClose?.(dialog.returnValue, dialog)
+      },
+      { once: true },
+    )
+    dialog.showModal()
+    return dialog
+  }
+  function confirm(trigger, { title, description, label, danger = false, onConfirm, onCancel }) {
+    const dialog = open(trigger, {
+      title,
+      description,
+      close: false,
+      footer:
+        button("Cancel", "ghost", `data-dialog-dismiss data-cancel ${danger ? "autofocus" : ""}`) +
+        button(label, danger ? "danger" : "contrast", `data-confirm ${danger ? "" : "autofocus"}`),
+      onClose: (value) => {
+        if (value !== "confirm") onCancel?.()
+      },
+    })
+    dialog.querySelector("[data-confirm]").onclick = () => {
+      if (!dialog.open) return
+      dialog.close("confirm")
+      onConfirm()
+    }
+    return dialog
+  }
+  function worktreeRow({ name, branch, status, last, disabled, key }) {
+    return `<button type="button" role="option" class="wts-row wla-choice wts-review-choice" data-folder-choice="${escape(key)}" ${disabled ? "disabled" : ""}>
+      <span class="wts-stack"><span class="wts-label">${escape(name)}${last ? '<span class="wts-review-badge">Last used</span>' : ""}</span>
+      <span class="wts-subtext wts-review-sub">${branch ? `<code>${escape(branch)}</code>` : ""}<span ${disabled ? 'data-tone="bad"' : ""}>${escape(status)}</span></span></span></button>`
+  }
+  function picker(trigger, { title, placeholder, options, initial, choose, palette = false, repo }) {
+    const dialog = open(trigger, {
+      title: palette || repo ? title : "Sessions",
+      description: repo,
+      size: palette || repo ? "large" : "normal",
+      body: `<div class="${repo ? "wrv" : "wts-dialog"}" data-wts-keys>${
+        palette || repo
+          ? ""
+          : `<div class="wla-step-head">
+      <button class="ibtn" data-dialog-dismiss aria-label="Back">${icon("chev-left")}</button><span class="wla-step-title">${escape(title)}</span></div>`
+      }
+      ${repo ? searchField(placeholder, "", true) : `<div class="wts-search">${searchField(placeholder)}</div>`}
+      <div class="${repo ? "wrv-list" : "wts-list wts-active-list"}" role="listbox" aria-label="${escape(title)}"></div>
+      ${repo ? '<div class="wrv-hint">↑ ↓ to move · ↵ to check out · a number or PR URL looks that PR up</div>' : ""}</div>`,
+    })
+    dialog.setAttribute("aria-label", title)
+    dialog.classList.toggle("host-palette", palette)
+    const list = dialog.querySelector("[role=listbox]"),
+      search = dialog.querySelector("input")
+    search.focus({ preventScroll: true })
+    let active = initial
+    function select(key) {
+      active = key
+      for (const item of list.querySelectorAll("[role=option]")) {
+        item.toggleAttribute("data-wts-highlight", item.dataset.folderChoice === key)
+        if (repo) item.toggleAttribute("data-active", item.dataset.folderChoice === key)
+        item.setAttribute("aria-selected", String(item.dataset.folderChoice === key))
+      }
+    }
+    function filter() {
+      const query = search.value.trim().toLowerCase()
+      const shown = options.filter((item) => {
+        if (
+          repo &&
+          item.disabled &&
+          ![item.key, `#${item.key}`, `https://github.com/${repo}/pull/${item.key}`].includes(query)
+        )
+          return false
+        return `${item.name} ${item.branch || ""} ${item.search || ""}`.toLowerCase().includes(query)
+      })
+      list.innerHTML =
+        shown
+          .map(
+            (item, i) =>
+              (palette && item.group && item.group !== shown[i - 1]?.group
+                ? `<div class="palette-group">${escape(item.group)}</div>`
+                : "") +
+              (repo
+                ? `<button type="button" class="wrv-row" role="option" data-folder-choice="${escape(item.key)}" ${item.disabled ? "disabled data-closed" : ""}><span class="wrv-line"><span class="wrv-number">#${escape(item.key)}</span><span class="wrv-title">${escape(item.name)}</span>${item.status ? `<span class="wrv-badge" data-state="${item.disabled ? "merged" : "open"}">${escape(item.status)}</span>` : ""}</span><span class="wrv-sub"><span class="wrv-branch">${escape(item.branch)} → ${escape(item.base || "main")}</span>${item.disabled ? '<span class="wrv-closed-note">Already merged · nothing left to review</span>' : ""}${item.author ? `<span class="wrv-meta">@${escape(item.author)} · 2m</span>` : ""}</span></button>`
+                : palette
+                  ? `<button type="button" class="wts-row palette-option" role="option" data-folder-choice="${escape(item.key)}"><span>${escape(item.name)}</span><small>${escape(item.status || "")}</small></button>`
+                  : worktreeRow(item)),
+          )
+          .join("") ||
+        `<p class="${repo ? "wrv-empty" : "wts-status wts-empty"}">${repo ? "No matching pull requests" : palette ? "No results" : "No matching folders"}</p>`
+      select(
+        shown.find((item) => item.key === active && !item.disabled)?.key ?? shown.find((item) => !item.disabled)?.key,
+      )
+    }
+    search.oninput = filter
+    list.onpointermove = (e) => {
+      const item = e.target.closest("[data-folder-choice]")
+      if (item && !item.disabled) select(item.dataset.folderChoice)
+    }
+    dialog.onkeydown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+        return dialog.close()
+      }
+      const items = [...list.querySelectorAll("button:not(:disabled)")]
+      if (
+        !items.length ||
+        !["Enter", "ArrowDown", "ArrowUp"].includes(e.key) ||
+        e.target.closest("[data-dialog-dismiss]")
+      )
+        return
+      e.preventDefault()
+      const pos = items.findIndex((item) => item.dataset.folderChoice === active)
+      if (e.key === "Enter") return (e.target.closest("[role=option]") || items[pos])?.click()
+      const next = items[(pos + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]
+      select(next.dataset.folderChoice)
+      next.scrollIntoView({ block: "nearest" })
+    }
+    list.onclick = (e) => {
+      const item = e.target.closest("[data-folder-choice]")
+      if (!item || item.disabled) return
+      dialog.close()
+      choose(item.dataset.folderChoice)
+    }
+    filter()
+    return dialog
+  }
+  function approval(number) {
+    return { title: `Approve #${number}?`, label: "Approve", description: desktopText["pr.approveDescription"] }
+  }
+  function rename(trigger, value, save) {
+    const d = open(trigger, {
+      title: "Rename session",
+      close: false,
+      body: `<label class="asearch"><input aria-label="Rename session" autofocus value="${escape(value)}"></label>`,
+      footer: button("Cancel", "ghost", "data-dialog-dismiss") + button("Submit", "contrast", "data-submit"),
+    })
+    const input = d.querySelector("input"),
+      submit = d.querySelector("[data-submit]")
+    input.select()
+    input.oninput = () => {
+      submit.disabled = !input.value
+    }
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault()
+        submit.click()
+      }
+    }
+    submit.onclick = () => {
+      d.close()
+      save(input.value)
+    }
+  }
+  function mergePreview(pr, method = "squash") {
+    const methods = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" }
+    const hints = {
+      squash: "The commits from this branch are combined into one commit on the base branch.",
+      merge: "All commits from this branch are added to the base branch with a merge commit.",
+      rebase: "The commits from this branch are rebased and added to the base branch.",
+    }
+    return {
+      title: `Merge #${pr.number}?`,
+      body: `<div class="wpr-review-editor"><p class="wpr-review-note">This merges the pull request into <code class="wpr-merge-code">${escape(pr.base)}</code> on GitHub. If anyone pushed since this panel last refreshed, GitHub refuses the merge.</p>
+       <label class="wpr-merge-field" ${method === "rebase" ? "hidden" : ""}><span class="wpr-merge-field-label">Commit title</span><textarea class="wpr-merge-title" rows="1">${escape(pr.title)} (#${pr.number})</textarea></label>
+       <label class="wpr-merge-delete"><input type="checkbox"> Delete <code>${escape(pr.branch)}</code> on GitHub after merging</label></div>`,
+      footer:
+        button("Cancel", "ghost", "data-dialog-dismiss") +
+        `<div class="wpr-merge-split"><button class="wpr-merge-main">${methods[method]}</button><button class="wpr-merge-caret" aria-label="Merge method" aria-haspopup="menu" aria-expanded="false">${icon("chev-down")}</button>
+      <div class="wpr-menu wpr-merge-menu" role="menu" hidden>${Object.entries(methods)
+        .map(
+          ([key, label]) =>
+            `<button type="button" class="wpr-merge-option" role="menuitemradio" aria-checked="${key === method}" data-method="${key}"><span class="wpr-merge-option-check">${key === method ? icon("check") : ""}</span><span class="wpr-merge-option-text"><span class="wpr-merge-option-label">${label}</span><span class="wpr-merge-option-hint">${hints[key]}</span></span></button>`,
+        )
+        .join("")}</div></div>`,
+    }
+  }
+  const mergeMethods = new Map()
+  function merge(trigger, pr, onMerged) {
+    let method = mergeMethods.get(pr.repo) || "squash"
+    const d = open(trigger, mergePreview(pr, method))
+    const menu = d.querySelector("[role=menu]"),
+      caret = d.querySelector(".wpr-merge-caret"),
+      main = d.querySelector(".wpr-merge-main")
+    function toggle(show) {
+      menu.hidden = !show
+      caret.setAttribute("aria-expanded", String(show))
+      d.querySelector('[data-slot="dialog-content"]').style.minHeight = show
+        ? `min(${Math.ceil(menu.offsetHeight + 64)}px, calc(100dvh - 32px))`
+        : ""
+    }
+    caret.onclick = () => {
+      toggle(menu.hidden)
+      if (!menu.hidden) menu.querySelector("[aria-checked=true]").focus()
+    }
+    menu.onclick = (e) => {
+      const option = e.target.closest("[data-method]")
+      if (!option) return
+      method = option.dataset.method
+      for (const item of menu.children) {
+        item.setAttribute("aria-checked", String(item === option))
+        item.firstElementChild.innerHTML = item === option ? icon("check") : ""
+      }
+      main.textContent = option.querySelector(".wpr-merge-option-label").textContent
+      d.querySelector(".wpr-merge-field").hidden = method === "rebase"
+      toggle(false)
+      caret.focus()
+    }
+    d.onkeydown = (e) => {
+      if (e.key === "Escape" && !menu.hidden) {
+        e.preventDefault()
+        toggle(false)
+        caret.focus()
+      }
+    }
+    d.querySelector(".wpr-merge-split").onfocusout = (e) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) toggle(false)
+    }
+    d.querySelector("textarea").onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault()
+        main.click()
+      }
+    }
+    main.onclick = () => {
+      if (!d.open) return
+      mergeMethods.set(pr.repo, method)
+      const title = method !== "rebase" && d.querySelector("textarea").value.trim()
+      d.close()
+      onMerged(
+        `${main.textContent}${title ? ` · ${title}` : ""}. #${pr.number} merged into ${pr.base}. ${d.querySelector("input").checked ? "Remote branch deleted. " : ""}The worktree is still on ${pr.branch}.`,
+      )
+    }
+    main.focus()
+  }
+  function prRow(p, attrs = "") {
+    const review = p.review?.toUpperCase().replaceAll(" ", "_")
+    return `<button type="button" class="wts-row wts-pr-row prrow" ${attrs}><span class="wts-stack"><span class="wts-label">${escape(p.t)}</span>
+      <span class="wts-subtext wts-pr-line"><span>${escape(p.repo.split("/").pop())} #${p.n}</span>${p.draft ? '<span class="wts-pr-draft">Draft</span>' : ""}
+      ${p.by ? `<span>by ${escape(p.by)}</span>` : ""}${review ? `<span class="wts-pr-review" data-review="${escape(review)}">${escape(p.review)}</span>` : ""}
+      <span class="wts-pr-folder">· ${escape(p.folder || "not checked out")}</span></span></span>
+      <span class="wts-pr-meta">${p.open ? `<span class="wts-pr-count wts-pr-open">${p.open} open</span>` : ""}${p.comments ? `<span class="wts-pr-count">${icon("comment")}${p.comments}</span>` : ""}
+      ${p.checks ? `<span class="wts-pr-checks" data-checks="${p.checks === "ok" ? "SUCCESS" : p.checks === "bad" ? "FAILURE" : "PENDING"}">${p.checks === "ok" ? "✓" : p.checks === "bad" ? "✕ failing" : "◌ running"}</span>` : ""}</span></button>`
+  }
+  function fork(trigger, prompts, choose) {
+    return picker(trigger, {
+      title: "Fork from message",
+      placeholder: "Choose where the fork starts",
+      palette: true,
+      initial: "all",
+      options: [
+        { key: "all", name: "Whole conversation" },
+        ...prompts.map((name, i) => ({ name, key: String(i), status: `10:${45 + i}` })).reverse(),
+      ],
+      choose,
+    })
+  }
+  function switchBranch(trigger, folder, current, branches, select) {
+    const choices = branches.filter((b) => b.name !== current)
+    return picker(trigger, {
+      title: `Switch branch in ${folder}`,
+      placeholder: "Search branches",
+      palette: true,
+      options: choices.map((b) => ({
+        ...b,
+        key: b.name,
+        group: b.name.startsWith("origin/") ? "Remote branches" : "Local branches",
+      })),
+      initial: choices[0]?.name,
+      choose(name) {
+        const b = choices.find((b) => b.name === name)
+        if (b.holder)
+          return open(trigger, {
+            title: `Switch branch in ${folder}`,
+            description: `${name} is checked out in ${b.holder}.`,
+            close: false,
+            footer: button("OK", "contrast", "data-dialog-dismiss autofocus"),
+          })
+        select(name.replace(/^origin\//, ""))
+      },
+    })
+  }
+  function hunk(lines) {
+    return `<div class="wpr-hunk">${lines.map((l) => `<div class="wpr-hunk-line" data-kind="${l.kind}"><span class="wpr-hunk-num">${l.n}</span><span class="wpr-hunk-sign">${l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span><code class="wpr-hunk-code">${escape(l.text)}</code></div>`).join("")}</div>`
+  }
+  function lineComposer(target, number, text = "") {
+    const pr = target === "pr"
+    const keys = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘↵" : "Ctrl+Enter"
+    return `<form class="wcp-inline-comment" data-target="${target}">
+      ${pr ? `<div class="wcp-inline-head">${icon("pr")}<span class="wcp-inline-head-title">Review comment on PR #${number}</span><span class="wcp-inline-head-note">Visible on GitHub</span></div>` : ""}
+      <textarea required rows="2" class="wcp-inline-input" aria-label="${pr ? "Review comment" : "Ask agent"}" placeholder="${pr ? "Leave a comment" : "Ask about these lines"}">${escape(text)}</textarea>
+      <div class="wcp-inline-actions"><span class="sp"></span><button type="button" class="wcp-sel-btn" data-cancel-line>Cancel</button>
+      <button type="submit" class="wcp-sel-btn wcp-sel-primary" ${text ? "" : "disabled"}>${pr ? "Post to GitHub" : "Send to agent"}<span class="wcp-inline-hint">${keys}</span></button></div></form>`
+  }
+  return {
+    escape,
+    icon,
+    searchField,
+    button,
+    surface,
+    open,
+    confirm,
+    picker,
+    worktreeRow,
+    approval,
+    mergePreview,
+    merge,
+    prRow,
+    hunk,
+    lineComposer,
+    rename,
+    fork,
+    switchBranch,
+  }
+})()

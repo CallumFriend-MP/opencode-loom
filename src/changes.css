@@ -529,41 +529,128 @@
   background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 55%, transparent);
 }
 
-.wcp-files-toggle {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-/* Files menu: the file list's stand-in when it's hidden. */
+/* Files control: the file list toggle joined with the Files menu, the list's stand-in when it's hidden. */
 .wcp-files-menu-slot {
   position: relative;
   flex-shrink: 0;
 }
 
+.wcp-files-control {
+  display: flex;
+  align-items: stretch;
+  height: 26px;
+  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 9%, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.wcp-files-control:hover {
+  border-color: var(--v2-border-border-strong, color-mix(in srgb, currentColor 16%, transparent));
+}
+
+.wcp-files-toggle,
 .wcp-files-button {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
   padding: 0 6px;
-  border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 9%, transparent));
-  border-radius: 6px;
-  background: color-mix(in srgb, currentColor 4%, transparent);
+  border: 0;
+  border-radius: 5px;
+  background: none;
   color: inherit;
   font: inherit;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.wcp-files-toggle {
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
   cursor: pointer;
 }
 
-.wcp-files-button:hover,
+.wcp-files-toggle + .wcp-files-button {
+  border-left: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 9%, transparent));
+  border-radius: 0 5px 5px 0;
+}
+
+.wcp-files-toggle:has(+ .wcp-files-button) {
+  border-radius: 5px 0 0 5px;
+}
+
+.wcp-files-toggle[aria-pressed="true"] {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+button.wcp-files-button {
+  cursor: pointer;
+}
+
+.wcp-files-toggle:hover,
+button.wcp-files-button:hover,
 .wcp-files-button[aria-expanded="true"] {
-  border-color: var(--v2-border-border-strong, color-mix(in srgb, currentColor 16%, transparent));
   background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
 }
 
-.wcp-files-button svg {
+.wcp-files-button .wcp-chevron {
   opacity: 0.6;
+}
+
+.wcp-viewed-ring {
+  flex-shrink: 0;
+  fill: none;
+  stroke-width: 2;
+}
+
+.wcp-viewed-ring-track {
+  stroke: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.wcp-viewed-ring-fill {
+  stroke: var(--syntax-diff-add, #3fb950);
+  opacity: 0.75;
+  transition: stroke-dasharray 0.2s ease;
+}
+
+.wcp-viewed-ring[data-done] .wcp-viewed-ring-fill {
+  opacity: 1;
+}
+
+.wcp-files-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.wcp-files-head .wcp-files-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.wcp-files-hide {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding-right: 4px;
+  font-size: 11.5px;
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wcp-files-hide .wcp-check {
+  margin: 0;
+}
+
+.wcp-files-group {
+  padding: 6px 8px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.5;
 }
 
 .wcp-files-menu {
@@ -611,6 +698,10 @@
   border-radius: 5px;
 }
 
+.wcp-files-list .wcp-file[data-highlight] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 6%, transparent));
+}
+
 .wcp-files-dir {
   min-width: 0;
   overflow: hidden;
@@ -622,6 +713,18 @@
 
 .wcp-commit-dock {
   flex-shrink: 0;
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  background: var(
+    --v2-background-bg-layer-01,
+    color-mix(in srgb, currentColor 3%, var(--v2-background-bg-base, Canvas))
+  );
+}
+
+/* Docked under the diffs, the box keeps about the width it has in the file list instead of spanning the panel. */
+.wcp-commit-dock > .wcp-commit,
+.wcp-commit-dock > .wcp-commit-collapsed {
+  max-width: 360px;
+  border-top: 0;
 }
 
 .wcp-search {
@@ -1292,7 +1395,8 @@
   white-space: nowrap;
 }
 
-.wcp-copy-path {
+.wcp-copy-path,
+.wcp-open-file {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -1302,7 +1406,9 @@
 }
 
 .wcp-file-head:hover .wcp-copy-path,
+.wcp-file-head:hover .wcp-open-file,
 .wcp-copy-path:focus-within,
+.wcp-open-file:focus-within,
 .wcp-copy-path[data-copied] {
   opacity: 1;
 }
@@ -1359,7 +1465,23 @@
   min-height: 120px;
 }
 
+/* Registered so `ch` resolves against the code font here, then inherits as pixels into rows with other fonts. */
+@property --wcp-gw {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 48px;
+}
+
+@property --wcp-gw-split {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 40px;
+}
+
+/* Beyond the digits, each gutter fits its right padding, 1px border, 2.5px change bar, and 10px clearance. */
 .wcp-lines {
+  --wcp-gw: max(40px, calc(var(--wcp-digits, 2) * 1ch + 23.5px));
+  --wcp-gw-split: max(40px, calc(var(--wcp-digits, 2) * 1ch + 19.5px));
   min-width: 100%;
   width: max-content;
   padding: 4px 0 8px;
@@ -1487,6 +1609,33 @@
   margin-left: 0;
 }
 
+/* Zero-width and pinned to the visible right edge so row controls stay in view when long lines scroll horizontally. */
+.wcp-line-anchor {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  flex-shrink: 0;
+  align-self: stretch;
+  width: 0;
+  margin-left: auto;
+}
+
+.wcp-line-end {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wcp-line-end .wcp-move-pill,
+.wcp-line-end .wcp-hunk-actions {
+  position: static;
+  margin-left: 0;
+}
+
 .wcp-hunk-actions[data-visible],
 .wcp-hunk-actions:hover,
 .wcp-hunk-actions:focus-within {
@@ -1543,14 +1692,6 @@
   box-shadow: var(--v2-elevation-floating, 0 6px 20px rgb(0 0 0 / 0.4));
 }
 
-.wcp-sel-tag {
-  padding: 0 7px;
-  color: var(--v2-text-action-primary-base, #9ec5fe);
-  font-family: var(--wcp-mono, ui-monospace, monospace);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
 .wcp-sel-btn {
   display: inline-flex;
   align-items: center;
@@ -1586,6 +1727,12 @@
 .wcp-sel-primary:hover:not(:disabled) {
   background: var(--wcp-check-blue, #3b6fd1);
   filter: brightness(1.1);
+}
+
+.wcp-sel-primary:disabled {
+  opacity: 1;
+  background: var(--v2-background-bg-layer-02, color-mix(in srgb, currentColor 18%, transparent));
+  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 45%, transparent));
 }
 
 .wcp-sel-icon {
@@ -1644,9 +1791,11 @@
 }
 
 .wcp-inline-hint {
+  margin-left: 2px;
   font-family: var(--wcp-mono, ui-monospace, monospace);
   font-size: 10.5px;
-  opacity: 0.45;
+  font-weight: 400;
+  opacity: 0.7;
 }
 
 /* A PR review comment uses the same composer as Ask agent; a quiet header line says it goes to GitHub instead. */
@@ -1705,6 +1854,7 @@
   left: 0;
   z-index: 1;
   flex-shrink: 0;
+  box-sizing: border-box;
   width: var(--wcp-gw, 48px);
   padding-right: 10px;
   border-right: 1px solid color-mix(in srgb, currentColor 7%, transparent);
@@ -1818,7 +1968,7 @@
 .wcp-move-pill {
   position: absolute;
   top: 2px;
-  right: 56px;
+  right: 8px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -2164,14 +2314,6 @@
   }
 }
 
-.wcp-viewed-count[data-compact] {
-  gap: 5px;
-}
-
-.wcp-viewed-count[data-compact] .wcp-viewed-bar {
-  width: 24px;
-}
-
 .wcp-file-viewed .wcp-path,
 .wcp-file-viewed .wcp-name {
   opacity: 0.55;
@@ -2194,31 +2336,4 @@
   height: 6px;
   border-radius: 50%;
   background: #e3a33b;
-}
-
-.wcp-viewed-count {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  padding: 0 4px;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
-  white-space: nowrap;
-}
-
-.wcp-viewed-bar {
-  width: 40px;
-  height: 4px;
-  border-radius: 2px;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  overflow: hidden;
-}
-
-.wcp-viewed-bar i {
-  display: block;
-  height: 100%;
-  background: var(--syntax-diff-add, #3fb950);
-  transition: width 0.2s ease;
 }

@@ -88,11 +88,27 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
     return !!model && (!alias.variant || model.variants.includes(alias.variant))
   }
 
-  const describe = (alias: ModelAlias) => {
-    const model = modelOf(alias)
-    const name = model ? `${model.name} · ${model.providerName}` : alias.modelID
+  // Model and reasoning lead, so a narrow row clips the provider rather than the reasoning level.
+  const modelLine = (alias: ModelAlias) => {
+    const name = modelOf(alias)?.name ?? alias.modelID
     return alias.variant ? `${name} · ${variantLabel(alias.variant)}` : name
   }
+  const providerOf = (alias: ModelAlias) => modelOf(alias)?.providerName
+  const describe = (alias: ModelAlias) => [modelLine(alias), providerOf(alias)].filter(Boolean).join(" · ")
+
+  // A remembered choice is stored as "default", "picker" or "alias:<id>".
+  const encode = (choice: AliasChoice) => (choice.type === "alias" ? `alias:${choice.alias.id}` : choice.type)
+  // Undefined when nothing is remembered, or the remembered alias was deleted or can't be used now.
+  const decode = (value: string): AliasChoice | undefined => {
+    if (value === "default" || value === "picker") return { type: value }
+    if (!value.startsWith("alias:")) return undefined
+    const alias = deps.list().find((item) => item.id === value.slice("alias:".length))
+    return alias && available(alias) ? { type: "alias", alias } : undefined
+  }
+  const choiceLabel = (choice: AliasChoice) =>
+    choice.type === "alias"
+      ? choice.alias.name
+      : ctx.t(choice.type === "default" ? "aliases.defaultModel" : "aliases.otherModel")
 
   // Sets the model on the session on screen, retrying while its composer and the model catalog load.
   const apply = (alias: ModelAlias) => {
@@ -377,11 +393,16 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
   function Step(props: {
     folder: string
     onBack: () => void
-    onPick: (choice: AliasChoice) => void
+    /** `remember` is set when the user ticked the step's "don't ask again" box. */
+    onPick: (choice: AliasChoice, remember: boolean) => void
+    /** Label of the "don't ask again" box, naming where the step was opened from. */
+    rememberLabel: string
     /** Shown at the end of the step's header, such as a shortcuts button. */
     end?: JSX.Element
   }): JSX.Element {
     const [search, setSearch] = createSignal("")
+    const [remember, setRemember] = createSignal(false)
+    const pick = (choice: AliasChoice) => props.onPick(choice, remember())
     const matches = (text: string) => !search().trim() || text.toLowerCase().includes(search().trim().toLowerCase())
     const aliases = () => deps.list().filter((alias) => matches(`${alias.name} ${describe(alias)}`))
     // The step replaces the focused folder row, and the dialog then moves focus to its first button (Back), so the
@@ -420,30 +441,25 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
                 class="wts-row wla-choice"
                 disabled={!available(alias)}
                 title={available(alias) ? undefined : ctx.t("aliases.unavailable", { model: describe(alias) })}
-                onClick={() => props.onPick({ type: "alias", alias })}
+                onClick={() => pick({ type: "alias", alias })}
               >
                 <span class="wts-label">{alias.name}</span>
-                <span class="wts-muted wla-choice-model">{describe(alias)}</span>
+                <span class="wla-choice-model">
+                  <span class="wla-choice-line">{modelLine(alias)}</span>
+                  <Show when={providerOf(alias)}>
+                    {(provider) => <span class="wla-choice-line">{provider()}</span>}
+                  </Show>
+                </span>
               </button>
             )}
           </For>
           <Show when={matches(ctx.t("aliases.defaultModel"))}>
-            <button
-              type="button"
-              role="option"
-              class="wts-row wla-choice"
-              onClick={() => props.onPick({ type: "default" })}
-            >
+            <button type="button" role="option" class="wts-row wla-choice" onClick={() => pick({ type: "default" })}>
               <span class="wts-label">{ctx.t("aliases.defaultModel")}</span>
             </button>
           </Show>
           <Show when={matches(ctx.t("aliases.otherModel"))}>
-            <button
-              type="button"
-              role="option"
-              class="wts-row wla-choice"
-              onClick={() => props.onPick({ type: "picker" })}
-            >
+            <button type="button" role="option" class="wts-row wla-choice" onClick={() => pick({ type: "picker" })}>
               <span class="wts-label">{ctx.t("aliases.otherModel")}</span>
             </button>
           </Show>
@@ -462,9 +478,13 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
             </div>
           </Show>
         </div>
+        <label class="wla-remember" title={ctx.t("aliases.rememberHint")}>
+          <input type="checkbox" checked={remember()} onChange={(event) => setRemember(event.currentTarget.checked)} />
+          <span>{props.rememberLabel}</span>
+        </label>
       </div>
     )
   }
 
-  return { SettingsSection, Step, apply, available }
+  return { SettingsSection, Step, apply, available, encode, decode, choiceLabel }
 }

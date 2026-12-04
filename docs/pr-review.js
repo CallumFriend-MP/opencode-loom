@@ -1,72 +1,89 @@
-window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, primary = false }) {
+window.mountPrReview = function ({
+  root,
+  session,
+  sample,
+  ic,
+  esc,
+  selectId,
+  primary = false,
+  authorPush = false,
+  syncOpenButtons,
+}) {
   const fixture = reviewFixtures[sample]
   let pr, busy, received, timer, visible, tab, nextId
   let passedOpen = false
-  let searchOpen = false
+  let showResolved = false
+  let railShown = true
   const groups = new Map()
   const $ = (selector) => root.querySelector(selector)
   const $$ = (selector) => Array.from(root.querySelectorAll(selector))
   const stage = root.closest(".workflow-win")
   const iconButton = (attr, icon, name) =>
     `<button type="button" class="ibtn" ${attr} aria-label="${name}" data-tip="${name}">${ic(icon)}</button>`
+  const action = (label, attrs, glyph) =>
+    `<button type="button" data-component="button-v2" data-size="small" data-variant="ghost" ${attrs}>${glyph ? ic(glyph) : ""}${label}</button>`
   root.classList.add("review-dock")
   root.innerHTML = `
     <div class="ptabs" role="tablist" aria-label="Review panels">
       <button class="ptab2" data-panel="pr">${ic("pr")} #${fixture.number}</button>
       <button class="ptab2" data-panel="changes" hidden>${ic("changes")} Git changes</button>
+      ${authorPush ? '<button class="gbtn simulate-push" data-author-push title="Simulate the author pushing an expiry fix">Simulate push</button>' : ""}
     </div>
-    <div class="prp" data-view="pr">
-      <div class="prp-bar"><span class="repo-id">${fixture.repo}</span><b class="repo-num">#${fixture.number}</b><div class="end">
-        <details class="review-menu"><summary aria-label="More options" data-tip="More options">${ic("dots")}</summary>
-          <div><button data-copy-branch>Copy branch name</button><button data-collapse>Collapse all threads</button></div></details>
+    <div class="wpr" data-view="pr">
+      <div class="wpr-bar"><span class="wpr-bar-id"><span class="wpr-bar-repo">${fixture.repo}</span><b class="wpr-bar-num">#${fixture.number}</b></span><span class="sp"></span><div class="wpr-bar-actions">
+        <details class="wpr-more review-menu"><summary aria-label="More options" data-tip="More options">${ic("dots")}</summary>
+          <div class="wpr-menu" role="menu"><button class="wpr-menu-row" role="menuitem" data-github-link>${ic("external")}Open on GitHub</button><button class="wpr-menu-row" role="menuitem" data-copy-url>${ic("copy")}Copy PR URL</button><button class="wpr-menu-row" role="menuitem" data-copy-branch>${ic("branch")}Copy branch name</button>
+          ${fixture.draft ? `<button class="wpr-menu-row" role="menuitem" data-mark-ready>${ic("check")}Mark ready</button>` : ""}
+          <div class="wpr-menu-sep" role="separator"></div><button class="wpr-menu-row" role="menuitem" data-collapse></button></div></details>
         ${iconButton("data-working-changes", "changes", "View Changes")}
         ${iconButton("data-pr-refresh", "refresh", "Refresh review")}
         ${iconButton("data-expand-review", "expand-h", "Expand panel")}
       </div></div>
-      <header class="prp-head"><div class="prp-trow"><span class="prp-sicon" aria-label="Open">${ic("pr")}</span><h4>${fixture.title}</h4></div>
-        <div class="pr-mstack"><div class="pr-meta"><button class="br" data-copy-branch title="Copy branch name">${fixture.branch} → ${fixture.base}</button>
-          <button class="review-stats" data-view-changes aria-label="Open the PR's commits in Changes" data-tip="Open the PR's commits in Changes"><span class="n a"></span> <span class="n r"></span></button></div>
-          <div class="pr-meta"><span class="who">@${fixture.author}</span><span class="sep">·</span>2m<span class="sep">·</span><span data-review-status></span>
-            ${fixture.author !== fixture.viewer ? '<button class="gbtn" data-approve>✓ Approve</button>' : ""}
-            <span class="pr-revs"></span></div></div>
-        <div class="review-confirm" hidden><b>Approve #${fixture.number}?</b><span>This records an approving review in the local demo.</span>
-          <button class="gbtn" data-cancel-approve>Cancel</button><button class="flow-action" data-confirm-approve>Approve</button></div>
+      <header class="wpr-head"><div class="wpr-title-row"><span class="wpr-state-icon"></span><h4 class="wpr-title"><a href="${esc(fixture.url)}" data-github-link>${fixture.title}</a></h4></div>
+        <div class="wpr-meta-stack"><div class="wpr-meta-row"><button class="wpr-branch-inline" data-copy-branch title="Copy branch name">${fixture.branch} → ${fixture.base}</button>
+          <button class="wpr-meta-stats" data-view-changes aria-label="Open the PR's commits in Changes" data-tip="Open the PR's commits in Changes"><span class="wpr-added"></span> <span class="wpr-deleted"></span></button></div>
+          <div class="wpr-meta-row wpr-meta-who-row"><span class="wpr-meta-who"><span class="wpr-meta-author">@${fixture.author}</span><span class="wpr-meta-sep">·</span>2m<span class="wpr-meta-sep" data-status-sep>·</span><span class="wpr-inline-status" data-review-status></span>
+             ${fixture.author !== fixture.viewer ? '<button class="wpr-approve" data-approve>✓ Approve</button><button class="wpr-request-changes" data-request-changes>Request changes</button>' : ""}
+            ${fixture.mergeState ? '<span class="wpr-merge-wrap"><button type="button" data-merge class="wpr-merge">Merge</button></span>' : ""}
+            </span><span class="wpr-revs-inline"></span></div></div>
       </header>
-      <div class="review-blocker" hidden><button data-go-checks></button><button class="gbtn" data-pr-ci>Fix CI</button></div>
-      <nav class="pr-tabs" role="tablist" aria-label="Pull request views">
+      <div class="wpr-blockers" data-ci-blocker hidden><div class="wpr-blocker-row"><span class="wpr-dot" data-state="changes"></span><button class="wpr-blocker-link" data-go-checks></button>${action("Fix CI", "data-pr-ci", "edit")}</div></div>
+      <div class="wpr-blockers" data-draft-blocker hidden><div class="wpr-blocker-row"><span class="wpr-dot" data-state="draft"></span><span class="wpr-blocker-text">Draft pull request</span>${action("Mark ready", "data-mark-ready")}</div></div>
+      <div class="wpr-blockers" data-new-commit hidden><div class="wpr-blocker-row"><span class="wpr-dot" data-state="pending"></span><span class="wpr-blocker-text">1 new commit on the PR to pull</span><button class="gbtn" data-pull-commit>Pull</button></div></div>
+      <nav class="wpr-tabs" role="tablist" aria-label="Pull request views">
         ${[
           ["threads", "Threads"],
-          ["checks", "Checks"],
           ["convo", "Conversation"],
+          ["checks", "Checks"],
+          ["description", "Description"],
         ]
           .map(
             ([key, label]) =>
-              `<button type="button" class="pr-tab" data-pr-tab="${key}">${label} <span class="tc"></span></button>`,
+              `<button type="button" class="wpr-tab" data-pr-tab="${key}"><span class="wpr-dot" hidden></span>${label} <span class="tc wpr-tab-count"></span></button>`,
           )
-          .join("")}
-        <button class="gbtn" data-pr-seen hidden>Mark seen</button></nav>
-      <div class="pr-fbar" data-filters>
-        ${iconButton("data-search-threads", "search", "Filter threads")}
-        <input type="search" aria-label="Filter threads" placeholder="Filter threads"/>
-        <details class="review-menu"><summary aria-label="Thread filters" data-tip="Thread filters">${ic("filter")}</summary>
-          <div><label><input type="checkbox" data-resolved/><span></span></label><label><input type="checkbox" data-outdated/><span></span></label>
-          <button data-collapse>Collapse all threads</button></div></details>
-        <button class="gbtn" data-pr-fix="all"></button><button class="gbtn" data-pr-ask="all"></button>
+          .join("")}</nav>
+      <div class="wpr-thread-bar" data-filters>
+        ${action("Mark threads seen", "data-pr-seen hidden", "check")}${action("Fix all", 'data-pr-fix="all"', "edit")}${action("Ask all", 'data-pr-ask="all"', "comment")}
+        ${action("", 'data-toggle-resolved aria-pressed="false"')}
+        <span class="wpr-rail-toggle" hidden>${iconButton('data-rail-toggle aria-pressed="true"', "tree", "Hide files with comments")}</span>
       </div>
-      <div class="review-body"><div class="prp-scroll">
-        <div data-body="threads"><p class="review-empty" data-no-threads hidden>No matching threads.</p></div>
+      <div class="wpr-body"><div class="wpr-scroll">
+        <div data-body="threads"><p class="wpr-muted wpr-empty-tab" data-no-threads hidden>No unresolved review threads.</p></div>
+        <div class="wpr-desc-pane" data-body="description" hidden><div class="wpr-markdown"><p>${esc(fixture.description)}</p></div></div>
         <div data-body="checks" hidden>
-          <div class="review-subbar"><span data-check-count></span><button class="gbtn" data-fix-ci>Fix CI</button></div>
-          <div data-check-list></div><button class="gbtn" data-passed hidden></button><p class="flow-status" role="status" data-ci-status></p>
+          <div class="wpr-tab-head" data-check-actions>${action("Fix CI", "data-fix-ci", "edit")}</div>
+          <div class="wpr-checks-list" data-check-list><button class="wpr-passed-toggle" data-passed hidden></button></div>
         </div>
-        <div data-body="convo" hidden><div class="review-subbar"><span data-comment-count></span><button class="gbtn" data-compose>+ Comment</button></div>
-          <form class="review-compose" data-convo-form hidden><textarea aria-label="PR conversation comment" placeholder="Comment on this PR"></textarea>
-          <button type="button" class="gbtn" data-cancel>Cancel</button><button class="flow-action" type="submit" disabled>Post comment</button></form><div data-convo-list></div></div>
-      </div><aside class="review-rail" aria-label="Files with comments" hidden><small>Files with comments</small></aside></div>
+        <div data-body="convo" hidden><div class="wpr-tab-head">${action("Mark all read", "data-mark-all", "check")}${action("Comment", "data-compose", "plus")}</div>
+          <form class="wpr-reply-box wpr-convo-compose" data-convo-form hidden><textarea class="wpr-reply-input" aria-label="PR conversation comment" placeholder="Comment on pull request…"></textarea>
+          <div class="wpr-reply-foot"><span class="wpr-spacer"></span><button type="button" class="wpr-reply-ghost" data-cancel>Cancel</button><button class="wpr-reply-btn wpr-reply-primary" type="submit" disabled>Post comment</button></div></form><div class="wpr-convo-section" data-convo-list></div></div>
+      </div><aside class="wpr-rail" aria-label="Files with comments" hidden><div class="wpr-rail-head">Files with comments</div></aside></div>
       <span class="review-feedback" role="status"></span>
     </div><div data-view="changes" class="review-changes" hidden></div>`
   if (primary) $('[data-view="pr"]').id = "pr-panel"
-  const scene = stage.closest("[data-present]").dataset.present
+  const pushButton = $("[data-author-push]")
+  if (pushButton) session.replay.before(pushButton)
+  const scene = stage.closest(".stage").dataset.reviewWorkspace
   for (const button of $$("[data-panel], [data-pr-tab]")) {
     const key = button.dataset.panel || button.dataset.prTab
     const pane = button.dataset.panel ? $(`[data-view="${key}"]`) : $(`[data-body="${key}"]`)
@@ -80,8 +97,13 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
   const diff = mountReviewDiff($('[data-view="changes"]'), {
     model: () => pr,
     selectId,
+    syncOpenButtons,
     ic,
     esc,
+    attachLine(file, line) {
+      if (stage.classList.contains("review-expanded")) $("[data-expand-review]").click()
+      session.attach(`${file.path}:L${line.n}\n${line.text}`)
+    },
     postThread(file, line, hunk, body) {
       const id = nextId++
       pr.threads.push({ id, file: file.key, line, hunk, comments: [{ who: pr.viewer, body }] })
@@ -90,9 +112,8 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     },
     openThread(id) {
       showPanel("pr")
-      $("[type=search]").value = ""
       const thread = pr.threads.find((t) => t.id === id)
-      if (thread.done) $("[data-resolved]").checked = true
+      if (thread.done) showResolved = true
       setTab("threads")
       jumpToGroup(thread.file, id)
     },
@@ -117,6 +138,7 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
   function selectTab(button, selected) {
     button.classList.toggle("on", selected)
     button.setAttribute("aria-selected", String(selected))
+    button.toggleAttribute("data-active", selected)
     button.tabIndex = selected ? 0 : -1
     document.getElementById(button.getAttribute("aria-controls")).hidden = !selected
   }
@@ -141,79 +163,138 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     $$(".review-menu").forEach((menu) => (menu.open = false))
     paint()
   }
+  const more = $(".review-menu")
+  document.addEventListener("pointerdown", (event) => {
+    if (more.open && !more.contains(event.target)) more.open = false
+  })
   function matches(t) {
-    const query = $("[type=search]").value.trim().toLowerCase()
+    return !t.done || showResolved
+  }
+  function isWarning(comment) {
     return (
-      (!t.done || $("[data-resolved]").checked) &&
-      (!t.outdated || !$("[data-outdated]").checked) &&
-      (!query ||
-        [t.path, ...t.comments.map((c) => c.who + " " + c.body)].some((text) => text.toLowerCase().includes(query)))
+      /^\s*>\s*\[!(WARNING|CAUTION|IMPORTANT)\]/im.test(comment.body) ||
+      /⚠|🚨|❌|⛔|🔴/u.test(comment.body) ||
+      (comment.bot &&
+        /\b(fail(ed|ure|ing|s)?|vulnerab\w*|security|breaking|critical|high severity|leak(s|ed|ing)?|exposed|secret)\b/i.test(
+          comment.body,
+        ))
     )
+  }
+  // Routine bot report edits stay read. A new warning brings the report back for review.
+  function editedSinceRead(c) {
+    return c.who !== pr.viewer && c.read && (c.revision || 0) > (c.readRevision || 0) && (!c.bot || isWarning(c))
+  }
+  const isRead = (c) => c.who === pr.viewer || (c.read && !editedSinceRead(c))
+  function setCommentRead(c, read) {
+    c.read = read
+    c.readRevision = read ? c.revision : undefined
+    c.open = false
   }
   function commentNode(comment) {
     const el = document.createElement("div")
-    el.className = "cmt-b"
-    el.innerHTML = `<div class="cmt-h"><b>${esc(comment.who)}</b>${comment.who === pr.author ? '<span class="tag">Author</span>' : ""}${comment.bot ? '<span class="tag">Bot</span>' : ""}${comment.role ? `<span class="tag">${esc(comment.role)}</span>` : ""}
-      <span class="age">${comment.age || "now"}</span><span class="pb b" data-fresh hidden>New</span></div><p>${esc(comment.body)}</p>`
+    el.className = "wpr-comment"
+    el.innerHTML = `<div class="wpr-comment-head"><b class="wpr-author">${esc(comment.who)}</b>${comment.who === pr.author ? '<span class="wpr-role-tag">Author</span>' : ""}${comment.bot ? '<span class="wpr-role-tag" data-kind="bot">Bot</span>' : ""}${comment.role ? `<span class="wpr-role-tag">${esc(comment.role)}</span>` : ""}
+      <span class="wpr-link-muted">${comment.age || "now"} ↗</span>${isWarning(comment) ? '<span class="wpr-tag" data-kind="warning">Warning</span>' : ""}${editedSinceRead(comment) ? '<span class="wpr-tag" data-kind="new">Edited</span>' : ""}<span class="wpr-tag" data-kind="new" data-fresh hidden>New</span></div><div class="wpr-markdown"><p>${esc(comment.body)}</p></div>`
     return el
   }
   function jumpToGroup(file, threadId) {
-    const group = groups.get(file)
-    if (!group) return
-    group.collapsed = false
+    const thread = threadId
+      ? pr.threads.find((t) => t.id === threadId)
+      : pr.threads.find((t) => t.file === file && matches(t))
+    if (!thread) return
+    thread.collapsed = false
     paintThreads()
-    const target = threadId ? group.el.querySelector(`[data-thread="${threadId}"]`) : group.el
-    $(".prp-scroll").scrollTop = target.offsetTop
-    const control =
-      threadId && !target.querySelector("[data-reply]").hidden
-        ? target.querySelector("[data-reply]")
-        : group.el.querySelector("[data-pr-file]")
+    const target = $(`[data-thread="${thread.id}"]`)
+    $(".wpr-scroll").scrollTop = target.offsetTop
+    const reply = target.querySelector("[data-reply]")
+    const control = threadId && !reply.hidden ? reply : target.querySelector("[data-pr-file]")
     control.focus({ preventScroll: true })
   }
+  // Each file gets one row in the wide panel's file index.
   function groupFor(t) {
     if (groups.has(t.file)) return groups.get(t.file)
-    const el = document.createElement("section")
-    el.className = "thr"
-    el.innerHTML = `<div class="thr-h">${iconButton(`data-fold="${t.file}"`, "chev-down", "Collapse file")}
-      <span class="sb">TS</span><button class="loc" data-pr-file="${t.file}" title="Reveal ${esc(t.path)} in Changes"><bdi>${esc(t.path)}</bdi></button>
-      ${iconButton(`data-copy-file="${t.file}"`, "copy", "Copy file path")}<span data-group-status></span>
-      <span class="tc" data-group-count></span><button class="ibtn" data-resolve></button></div><div data-threads></div>`
-    $('[data-body="threads"]').append(el)
     const rail = document.createElement("button")
     rail.type = "button"
     rail.dataset.jump = t.file
-    rail.textContent = t.path.split("/").at(-1)
-    $(".review-rail").append(rail)
-    const group = { el, rail, collapsed: false }
+    rail.className = "wpr-rail-row"
+    rail.innerHTML = `<span class="wpr-file-badge">TS</span><span class="wpr-rail-name">${esc(t.path.split("/").at(-1))}</span><span class="wpr-rail-count"></span>`
+    $(".wpr-rail").append(rail)
+    const group = { rail }
     groups.set(t.file, group)
     return group
   }
+  // Every thread has its own header; threads on one file are kept next to each other.
   function threadNode(t) {
-    const el = document.createElement("article")
+    const el = document.createElement("section")
+    el.className = "wpr-thread"
     el.dataset.thread = t.id
-    el.innerHTML = `<div class="review-subbar"><span>Line ${t.line}</span><span data-thread-status></span>
-      <button class="ibtn" data-resolve="${t.id}"></button></div>
-      <div class="pr-hunk">${t.hunk.map((l) => `<div class="pr-hunk-l ${l.kind}"><span class="ln">${l.n}</span><span class="sg">${l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span><code>${esc(l.text)}</code></div>`).join("")}</div>
+    el.dataset.file = t.file
+    el.innerHTML = `<div class="wpr-thread-head">${iconButton(`data-fold="${t.id}"`, "chev-down", "Collapse thread")}
+      <span class="wpr-file-badge" style="color:${t.path.endsWith(".test.ts") ? "#e37933" : "#519aba"}">TS</span><button class="wpr-path-link wpr-mono wpr-path-rtl" data-pr-file="${t.file}" title="Reveal ${esc(t.path)} in Changes"><bdi><span class="wpr-path-dir">${esc(t.path.slice(0, t.path.lastIndexOf("/") + 1))}</span><span class="wpr-path-file">${esc(t.path.split("/").at(-1))}</span></bdi></button>
+      ${iconButton(`data-copy-thread="${t.id}"`, "copy", "Copy file path")}<button type="button" class="ibtn" data-open-file="${esc(t.path)}"></button><span data-thread-status></span></div>
+      <div class="wpr-subthread" data-thread-body>${desktopPreview.hunk(t.hunk)}
       <div data-comments></div>
-      <form class="review-compose" data-reply-form="${t.id}" hidden><textarea aria-label="Reply to thread on line ${t.line}" placeholder="Reply to this thread"></textarea>
-        <button type="button" class="gbtn" data-cancel>Cancel</button><button type="submit" class="gbtn" data-and-resolve disabled>Reply &amp; resolve</button>
-        <button type="submit" class="flow-action" disabled>Post reply</button></form>
-      <div class="thr-f"><button class="gbtn" data-reply="${t.id}">Reply</button><span class="end"><button class="gbtn" data-pr-fix="${t.id}">${ic("edit")}Fix</button>
-        <button class="gbtn" data-pr-ask="${t.id}" data-review-ask>${ic("comment")}Ask</button></span></div>`
+      <form class="wpr-reply-box" data-reply-form="${t.id}" hidden><textarea class="wpr-reply-input" aria-label="Reply to thread on line ${t.line}" placeholder="Write a reply on GitHub…"></textarea>
+        <div class="wpr-reply-foot"><span class="sp"></span><button type="button" class="wpr-reply-ghost" data-cancel>Cancel</button><button type="submit" class="wpr-reply-btn" data-and-resolve disabled>Reply &amp; resolve</button>
+        <button type="submit" class="wpr-reply-btn wpr-reply-primary" disabled>Post reply</button></div></form>
+      <div class="wpr-thread-foot">${action("Reply", `data-reply="${t.id}"`, "comment")}${action("", `data-resolve="${t.id}"`)}<span class="wpr-foot-sep"></span>${action("Fix", `data-pr-fix="${t.id}"`, "edit")}
+         ${action("Ask", `data-pr-ask="${t.id}" data-review-ask`, "comment")}${action("Attach", "data-attach-thread", "quote")}</div></div>`
+    syncOpenButtons(el)
     return el
   }
+  // An open thread where someone else had the last word, on your PR or in a thread you joined.
+  function yourTurn(thread) {
+    const last = thread.comments.at(-1)
+    return (
+      !thread.done &&
+      !!last &&
+      last.who !== pr.viewer &&
+      (pr.author === pr.viewer || thread.comments.some((c) => c.who === pr.viewer))
+    )
+  }
   function threadStatus(thread) {
-    if (thread.done) return '<span class="pb g">Resolved</span>'
-    if (thread.outdated) return '<span class="pb y">Outdated</span>'
-    return thread.comments.every((c) => c.fresh) ? '<span class="pb b">New thread</span>' : ""
+    return (
+      (thread.comments.every((c) => c.fresh) && !thread.done
+        ? '<span class="wpr-tag" data-kind="new">New thread</span>'
+        : "") +
+      (yourTurn(thread) ? '<span class="wpr-tag" data-kind="new">Your turn</span>' : "") +
+      (thread.outdated ? '<span class="wpr-tag" data-kind="outdated">Outdated</span>' : "") +
+      (thread.done ? '<span class="wpr-tag" data-kind="open">Resolved</span>' : "")
+    )
+  }
+  const ownComment = (c) => c.who === pr.viewer
+  const unreadComments = () => pr.conversation.filter((c) => !isRead(c))
+  let flashed = null
+  // Steps through elements in order, wrapping around, and briefly highlights the one it lands on.
+  function jumpThrough(els, direction) {
+    if (!els.length) return
+    const box = $(".wpr-scroll")
+    let index = els.indexOf(flashed)
+    if (index !== -1) index = (index + direction + els.length) % els.length
+    else {
+      const below = els.findIndex((el) => el.getBoundingClientRect().top > box.getBoundingClientRect().top + 8)
+      index = direction === 1 ? (below === -1 ? 0 : below) : below <= 0 ? els.length - 1 : below - 1
+    }
+    flashed = els[index]
+    box.scrollTop += flashed.getBoundingClientRect().top - box.getBoundingClientRect().top
+    flashed.classList.remove("flash")
+    void flashed.offsetWidth
+    flashed.classList.add("flash")
+  }
+  function jump(direction) {
+    if (tab === "convo") return jumpThrough($$("[data-convo-list] .wpr-convo-unread"), direction)
+    if (tab !== "threads") return
+    const turns = pr.threads.filter((t) => yourTurn(t) && matches(t))
+    if (!turns.length) return
+    turns.forEach((t) => (t.collapsed = false))
+    paintThreads()
+    jumpThrough(
+      turns.map((t) => $(`[data-thread="${t.id}"]`)),
+      direction,
+    )
   }
   function resolveButton(button, thread) {
-    button.hidden = !thread
-    if (!thread) return
-    button.dataset.resolve = thread.id
-    button.dataset.tip = thread.done ? "Unresolve thread" : "Resolve thread"
-    button.setAttribute("aria-label", button.dataset.tip)
-    button.innerHTML = ic(thread.done ? "undo" : "check")
+    button.innerHTML = thread.done ? `${ic("undo")}Unresolve` : `${ic("check")}Resolve`
   }
   function paintThreads() {
     const files = reviewFiles(pr.commits)
@@ -224,77 +305,73 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
         const index = file.lines.findIndex((line) => line.kind !== "del" && line.n === t.line)
         t.hunk = file.lines.slice(Math.max(0, index - 2), index + 1)
       }
-      const group = groupFor(t)
-      let el = group.el.querySelector(`[data-thread="${t.id}"]`)
+      groupFor(t)
+      let el = $(`[data-thread="${t.id}"]`)
       if (!el) {
         el = threadNode(t)
-        group.el.querySelector("[data-threads]").append(el)
+        const last = $$(`[data-body="threads"] [data-file="${t.file}"]`).at(-1)
+        if (last) last.after(el)
+        else $('[data-body="threads"]').append(el)
       }
       const comments = el.querySelector("[data-comments]")
       t.comments.forEach((comment, i) => {
         if (!comments.children[i]) comments.append(commentNode(comment))
         const fresh = !!comment.fresh && !t.done
         comments.children[i].querySelector("[data-fresh]").hidden = !fresh
-        comments.children[i].classList.toggle("nr", fresh)
+        comments.children[i].classList.toggle("wpr-comment-new", fresh)
       })
       el.hidden = !matches(t)
+      el.classList.toggle("wpr-thread-resolved", !!t.done)
+      el.classList.toggle("wpr-thread-collapsed", !!t.collapsed)
       el.querySelector("[data-thread-status]").innerHTML = threadStatus(t)
+      const fold = el.querySelector("[data-fold]")
+      fold.setAttribute("aria-expanded", String(!t.collapsed))
+      fold.setAttribute("aria-label", t.collapsed ? "Expand thread" : "Collapse thread")
+      fold.dataset.tip = fold.getAttribute("aria-label")
+      fold.innerHTML = ic(t.collapsed ? "chev-right" : "chev-down")
+      el.querySelector("[data-thread-body]").hidden = !!t.collapsed
       resolveButton(el.querySelector("[data-resolve]"), t)
-      el.querySelector("[data-pr-fix]").hidden = !!t.done
+      el.querySelector("[data-pr-fix]").hidden = !!t.done || !!pr.merged
       el.querySelector("[data-reply]").hidden = !!t.done
     }
     const shown = pr.threads.filter(matches)
     let visibleGroups = 0
     for (const [file, group] of groups) {
-      const list = shown.filter((t) => t.file === file)
-      group.el.hidden = group.rail.hidden = !list.length
-      if (!list.length) continue
-      visibleGroups++
-      const fold = group.el.querySelector("[data-fold]")
-      fold.setAttribute("aria-expanded", String(!group.collapsed))
-      fold.setAttribute("aria-label", group.collapsed ? "Expand file" : "Collapse file")
-      fold.dataset.tip = fold.getAttribute("aria-label")
-      fold.innerHTML = ic(group.collapsed ? "chev-right" : "chev-down")
-      group.el.querySelector("[data-threads]").hidden = group.collapsed
-      const single = list.length === 1 ? list[0] : null
-      group.el.querySelector(".loc bdi").textContent = list[0].path + (single ? ":" + single.line : "")
-      group.el.querySelector("[data-group-status]").innerHTML = single ? threadStatus(single) : ""
-      resolveButton(group.el.querySelector(".thr-h [data-resolve]"), single)
-      for (const subbar of group.el.querySelectorAll("article .review-subbar")) subbar.hidden = !!single
-      group.el.querySelector("[data-group-count]").textContent = list.length > 1 ? `${list.length} threads` : ""
+      const any = shown.some((t) => t.file === file)
+      group.rail.hidden = !any
+      group.rail.querySelector(".wpr-rail-count").textContent = shown.filter((t) => t.file === file).length
+      if (any) visibleGroups++
     }
-    $(".review-rail").hidden = tab !== "threads" || visibleGroups < 2
+    const railAvailable = tab === "threads" && visibleGroups >= 2
+    $(".wpr-rail").hidden = !railAvailable || !railShown
+    $(".wpr-rail-toggle").hidden = !railAvailable
+    const railToggle = $("[data-rail-toggle]")
+    const railLabel = railShown ? "Hide files with comments" : "Show files with comments"
+    railToggle.classList.toggle("on", railShown)
+    railToggle.setAttribute("aria-pressed", String(railShown))
+    railToggle.setAttribute("aria-label", railLabel)
+    railToggle.dataset.tip = railLabel
     $("[data-no-threads]").hidden = !!shown.length
-    $("[data-no-threads]").textContent = pr.threads.some((t) => !t.done)
-      ? "No matching threads."
-      : "All threads resolved."
-    const actionable = shown.filter((t) => !t.done)
-    const input = $("[type=search]")
-    input.hidden = pr.threads.length < 4 && !searchOpen && !input.value
-    $("[data-search-threads]").hidden = !input.hidden || pr.threads.length < 2
-    const resolved = pr.threads.filter((t) => t.done).length
-    const outdated = pr.threads.filter((t) => !t.done && t.outdated).length
-    for (const [attr, label, count] of [
-      ["resolved", "Show resolved", resolved],
-      ["outdated", "Hide outdated", outdated],
-    ]) {
-      const checkbox = $(`[data-${attr}]`)
-      checkbox.disabled = !checkbox.checked && !count
-      checkbox.nextElementSibling.textContent = `${label} (${count})`
-    }
-    $("[data-filters]").hidden =
-      tab !== "threads" || (input.hidden && pr.threads.length === 1 && !resolved && !outdated)
-    for (const action of ["ask", "fix"]) {
-      const button = $(`[data-pr-${action}="all"]`)
-      button.hidden = actionable.length < 2
-      button.textContent = `${action === "ask" ? "Ask" : "Fix"} ${actionable.length === pr.threads.filter((t) => !t.done).length ? "all" : actionable.length}`
-    }
-    const collapsed = visibleGroups > 0 && [...groups.values()].filter((g) => !g.el.hidden).every((g) => g.collapsed)
+    const open = pr.threads.filter((t) => !t.done).length
+    const resolved = pr.threads.length - open
+    if (!resolved) showResolved = false
+    const toggle = $("[data-toggle-resolved]")
+    toggle.hidden = !resolved
+    toggle.setAttribute("aria-pressed", String(showResolved))
+    toggle.innerHTML = `${ic("check")}${showResolved ? "Hide resolved" : `Show resolved (${resolved})`}`
+    const fresh = pr.threads.some((t) => !t.done && t.comments.some((c) => c.fresh))
+    $("[data-filters]").hidden = tab !== "threads" || (open < 2 && !resolved && !fresh && !railAvailable)
+    $('[data-pr-ask="all"]').hidden = open < 2
+    $('[data-pr-fix="all"]').hidden = open < 2 || !!pr.merged
+    const collapsed = shown.length > 0 && shown.every((t) => t.collapsed)
     $$("[data-collapse]").forEach((b) => {
-      b.textContent = collapsed ? "Expand all threads" : "Collapse all threads"
-      b.hidden = !shown.length || (b.closest("[data-filters]") && shown.length < 2)
+      b.innerHTML =
+        ic(collapsed ? "expand-h" : "collapse-h") + (collapsed ? "Expand all threads" : "Collapse all threads")
+      b.hidden = !shown.length
+      b.previousElementSibling.hidden = !shown.length
     })
     $$("[data-pr-ask], [data-pr-fix]").forEach((b) => (b.disabled = busy))
+    if (pr.incoming) $$("[data-pr-fix]").forEach((b) => (b.disabled = true))
   }
   function paint() {
     paintThreads()
@@ -303,16 +380,33 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     const checkCount = `${passed}/${pr.checks.length}`
     $('[data-pr-tab="threads"] .tc').textContent = pr.threads.filter((t) => !t.done).length
     $('[data-pr-tab="checks"] .tc').textContent = checkCount
-    $('[data-pr-tab="convo"] .tc').textContent = pr.conversation.length
+    const unread = unreadComments()
+    const convoCount = $('[data-pr-tab="convo"] .tc')
+    convoCount.textContent = unread.length
+      ? `${pr.conversation.length - unread.length}/${pr.conversation.length}`
+      : pr.conversation.length
+    convoCount.toggleAttribute("data-unread", !!unread.length)
+    convoCount.hidden = !pr.conversation.length
+    $('[data-pr-tab="convo"]').dataset.signal = unread.some(isWarning) ? "bad" : ""
     $('[data-pr-tab="checks"]').dataset.signal = failing.length ? "bad" : passed < pr.checks.length ? "pending" : ""
     const fresh = pr.threads.some((t) => !t.done && t.comments.some((c) => c.fresh))
-    $('[data-pr-tab="threads"]').dataset.signal = fresh ? "new" : ""
-    $("[data-pr-seen]").hidden = !fresh
-    $("[data-check-count]").textContent = `${checkCount} passed`
-    $(".review-blocker").hidden = !failing.length
+    $('[data-pr-tab="threads"]').dataset.signal = fresh || pr.threads.some(yourTurn) ? "new" : ""
+    $("[data-pr-seen]").hidden = !fresh || tab !== "threads"
+    for (const button of $$("[data-pr-tab]")) {
+      const dot = button.querySelector(".wpr-dot")
+      dot.hidden = !button.dataset.signal
+      dot.dataset.state = button.dataset.signal === "bad" ? "changes" : button.dataset.signal
+      dot.classList.toggle("wts-spinner", button.dataset.signal === "pending")
+    }
+    $("[data-ci-blocker]").hidden = !failing.length
+    $("[data-new-commit]").hidden = !pr.incoming
+    if (authorPush) {
+      pushButton.disabled = busy
+      pushButton.hidden = root.hidden || !!pr.incoming || pr.commits.length > fixture.commits.length
+    }
     $("[data-go-checks]").textContent =
       `${failing.length} check${failing.length === 1 ? "" : "s"} failing (${checkCount} passed)`
-    $("[data-fix-ci]").hidden = !failing.length
+    $("[data-check-actions]").hidden = !failing.length
     $("[data-fix-ci]").disabled = $("[data-pr-ci]").disabled = busy || !failing.length
     const hidePassing = passed < pr.checks.length && !passedOpen
     pr.checks.forEach((c, i) => {
@@ -320,52 +414,98 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       if (!row) {
         row = document.createElement("div")
         row.dataset.checkRow = i
-        row.innerHTML = `<div class="pr-chk"><span data-job></span><span class="nm">${esc(c.name)}</span><span class="dur">${c.duration}</span></div><details class="flow-disclosure"><summary>Logs</summary><pre ${i === 0 ? "data-job-log" : ""}></pre></details>`
-        $("[data-check-list]").append(row)
+        row.className = "wpr-check-row"
+        row.innerHTML = `<span class="wpr-check-status" data-job></span><span class="wpr-check-name">${esc(c.name)}</span><span class="wpr-check-dur"></span><button class="wpr-link-muted" data-logs="${i}" aria-label="View sample log for ${esc(c.name)}">Logs ↗</button>`
+        $("[data-passed]").before(row)
       }
+      row.querySelector(".wpr-check-dur").textContent = c.pending ? "" : c.duration
       row.hidden = c.passed && hidePassing
       const badge = row.querySelector("[data-job]")
-      badge.className = `pb ${c.passed ? "g" : c.pending ? "y" : "r"}`
-      badge.textContent = c.passed ? "Passed" : c.pending ? "Queued" : "Failed"
-      row.querySelector("pre").textContent =
-        c.log || (c.pending ? "New commit queued. Waiting for a runner." : `${c.passed ? "PASS" : "FAIL"}  ${c.name}`)
+      badge.dataset.status = c.passed ? "pass" : c.pending ? "pending" : "fail"
+      badge.ariaLabel = c.passed ? "Passed" : c.pending ? "Queued" : "Failed"
+      badge.innerHTML = c.pending ? '<span class="wts-spinner"></span>' : ic(c.passed ? "circle-check" : "circle-x")
     })
     const toggle = $("[data-passed]")
     toggle.hidden = !passed || passed === pr.checks.length
-    toggle.textContent = `${passedOpen ? "Hide" : "Show"} ${passed} passed checks`
+    toggle.innerHTML = `${ic(passedOpen ? "chev-down" : "chev-right")}<span>${passedOpen ? "Hide" : "Show"} ${passed} passed check${passed === 1 ? "" : "s"}</span>`
     toggle.setAttribute("aria-expanded", String(passedOpen))
-    $("[data-review-status]").textContent = pr.review
+    const state = pr.merged ? "Merged" : pr.draft ? "Draft" : "Open"
+    const stateIcon = $(".wpr-state-icon")
+    stateIcon.dataset.kind = state.toLowerCase()
+    stateIcon.title = stateIcon.ariaLabel = state
+    stateIcon.innerHTML = ic(pr.merged ? "pr-merged" : "pr")
+    const ready = pr.mergeState === "CLEAN" && !pr.draft && !pr.merged
+    const status = pr.merged ? "" : ready ? "Ready to merge" : pr.review
+    $("[data-review-status]").textContent = status
+    $("[data-status-sep]").hidden = !status
+    $("[data-draft-blocker]").hidden = !pr.draft
+    if ($(".wpr-menu [data-mark-ready]")) $(".wpr-menu [data-mark-ready]").hidden = !pr.draft
+    if ($("[data-merge]")) {
+      const button = $("[data-merge]")
+      button.parentElement.hidden = !!pr.draft || !!pr.merged
+      button.disabled = !ready
+      button.parentElement.title = ready ? `Merge into ${pr.base}` : "Blocked by required reviews or checks"
+    }
     $("[data-review-status]").dataset.reviewStatus = pr.review === "Changes requested" ? "changes" : ""
-    $(".pr-revs").innerHTML = pr.reviewers
+    $("[data-review-status]").dataset.tone =
+      pr.review === "Changes requested" ? "danger" : ready || pr.review === "Approved" ? "ok" : "muted"
+    $(".wpr-revs-inline").innerHTML = pr.reviewers
       .map(
         (r) =>
-          `<span class="pr-rev"><span class="${r.mark === "✓" ? "g" : r.mark === "×" ? "n r" : "y"}">${r.mark}</span>${r.login}</span>`,
+          `<span class="wpr-rev-inline"><span class="wpr-rev-glyph" data-state="${r.mark === "✓" ? "approved" : r.mark === "×" ? "changes" : "pending"}">${r.mark}</span>${r.login}</span>`,
       )
       .join("")
     if ($("[data-approve]"))
       $("[data-approve]").hidden = pr.reviewers.some((r) => r.login === pr.viewer && r.mark === "✓")
-    const files = reviewFiles(pr.commits)
-    $(".review-stats .a").textContent = "+" + files.reduce((n, f) => n + f.add, 0)
-    $(".review-stats .r").textContent = "−" + files.reduce((n, f) => n + f.del, 0)
-    $(".review-stats").setAttribute(
+    const files = reviewFiles(pr.incoming ? [...pr.commits, pr.incoming] : pr.commits)
+    $(".wpr-added").textContent = "+" + files.reduce((n, f) => n + f.add, 0)
+    $(".wpr-deleted").textContent = "−" + files.reduce((n, f) => n + f.del, 0)
+    $("[data-view-changes]").setAttribute(
       "aria-label",
-      `${$(".review-stats").textContent.trim()}: open the PR's commits in Changes`,
+      `${$("[data-view-changes]").textContent.trim()}: open the PR's commits in Changes`,
     )
-    $("[data-comment-count]").textContent =
-      `${pr.conversation.length} comment${pr.conversation.length === 1 ? "" : "s"}`
+    $("[data-mark-all]").hidden = !unread.length
+    $("[data-compose]").hidden = !!pr.merged
     const convo = $("[data-convo-list]")
-    pr.conversation.slice(convo.children.length).forEach((c) => {
+    convo.replaceChildren()
+    if (!pr.conversation.length)
+      convo.innerHTML = '<p class="wpr-muted wpr-empty-tab">No conversation comments yet.</p>'
+    pr.conversation.forEach((c, i) => {
+      const read = isRead(c)
+      if (read && !c.open) {
+        const row = document.createElement("button")
+        row.type = "button"
+        row.className = "wpr-convo-row"
+        row.dataset.convoOpen = i
+        row.title = "Show the whole comment"
+        row.innerHTML = `<span class="wpr-author">${esc(c.who)}</span>${c.bot ? '<span class="wpr-role-tag" data-kind="bot">Bot</span>' : ""}${c.role ? `<span class="wpr-role-tag">${esc(c.role)}</span>` : ""}<span class="wpr-convo-row-text">${esc(c.body.split("\n")[0])}</span><span class="wpr-convo-row-age">${c.age || "now"}</span>`
+        return convo.append(row)
+      }
       const el = commentNode(c)
+      el.className = "wpr-convo-item"
+      el.classList.toggle("wpr-convo-unread", !read)
+      el.classList.toggle("wpr-convo-warning", isWarning(c))
+      const mark = read
+        ? ownComment(c)
+          ? ""
+          : action("Mark unread", `data-convo-unread="${i}"`)
+        : action("Mark read", `data-convo-read="${i}"`, "check")
+      if (read)
+        el.querySelector(".wpr-comment-head").insertAdjacentHTML(
+          "beforeend",
+          `<span class="wpr-convo-read">${iconButton(`data-convo-fold="${i}"`, "collapse-h", "Collapse comment")}</span>`,
+        )
       el.insertAdjacentHTML(
         "beforeend",
-        `<div class="thr-f"><span class="end"><button class="gbtn" data-convo-fix="${convo.children.length}">Fix</button><button class="gbtn" data-convo-ask="${convo.children.length}">Ask</button></span></div>`,
+        `<div class="wpr-convo-foot">${mark}${c.bot || pr.merged ? "" : action("Fix", `data-convo-fix="${i}"`, "edit")}${action("Ask", `data-convo-ask="${i}"`, "comment")}${action("Attach", `data-attach-comment="${i}"`, "quote")}</div>`,
       )
       convo.append(el)
     })
     $$("[data-convo-fix], [data-convo-ask]").forEach((b) => (b.disabled = busy))
+    if (pr.incoming) $$("[data-convo-fix]").forEach((b) => (b.disabled = true))
   }
 
-  function addFixes(targets, subject) {
+  function fixCommit(targets, subject) {
     const files = reviewFiles(pr.commits)
     const changes = []
     for (const t of targets) {
@@ -381,11 +521,20 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     }
     if (!changes.length) return
     const n = pr.commits.length + 1
-    pr.commits.push({ key: `fix-${n}`, sha: `b7ca00${n.toString(16)}`, title: subject, files: changes })
+    return { key: `fix-${n}`, sha: `b7ca00${n.toString(16)}`, title: subject, files: changes }
+  }
+  function invalidateViewed(commit) {
+    for (const file of commit.files) if (pr.viewed[file.key] === "viewed") pr.viewed[file.key] = "changed"
+  }
+  function addFixes(targets, subject) {
+    const commit = fixCommit(targets, subject)
+    if (!commit) return
+    invalidateViewed(commit)
+    pr.commits.push(commit)
     diff.render()
   }
   function agent(targets, fix, comment) {
-    if (busy || !targets.length) return
+    if (busy || !targets.length || (fix && pr.incoming)) return
     busy = true
     paint()
     const first = targets[0]
@@ -468,7 +617,6 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       c.pending = true
       c.log = ""
     })
-    $("[data-ci-status]").textContent = "Waiting for the new commit…"
     paint()
   }
   function passChecks() {
@@ -477,7 +625,6 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       c.passed = true
     })
     pr.checks[0].log = "PASS  expired hit reloads the flag\nExpected: false\nReceived: false"
-    $("[data-ci-status]").textContent = "All checks passed on the new commit."
     paint()
   }
   function fixCI() {
@@ -485,12 +632,11 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     const t = pr.threads.find((t) => t.file === "cache" && t.fix)
     busy = true
     paint()
-    $("[data-ci-status]").textContent = "Investigating the failed check…"
     session.play([
       () =>
         session.line(
           "msg-u",
-          `<span class="quote">${ic("checklist")} #1131 · tests / flag expiry</span><div>Fix the failing check on feat/flag-cache. Run the tests before pushing.</div>`,
+          `<span class="quote">${ic("checklist")} #1131 · tests / flag expiry</span><div class="attached-text">${esc(demoCiPrompt.replaceAll("{{branch}}", pr.branch).replaceAll("{{count}}", "1"))}</div>`,
         ),
       () => session.tool("branch", "Shell", "git branch --show-current", pr.branch),
       () => session.tool("file", "Read", "tests / flag expiry", "expected false, got true"),
@@ -514,60 +660,56 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
   }
 
   function receive() {
-    if (received) return feedback("Up to date")
+    if (received || !pr.update || pr.merged) return feedback("Up to date")
     const t = pr.threads.find((t) => t.id === pr.update.thread)
     if (!t.done) t.comments.push({ ...pr.update, fresh: true })
+    for (const comment of pr.conversation) {
+      if (!comment.nextBody) continue
+      comment.body = comment.nextBody
+      comment.revision = 1
+      comment.age = "now"
+    }
     received = true
     paint()
-    feedback(t.done ? "Up to date" : "New reply received")
+    feedback(t.done ? "Review refreshed" : "New reply received")
   }
   function scheduleRefresh() {
     clearTimeout(timer)
-    if (visible && !received) timer = setTimeout(receive, 30000)
+    if (visible && pr?.update && !received && !pr.merged) timer = setTimeout(receive, 30000)
   }
-  function reset({ startPanel = "pr", startTab = "threads" } = {}) {
+  function reset({ commitsOpen = false, startTab = "threads" } = {}) {
     pr = structuredClone(fixture)
+    pr.viewed = {}
     if (sample === "flags") pr.checks[0].log = "FAIL  expired hit reloads the flag\nExpected: false\nReceived: true"
     busy = false
     received = false
     passedOpen = false
-    searchOpen = false
-    nextId = Math.max(...pr.threads.map((t) => t.id)) + 1
+    nextId = Math.max(0, ...pr.threads.map((t) => t.id)) + 1
     groups.clear()
-    $$("[data-threads]").forEach((el) => el.closest(".thr").remove())
+    $$('[data-body="threads"] .wpr-thread').forEach((el) => el.remove())
     $$("[data-jump]").forEach((el) => el.remove())
     $("[data-convo-list]").replaceChildren()
-    $("[data-check-list]").replaceChildren()
-    $("[type=search]").value = ""
-    $("[data-resolved]").checked = $("[data-outdated]").checked = false
+    $$("[data-check-row]").forEach((row) => row.remove())
+    showResolved = false
+    flashed = null
     $("[data-convo-form]").reset()
-    $("[data-convo-form]").hidden = $(".review-confirm").hidden = true
-    $("[data-ci-status]").textContent = sample === "flags" ? "One check needs a look." : ""
+    $("[data-convo-form]").hidden = true
     stage.classList.remove("review-expanded")
+    $("[data-expand-review]").innerHTML = ic("expand-h")
     $("[data-expand-review]").setAttribute("aria-pressed", "false")
     $("[data-expand-review]").setAttribute("aria-label", "Expand panel")
     $("[data-expand-review]").dataset.tip = "Expand panel"
-    $('[data-panel="changes"]').hidden = startPanel !== "changes"
-    diff.render(startPanel === "changes" ? "all" : "unstaged")
+    $('[data-panel="changes"]').hidden = !commitsOpen
+    diff.render(commitsOpen ? "all" : "unstaged")
     setTab(startTab)
-    showPanel(startPanel, false)
-    $(".prp-scroll").scrollTop = 0
+    showPanel("pr", false)
+    $(".wpr-scroll").scrollTop = 0
     feedback("")
     scheduleRefresh()
   }
   root.addEventListener("input", (e) => {
-    if (e.target.matches("[type=search]")) paintThreads()
-    if (e.target.matches(".review-compose textarea")) {
+    if (e.target.matches("[data-convo-form] textarea, [data-reply-form] textarea")) {
       e.target.form.querySelectorAll("[type=submit]").forEach((b) => (b.disabled = !e.target.value.trim()))
-    }
-  })
-  root.addEventListener("change", (e) => {
-    if (e.target.matches("[data-resolved],[data-outdated]")) paintThreads()
-  })
-  root.addEventListener("focusout", (e) => {
-    if (e.target.matches("[type=search]") && !e.target.value) {
-      searchOpen = false
-      paintThreads()
     }
   })
   root.addEventListener("submit", (e) => {
@@ -605,22 +747,119 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       e.preventDefault()
       form.requestSubmit()
     }
-    if (e.key === "Escape") $$(".review-menu[open]").forEach((menu) => (menu.open = false))
+    if (e.key === "Escape" && more.open) {
+      e.preventDefault()
+      more.open = false
+      more.querySelector("summary").focus()
+    }
+    if (
+      (e.key === "j" || e.key === "k") &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.target.closest("input, textarea, select, [contenteditable]") &&
+      !$('[data-view="pr"]').hidden
+    ) {
+      e.preventDefault()
+      jump(e.key === "j" ? 1 : -1)
+    }
   })
+  if (pushButton)
+    pushButton.onclick = () => {
+      if (busy || pr.incoming || root.hidden) return
+      const thread = pr.threads.find((t) => t.file === "cache" && t.fix)
+      const commit = fixCommit([thread], thread.fix.subject)
+      if (!commit) return
+      pr.incoming = commit
+      invalidateViewed(commit)
+      thread.comments.push({
+        who: pr.author,
+        body: "Pushed the expiry guard. An expired entry now falls through to a fresh read.",
+        fresh: true,
+      })
+      received = true
+      clearTimeout(timer)
+      passChecks()
+      diff.syncReview()
+      return session.line(
+        "used",
+        `The author pushed <b>${esc(commit.title)}</b>. Open #${pr.number} and pull to review it.`,
+      )
+    }
   root.addEventListener("click", async (e) => {
+    const external = e.target.closest("[data-github-link]")
+    if (external) {
+      e.preventDefault()
+      external.closest("details")?.removeAttribute("open")
+      return desktopPreview.open(external, {
+        title: "Example PR link",
+        description: "In Desktop this opens the pull request on GitHub.",
+        body: `<p class="wts-prompt-note">${esc(pr.url)}</p>`,
+      })
+    }
     const b = e.target.closest("button")
     if (!b || b.closest(".review-changes")) return
     const d = b.dataset
     const t = pr.threads.find((t) => t.id === Number(b.closest("[data-thread]")?.dataset.thread))
+    // Acting on a thread (reply, resolve, Fix, Ask, Attach, collapse) marks its comments seen.
+    const markSeen = (threads) => threads.forEach((thread) => thread.comments.forEach((c) => (c.fresh = false)))
     if (d.panel) return showPanel(d.panel)
+    if (d.markReady !== undefined && pr.draft) {
+      b.closest("details")?.removeAttribute("open")
+      return desktopPreview.confirm(b, {
+        title: `Mark #${pr.number} ready for review?`,
+        description: "This removes draft status on GitHub and notifies requested reviewers.",
+        label: "Mark ready",
+        onConfirm() {
+          pr.draft = false
+          pr.review = "Review required"
+          pr.reviewers = [{ login: "maintainer", mark: "·" }]
+          paint()
+          feedback(`Marked #${pr.number} ready for review`)
+        },
+      })
+    }
+    if (d.merge !== undefined && !pr.draft && !pr.merged && pr.mergeState === "CLEAN") {
+      return desktopPreview.merge(b, pr, (result) => {
+        pr.merged = true
+        $("[data-convo-form]").hidden = true
+        paint()
+        diff.render()
+        session.line("used", esc(result))
+        feedback(`Merged #${pr.number}`)
+      })
+    }
     if (d.viewChanges !== undefined) return openDiff(true)
     if (d.workingChanges !== undefined) return openDiff(false)
     if (d.prFile) return openDiff(false, pr.threads.find((t) => t.file === d.prFile).path)
     if (d.prTab) return setTab(d.prTab)
-    if (d.searchThreads !== undefined) {
-      searchOpen = true
-      paintThreads()
-      return $("[type=search]").focus()
+    if (d.pullCommit !== undefined && pr.incoming) {
+      pr.commits.push(pr.incoming)
+      pr.incoming = null
+      diff.render()
+      paint()
+      session.tool("branch", "Git", "git pull", pr.branch)
+      return feedback("Local checkout is up to date")
+    }
+    if (d.attachThread !== undefined || d.attachComment !== undefined) {
+      const comment = pr.conversation[Number(d.attachComment)]
+      const context = t
+        ? `${t.path}:${t.line}\n${t.hunk.map((l) => l.text).join("\n")}\n${t.comments.map((c) => `@${c.who}: ${c.body}`).join("\n")}`
+        : `@${comment.who}: ${comment.body}`
+      if (t) {
+        markSeen([t])
+        paint()
+      }
+      if (stage.classList.contains("review-expanded")) $("[data-expand-review]").click()
+      return session.attach(`#${pr.number} · ${pr.title}\n${context}`)
+    }
+    if (d.railToggle !== undefined) {
+      railShown = !railShown
+      return paintThreads()
+    }
+    if (d.toggleResolved !== undefined) {
+      showResolved = !showResolved
+      return paintThreads()
     }
     if (d.goChecks !== undefined) return setTab("checks")
     if (d.prCi !== undefined || d.fixCi !== undefined) return fixCI()
@@ -629,21 +868,48 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       return paint()
     }
     if (d.prRefresh !== undefined) return receive()
+    if (d.convoOpen !== undefined || d.convoFold !== undefined) {
+      pr.conversation[Number(d.convoOpen ?? d.convoFold)].open = d.convoOpen !== undefined
+      return paint()
+    }
+    if (d.convoRead !== undefined || d.convoUnread !== undefined) {
+      const comment = pr.conversation[Number(d.convoRead ?? d.convoUnread)]
+      setCommentRead(comment, d.convoRead !== undefined)
+      return paint()
+    }
+    if (d.markAll !== undefined) {
+      const marked = unreadComments()
+      const previous = marked.map((c) => ({ c, read: c.read, readRevision: c.readRevision }))
+      marked.forEach((c) => setCommentRead(c, true))
+      paint()
+      $(".review-feedback").innerHTML =
+        `Marked ${marked.length} comment${marked.length === 1 ? "" : "s"} read <button class="gbtn" data-undo-read>Undo</button>`
+      $("[data-undo-read]").onclick = () => {
+        for (const entry of previous) {
+          entry.c.read = entry.read
+          entry.c.readRevision = entry.readRevision
+        }
+        feedback("")
+        paint()
+      }
+      return
+    }
     if (d.prSeen !== undefined) {
       pr.threads.forEach((t) => t.comments.forEach((c) => (c.fresh = false)))
       return paint()
     }
     if (d.fold) {
-      const g = groups.get(d.fold)
-      g.collapsed = !g.collapsed
-      return paintThreads()
+      const thread = pr.threads.find((t) => t.id === Number(d.fold))
+      if (!thread.collapsed) markSeen([thread])
+      thread.collapsed = !thread.collapsed
+      return paint()
     }
     if (d.jump) return jumpToGroup(d.jump)
     if (d.collapse !== undefined) {
       setTab("threads")
-      const visible = [...groups.values()].filter((g) => !g.el.hidden)
-      const collapse = visible.some((g) => !g.collapsed)
-      visible.forEach((g) => (g.collapsed = collapse))
+      const visible = pr.threads.filter(matches)
+      const collapse = visible.some((t) => !t.collapsed)
+      visible.forEach((t) => (t.collapsed = collapse))
       return paintThreads()
     }
     if (d.expandReview !== undefined) {
@@ -651,11 +917,18 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       b.setAttribute("aria-pressed", String(expanded))
       b.setAttribute("aria-label", expanded ? "Collapse panel" : "Expand panel")
       b.dataset.tip = b.getAttribute("aria-label")
+      b.innerHTML = ic(expanded ? "collapse-h" : "expand-h")
       return
     }
-    if (d.copyBranch !== undefined || d.copyFile) {
-      const list = d.copyFile ? pr.threads.filter((t) => t.file === d.copyFile && matches(t)) : []
-      const text = list.length ? list[0].path + (list.length === 1 ? ":" + list[0].line : "") : pr.branch
+    if (d.openFile && !b.hidden) return feedback(`${d.tip}: ${d.openFile}`)
+    if (d.copyBranch !== undefined || d.copyThread || d.copyUrl !== undefined) {
+      const thread = d.copyThread && pr.threads.find((t) => t.id === Number(d.copyThread))
+      const text = thread
+        ? thread.path + (thread.outdated ? "" : ":" + thread.line)
+        : d.copyUrl !== undefined
+          ? pr.url
+          : pr.branch
+      b.closest("details")?.removeAttribute("open")
       try {
         await navigator.clipboard.writeText(text)
         feedback(`Copied ${text}`)
@@ -666,6 +939,7 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     }
     if (d.resolve) {
       const thread = pr.threads.find((thread) => thread.id === Number(d.resolve))
+      markSeen([thread])
       thread.done = !thread.done
       $(`[data-reply-form="${thread.id}"]`).hidden = true
       return paint()
@@ -676,6 +950,10 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       $$("[data-reply-form]").forEach((other) => (other.hidden = true))
       form.hidden = !opening
       if (opening) {
+        if (d.reply) {
+          markSeen([t])
+          paint()
+        }
         form.reset()
         form.querySelectorAll("[type=submit]").forEach((btn) => (btn.disabled = true))
         form.querySelector("textarea").focus({ preventScroll: true })
@@ -688,7 +966,10 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
     }
     if (d.prAsk || d.prFix) {
       const id = d.prAsk || d.prFix
-      return agent(id === "all" ? pr.threads.filter((t) => !t.done && matches(t)) : [t], !!d.prFix)
+      const threads = id === "all" ? pr.threads.filter((t) => !t.done && matches(t)) : [t]
+      markSeen(threads)
+      paint()
+      return agent(threads, !!d.prFix)
     }
     if (d.convoAsk !== undefined || d.convoFix !== undefined) {
       const comment = pr.conversation[Number(d.convoAsk ?? d.convoFix)]
@@ -696,22 +977,63 @@ window.mountPrReview = function ({ root, session, sample, ic, esc, selectId, pri
       return agent([target], d.convoFix !== undefined, comment)
     }
     if (d.approve !== undefined) {
-      $(".review-confirm").hidden = false
-      return $("[data-cancel-approve]").focus()
+      return desktopPreview.confirm(b, {
+        ...desktopPreview.approval(pr.number),
+        onConfirm() {
+          pr.reviewers.find((r) => r.login === pr.viewer).mark = "✓"
+          pr.review = "Approved"
+          paint()
+          feedback(`Approved #${pr.number} in the local demo`)
+        },
+      })
     }
-    if (d.confirmApprove !== undefined || d.cancelApprove !== undefined) {
-      $(".review-confirm").hidden = true
-      if (d.confirmApprove !== undefined) {
-        pr.reviewers.find((r) => r.login === pr.viewer).mark = "✓"
-        pr.review = "Approved"
+    if (d.requestChanges !== undefined) {
+      const dialog = desktopPreview.open(b, {
+        title: `Request changes on #${pr.number}`,
+        body: `<div class="wpr-review-editor"><p class="wpr-review-note">${esc(desktopText["pr.requestChangesDescription"])}</p><textarea class="wpr-review-input" rows="5" aria-label="Request changes" placeholder="What needs to change before this can be approved?" autofocus></textarea></div>`,
+        footer:
+          desktopPreview.button("Cancel", "ghost", "data-dialog-dismiss") +
+          desktopPreview.button("Request changes", "submit", "data-confirm disabled"),
+      })
+      const input = dialog.querySelector("textarea"),
+        submit = dialog.querySelector("[data-confirm]")
+      input.oninput = () => {
+        submit.disabled = !input.value.trim()
+      }
+      input.onkeydown = (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault()
+          submit.click()
+        }
+      }
+      submit.onclick = () => {
+        pr.reviewers.find((r) => r.login === pr.viewer).mark = "×"
+        pr.review = "Changes requested"
+        pr.conversation.push({ who: pr.viewer, body: input.value.trim(), role: pr.review })
+        dialog.close()
         paint()
-        feedback(`Approved #${pr.number} in the local demo`)
-      } else $("[data-approve]").focus()
+        feedback("Changes requested in the local demo")
+      }
+      return
+    }
+    if (d.logs !== undefined) {
+      const c = pr.checks[Number(d.logs)]
+      desktopPreview.open(b, {
+        title: "Sample check log",
+        description: `${c.name} · In Desktop, Logs opens the check in your browser.`,
+        body: `<pre class="wts-git-log">${esc(c.log || (c.pending ? "Queued" : `${c.passed ? "PASS" : "FAIL"}  ${c.name}`))}</pre>`,
+      })
     }
   })
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     scheduleRefresh()
   }).observe($('[data-view="pr"]'))
-  return { reset }
+  return {
+    reset,
+    open: (focus = true) => {
+      showPanel("pr", focus)
+      paint()
+    },
+  }
 }

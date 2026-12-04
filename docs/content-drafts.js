@@ -52,41 +52,11 @@ const editorialTopics = {
   git: {
     label: "Git in this worktree",
     example:
-      "main is three commits behind; fix/fx-rounding has one to push. That’s ↓3 on one folder and ↑1 on another. Click the count for the branch you mean. The chat that happens to be open doesn’t get a vote.",
+      "The C beside “Round sub-cent deltas” tells you the repo. In the worktree sidebar, the same chat sits under fix/fx-rounding, beside that checkout’s git counts.",
     steps: [
-      "Find the open chat on main.",
-      "Click ↑1 beside fix/fx-rounding.",
-      "Check main’s count. Those three incoming commits are still there.",
-    ],
-  },
-  progress: {
-    label: "What happens to a running pull",
-    example:
-      "git is still receiving objects when a different session asks a question. Close the progress window, answer the agent and let the pull finish. Closing the window was never a request to kill git.",
-    steps: [
-      "Click Pull ↓2 while the refunds agent is running.",
-      "Continue, then close the progress window.",
-      "Watch the count clear when git finishes in the background.",
-    ],
-  },
-  diff: {
-    label: "A move hiding in a deletion",
-    example:
-      "The refund calculation disappears at line 38. Follow the violet link to line 82: the cap, the subtraction and the return all made the trip together.",
-    steps: [
-      "Read the three removed lines in limits.ts.",
-      "Follow Moved to L82 to the matching addition.",
-      "Use Moved from L38 to jump back.",
-    ],
-  },
-  noise: {
-    label: "Leave the unrelated hunk out",
-    example:
-      "The cap fix and a rename share a file, but only one belongs in the commit. Stage the cap: one hunk enters the index, the other stays in the working tree.",
-    steps: [
-      "Stage the refund cap, leaving the rename alone.",
-      "Check the index count: one of two.",
-      "Use Undo to put that hunk back.",
+      "Find “Round sub-cent deltas” in the flat list.",
+      "Look for the rounding worktree on the Session status slide.",
+      "Read the branch and counts on its folder row.",
     ],
   },
   lines: {
@@ -94,15 +64,15 @@ const editorialTopics = {
     example:
       "“Why the fallback?” could mean three different returns. Select the one with merchant.refundCap, then ask. The agent gets the file and the selected code; nobody on GitHub gets a comment while you’re figuring it out.",
     steps: [
-      "Click a gutter number, or drag to include the next line.",
+      "Choose Ask about lines. Click a gutter number, or drag to include the next line.",
       "Choose Explain for a quick read, or Ask agent to phrase the question yourself.",
-      "Read the answer in the session beside the diff.",
+      "Read the quoted lines and answer in Session. Git changes takes you back to the patch.",
     ],
   },
   staging: {
     label: "What goes in this commit",
     example:
-      "The fix and a ‘while I’m here’ rename landed in the same file. Stage the fix by hunk. In Staged you should see the behavior change; in Unstaged you can have that conversation about naming later.",
+      "Two refund changes landed in the same file. Stage just the cap hunk. Staged shows that change; Unstaged keeps the remaining-balance calculation.",
     steps: [
       "Hover a changed line to find the hunk action.",
       "Stage the hunk and look for the Undo confirmation.",
@@ -122,21 +92,31 @@ const editorialTopics = {
   checkout: {
     label: "Put a review on its own branch",
     example:
-      "You’ve been asked to review #481 while your half-written fix is still in another checkout. Leave the fix there. Run Review PR from a clean folder and you get the requested branch, its commits and a fresh session to read them in.",
+      "You’ve been asked to review #1131 with three local edits on main. Pick a review worktree or create one. Your edits stay where they are; the PR opens beside its commits in the review session.",
     steps: [
-      "Right-click a clean folder and choose Review PR.",
-      "Pick the PR by title, number or URL.",
-      "Check its commits in Changes with the review threads alongside.",
+      "Paste the sample link into Sessions → PRs and choose Review #1131.",
+      "Pick the clean review worktree or New worktree.",
+      "Read the PR first. Click its line counts to inspect the commits.",
     ],
   },
   reviewPath: {
     label: "Keep the draft through a refresh",
     example:
-      "You’re halfway through answering the expiry question on cache.ts:18 when the reviewer adds a failing test. The new comment gets a badge; your unsent words are still in the box.",
+      "You’re halfway through answering the merchant-cap question on #481 when a follow-up arrives. The new comment gets a badge; your unsent words are still in the box.",
     steps: [
-      "Edit the unsent reply on cache.ts:18.",
-      "Receive a follow-up. Check that your words survived.",
+      "Choose Review threads and start a reply on limits.ts:42.",
+      "Refresh the review. Check that your words survived.",
       "Mark it seen. The thread stays open.",
+    ],
+  },
+  mergeReady: {
+    label: "Merge an approved change",
+    example:
+      "The receipt-ID fix has two passing checks and an approval. Inspect the one-line diff in #482, then choose how it lands on main.",
+    steps: [
+      "Choose Ready to merge and click the line count on #482.",
+      "Return to the PR tab and open Merge.",
+      "Choose a merge method and confirm. The local worktree stays on fix/receipt-id.",
     ],
   },
   ci: {
@@ -145,18 +125,18 @@ const editorialTopics = {
       "The types check and the bundle builds. The expiry test still fails. Fix CI gives the agent the failing check to investigate on the PR’s branch.",
     steps: [
       "Find tests / flag expiry under Checks.",
-      "Expand Passed checks (2) to see what succeeded.",
+      "Choose Show 2 passed checks to see what succeeded.",
       "Follow Fix CI from the failed job into the session.",
     ],
   },
   requestedPR: {
     label: "Take the requested review",
     example:
-      "web-app is clean and on main. Opening #1131 from Review requested checks out feat/flag-cache there, then opens a review session with the PR and Changes together.",
+      "web-app is on main with local edits. Find #1131 in the Review PR popup and choose web-app-pr. The review opens on feat/flag-cache and main keeps its edits.",
     steps: [
       "Read the starting branch in web-app.",
-      "Open #1131 under Review requested.",
-      "Check the branch in the title bar when the session opens.",
+      "Open Review PR in web-app and select #1131.",
+      "Choose a clean worktree. Check the folder and branch in the title bar.",
     ],
   },
   reviewCommits: {
@@ -179,6 +159,36 @@ const editorialTopics = {
       "Compare the assertion with the log on the new commit.",
     ],
   },
+  verdict: {
+    label: "Review the new push",
+    example:
+      "You marked both files viewed. The author fixed cache.ts after that. Pull the commit: the test stays viewed, and cache.ts tells you it changed.",
+    steps: [
+      "In #1131, open the line counts and mark cache.ts viewed.",
+      "Simulate a push, switch to #1131 and pull.",
+      "Read the changed file before approving or requesting changes.",
+    ],
+  },
+  authorReview: {
+    label: "Answer a requested change",
+    example:
+      "All three jobs passed on #481. The reviewer still wants to know why every merchant gets the same cap. Ask the agent, then decide whether the thread needs a reply or a patch.",
+    steps: [
+      "Find the reason for the red PR dot.",
+      "Compare Ask, Fix and replying yourself.",
+      "Read the merge options after approval.",
+    ],
+  },
+  ticketPatch: {
+    label: "Follow a ticket to its patch",
+    example:
+      "The ticket says a refund over the cap should fail. The agent made the comparison before currency conversion. Ask about that line before committing it.",
+    steps: [
+      "Find the worktree for the ticket.",
+      "Read the selected refund lines in Changes.",
+      "Stage the fix, then ask the agent to open the PR.",
+    ],
+  },
   search: {
     label: "Find the chat by the bit you remember",
     example:
@@ -199,34 +209,13 @@ const editorialTopics = {
       "Use All when you need an idle session as well.",
     ],
   },
-  drafts: {
-    label: "Use the empty session you have",
-    example: "Refund tests is open. Hit + and the highlight moves to the empty draft; the count stays at two.",
-    steps: ["Open Refund tests.", "Hit + on checkout-api.", "Hit + again. Still two sessions."],
-  },
-  hidden: {
-    label: "Keep the checkout, lose the row",
-    example:
-      "Hide release-2.4. Its directory stays put, but Loom now checks git in just one worktree. Show brings the second folder and its checks back.",
-    steps: ["Find release-2.4 under Worktrees.", "Click Hide folder.", "Click Show to bring it back."],
-  },
-  fork: {
-    label: "Branch the conversation at a prompt",
-    example:
-      "The investigation was useful; the rewrite went sideways. Fork at “Patch the handler.” Only the earlier exchange comes along, with the selected prompt ready to edit instead of already sent.",
-    steps: [
-      "Pick the second prompt and fork here.",
-      "Read the one earlier exchange and edit the unsent draft.",
-      "Go back to the source. All three original prompts are still there.",
-    ],
-  },
   prompt: {
     label: "Change what the agent is asked to do",
     example:
       "You want a reproduction before a patch. Rewrite the Fix CI instruction. Loom fills in the branch and attaches the failed check even if your prompt never mentions a test.",
     steps: [
       "Edit the sample Fix CI instruction.",
-      "Include {{count}} or {{branch}} and read the expanded preview.",
+      "Include {{count}} or {{branch}} and save the prompt.",
       "Remove the placeholders. The failed check is still attached.",
     ],
   },
@@ -262,7 +251,7 @@ const editorialTopics = {
   },
 }
 
-// The first angle’s short version lives on the website or slide itself.
+// A missing short version uses the block's original heading and lead.
 const editorialBlocks = {
   intro: [
     {
@@ -311,6 +300,10 @@ const editorialBlocks = {
   sidebar: [
     {
       topic: "branches",
+      statement: [
+        "C is doing a lot of work here.",
+        "Every checkout of checkout-api gets the same C in the flat list. On the Loom side, “Partial refunds” sits under feat/partial-refunds. That’s the checkout with five changed files.",
+      ],
       question: [
         "Refunds as in main, or refunds as in the PR?",
         "Open the worktree above the chat. The branch label and PR icon answer that one before the agent has to.",
@@ -355,6 +348,10 @@ const editorialBlocks = {
   settings: [
     {
       topic: "prompt",
+      statement: [
+        "Your repo, your Fix CI prompt.",
+        "Ask for a failing test first. The branch name fills itself in; the check still goes with the request.",
+      ],
       question: [
         "What does Fix CI actually send?",
         "Edit its instruction and read the preview. The failing job goes with it either way.",
@@ -442,8 +439,8 @@ const editorialBlocks = {
     {
       topic: "staging",
       statement: [
-        "The fix and the rename can have separate commits.",
-        "Stage the useful hunk now. That ‘while I’m here’ refactor can stay in the working tree until you’ve decided what to call it.",
+        "The cap and the balance can have separate commits.",
+        "Choose Stage file by file. Stage the merchant-cap hunk in limits.ts and leave the remaining-balance calculation in the working tree.",
       ],
       question: [
         "Do you actually want the whole file in this commit?",
@@ -487,11 +484,11 @@ const editorialBlocks = {
       topic: "checkout",
       statement: [
         "Leave your half-finished patch where it is.",
-        "Run Review PR from a clean worktree. Loom checks out the requested PR there and opens its commits and threads in a new session.",
+        "Run Review PR and pick a worktree. The review starts on the PR; its commits are in the next tab.",
       ],
       question: [
         "Where can I check out #481 without disturbing this mess?",
-        "Pick a clean folder and choose Review PR. A dirty one is refused, as is a branch that already lives in another worktree.",
+        "Pick another worktree or create one. If the branch already has a worktree, Loom offers that one first, even with local edits.",
       ],
       mechanics: [
         "gh pr checkout, with somewhere to read the result.",
@@ -510,6 +507,10 @@ const editorialBlocks = {
   keyboard: [
     {
       topic: "search",
+      statement: [
+        "Type the bit you remember.",
+        "Open Sessions, type “rounding,” press Enter. A session title, branch name or PR number will do.",
+      ],
       question: [
         "Was ‘rounding’ the chat name or the branch?",
         "Type it anyway. Sessions looks at the title, folder and branch. Enter opens the first match.",
@@ -549,40 +550,6 @@ const editorialBlocks = {
         "Compare All with Active.",
         "Focus the pop-up and switch tabs. The old idle chats drop out. Arrow to a waiting row and press Enter.",
       ],
-    },
-  ],
-  details: [
-    {
-      topic: "fork",
-      question: [
-        "Was the investigation good but the next prompt wrong?",
-        "Fork at that prompt. Its text is yours to edit before sending.",
-      ],
-      mechanics: [
-        "History stops before the chosen message.",
-        "Earlier exchanges go into the fork. The chosen prompt goes into its composer.",
-      ],
-      note: ["Keep the diagnosis. Skip the detour.", "The original chat keeps going in its own tab."],
-      demo: ["Fork at “Patch the handler.”", "Change the draft, then go back and check the source."],
-    },
-    {
-      topic: "drafts",
-      statement: ["One untitled session is plenty.", "Press + twice. Count the drafts."],
-      question: ["Didn’t I already open an empty chat?", "Hit +. The empty row lights up."],
-      mechanics: ["An unused session satisfies +.", "Same worktree, same draft, no extra row."],
-      note: ["The spare still works.", "Leave Untitled session empty. + will find it again."],
-      demo: ["Start in Refund tests.", "Click + and watch which chat opens."],
-    },
-    {
-      topic: "hidden",
-      statement: ["The backport can sit this week out.", "Hide release-2.4. Show puts it back."],
-      question: ["Off the screen or off the disk?", "Hide folder only changes what Loom lists and checks."],
-      mechanics: [
-        "Hidden folders skip the git checks, too.",
-        "Restore the folder in Settings › Loom › Hidden folders.",
-      ],
-      note: ["Keep the directory your shell is sitting in.", "Park its sidebar row until the next backport."],
-      demo: ["Park one folder, then get it back.", "Try Hide folder, then Show."],
     },
   ],
   install: [
@@ -640,10 +607,7 @@ const editorialBlocks = {
         "One origin.|Two worktrees.",
         "The sessions inherit their checkout’s folder in the sidebar. Follow the refunds one through to its PR.",
       ],
-      note: [
-        "It was the other|refund chat.",
-        "The title got us close. The branch name would have saved the round trip.",
-      ],
+      note: ["Start with a prompt.|Finish with a reviewed change.", ""],
       demo: [
         "Pick a chat.|Follow its branch.",
         "Keep “Partial refunds” in mind. We’ll find it in the flat list and again under its worktree.",
@@ -692,10 +656,7 @@ const editorialBlocks = {
     },
     {
       topic: "git",
-      statement: [
-        "Somewhere in here is an unpushed commit.",
-        "The flat rows list conversations. None of them says which checkout is ahead.",
-      ],
+      statement: ["Somewhere in here is an unpushed commit.", ""],
       question: [
         "Which checkout is behind its upstream?",
         "There isn’t enough git information in a project initial to tell. First you’d have to find the branch.",
@@ -711,50 +672,6 @@ const editorialBlocks = {
       demo: [
         "Find something you could safely push.",
         "Read the list. Which branch, how many outgoing commits, and from which worktree? Hold those questions for the next slide.",
-      ],
-    },
-  ],
-  "tour-folders": [
-    {
-      topic: "branches",
-      question: [
-        "Which folder gets you to PR #481?",
-        "Find the refund chat in the right-hand tree and look one row up at its branch.",
-      ],
-      mechanics: [
-        "Same session data, grouped by worktree.",
-        "The branch and git counts belong to the folder. The conversations that ran there sit underneath.",
-      ],
-      note: [
-        "You can stop putting branch names in chat titles.",
-        "The containing folder already says feat/partial-refunds.",
-      ],
-      demo: [
-        "Fold refunds. Leave rounding open.",
-        "Watch which rows disappear. The folders follow checkouts, not the first word of a chat title.",
-      ],
-    },
-    {
-      topic: "pins",
-      statement: [
-        "The checklist gets a permanent row.",
-        "Global pins sit above the worktrees. The pinned refund spec stays inside its own folder.",
-      ],
-      question: [
-        "Do you need this on every branch?",
-        "Use Pin globally for the shared checklist. An ordinary Pin will do for a branch-specific spec.",
-      ],
-      mechanics: [
-        "Two pin scopes, no new session.",
-        "One changes the row’s place in its folder; the other gives it a spot above all the folders.",
-      ],
-      note: [
-        "A release checklist doesn’t care which branch is open.",
-        "That’s a good candidate for the global Pinned section.",
-      ],
-      demo: [
-        "Right-click the session you keep looking for.",
-        "Pin it, then compare its position with the global release checklist at the top.",
       ],
     },
   ],
@@ -802,50 +719,6 @@ const editorialBlocks = {
       ],
     },
   ],
-  "tour-git": [
-    {
-      topic: "git",
-      question: [
-        "If I click ↑ here, which branch goes up?",
-        "The one under that folder. Your currently open session doesn’t set the working directory for the push.",
-      ],
-      mechanics: [
-        "↓ is git pull. ↑ is git push.",
-        "Both run in the selected worktree with your git config. ✱ opens its changes instead.",
-      ],
-      note: [
-        "Check the branch before clicking the arrow.",
-        "It’s right beside the count, which is a convenient place for a last look.",
-      ],
-      demo: [
-        "Read one folder as a git command.",
-        "Take its directory, its branch and the arrow you’d click. You now know where the command will run.",
-      ],
-    },
-    {
-      topic: "progress",
-      statement: [
-        "The window can go. The pull can finish.",
-        "Dismiss progress and use another session while git runs in the background.",
-      ],
-      question: [
-        "Does closing this cancel the pull?",
-        "No. Close the progress window when you want the screen space back.",
-      ],
-      mechanics: [
-        "One git operation per folder.",
-        "The in-flight pull keeps its place even after its progress window closes.",
-      ],
-      note: [
-        "Receiving objects isn’t much of a spectator sport.",
-        "Leave git to it and switch to the session that asked for permission.",
-      ],
-      demo: [
-        "Check the progress card’s subtitle.",
-        "It names the checkout and branch. That operation stays there when you leave the window.",
-      ],
-    },
-  ],
   "tour-settings": [
     {
       topic: "prompt",
@@ -855,13 +728,13 @@ const editorialBlocks = {
       ],
       mechanics: [
         "Template in, concrete branch out.",
-        "Watch {{branch}} turn into feat/flag-cache below the instruction.",
+        "Loom fills in {{branch}} when it sends the instruction to the session.",
       ],
       note: [
         "Your repo’s definition of ‘fix’ goes here.",
         "Ask for a failing test first. The evidence stays attached.",
       ],
-      demo: ["Make Fix CI ask for a diagnosis.", "Edit the sample, read its expanded text, then reset it."],
+      demo: ["Make Fix CI ask for a diagnosis.", "Edit the prompt under Agent prompts, save it, then reset it."],
     },
     {
       topic: "layout",
@@ -869,10 +742,7 @@ const editorialBlocks = {
         "Sort by “I was just there.”",
         "Switch to most recent first. The folder name stays on each session row.",
       ],
-      question: [
-        "Where did the branch grouping go?",
-        "Switch to most recent first. The worktree is still named at the end of each row.",
-      ],
+      question: ["Make it your own.", ""],
       mechanics: [
         "Change the grouping, keep the sessions.",
         "Folders collect chats by checkout. Flat mode sorts those same chats by recent activity.",
@@ -910,38 +780,6 @@ const editorialBlocks = {
       ],
     },
   ],
-  "tour-diffs": [
-    {
-      topic: "diff",
-      question: [
-        "Where did the refund calculation go?",
-        "Take the link at line 38. The added block has the same three lines.",
-      ],
-      mechanics: [
-        "One block, two line ranges.",
-        "Loom pairs the removed and added runs within the file. The jump works in both directions.",
-      ],
-      note: [
-        "Red plus green can mean ‘moved.’",
-        "No need to review the same calculation twice. Check the destination.",
-      ],
-      demo: ["Jump from L38 to L82.", "Read the signs and line numbers, then take the return trip."],
-    },
-    {
-      topic: "noise",
-      statement: [
-        "Let the rename miss this commit.",
-        "Stage just the refund cap. Both edits live in limits.ts; only one belongs in the index.",
-      ],
-      question: ["Do both hunks fit the subject line?", "Stage the fix and leave the naming conversation for later."],
-      mechanics: [
-        "Half-staged is a perfectly good file state.",
-        "The index can hold one hunk while the working tree keeps both edits.",
-      ],
-      note: ["“And also” is usually another commit.", "You can leave the tidy-up in the working tree."],
-      demo: ["Give just the cap a turn in Staged.", "Read the counter, then Undo the last hunk action."],
-    },
-  ],
   "tour-lines": [
     {
       topic: "lines",
@@ -954,10 +792,7 @@ const editorialBlocks = {
         "Ask agent passes the selected code to this chat. Comment on PR, when available, posts to GitHub instead.",
       ],
       note: ["Save yourself one clipboard round trip.", "Explain already knows which file and lines you selected."],
-      demo: [
-        "Put lines 16–17 in the question.",
-        "Drag across their numbers, choose Ask agent and ask what happens on a retry.",
-      ],
+      demo: ["Your new favorite diff viewer.", ""],
     },
     {
       topic: "staging",
@@ -985,14 +820,14 @@ const editorialBlocks = {
       topic: "reviewPath",
       question: [
         "What if a reply lands mid-sentence?",
-        "Type in the draft, then receive a follow-up. Your sentence stays put.",
+        "In Review threads, start a reply on #481 and refresh the review. Your sentence stays put.",
       ],
       mechanics: [
         "New and resolved are different flags.",
-        "Mark seen clears the new marker. It doesn’t resolve the thread or send the draft.",
+        "Mark threads seen clears the new marker. It doesn’t resolve the thread or send the draft.",
       ],
       note: ["You don’t have to race the next poll.", "Finish your sentence while the reviewer adds theirs."],
-      demo: ["Leave a reply half written.", "Receive the follow-up on cache.ts:18, then mark it seen."],
+      demo: ["Leave a reply half written.", "Refresh the thread on limits.ts:42, then mark the follow-up seen."],
     },
     {
       topic: "ci",
@@ -1017,14 +852,26 @@ const editorialBlocks = {
         "Find tsc and bundle. Fold them back up; the expiry failure hasn’t gone anywhere.",
       ],
     },
-  ],
-  "tour-pr": [
+    {
+      topic: "mergeReady",
+      statement: [
+        "The reviewer approved. What ships?",
+        "Choose Ready to merge and inspect the receipt-ID change on #482 before merging.",
+      ],
+      question: ["What’s going into main?", "Click +1 −1 on #482 to check the receipt-ID change before merging."],
+      mechanics: [
+        "Approval and checks clear the merge.",
+        "Open Merge to choose the method, edit the commit title, or delete the remote branch.",
+      ],
+      note: ["The checkout stays put.", "Merging updates the PR on GitHub. The local worktree keeps its branch."],
+      demo: [
+        "Ship the receipt-ID fix.",
+        "Choose Ready to merge, inspect the diff, and confirm the merge. Replay brings the approved PR back.",
+      ],
+    },
     {
       topic: "threads",
-      question: [
-        "Could the reviewer be right about DEFAULT_CAP?",
-        "Ask the agent to read the thread before asking it to change the implementation.",
-      ],
+      question: ["From checkout to merge.", ""],
       mechanics: [
         "Ask reads. Fix asks for a patch.",
         "The default Fix instruction also asks for checks, a push, a reply and a resolution. Pick deliberately.",
@@ -1054,20 +901,19 @@ const editorialBlocks = {
       ],
       note: [
         "The dirty checkout can keep its afternoon.",
-        "Start the review from a clean folder. Loom won’t move a branch out of an occupied worktree.",
+        "Pick a clean worktree or create one. If the branch already has a worktree, open the review there.",
       ],
       demo: [
         "Match the branch to the PR number.",
         "Click the +/− count on #481. Pick a commit, then switch back to the thread.",
       ],
     },
-  ],
-  "tour-checkout": [
     {
       topic: "requestedPR",
+      statement: ["You’re on main. The review isn’t.", "Choose Check out a PR and pick a clean worktree for #1131."],
       question: [
         "Is #1131 checked out anywhere?",
-        "Start with Review requested. The row says where the branch lives, or that it still needs a checkout.",
+        "Open Review PR in web-app and select #1131. The worktree picker shows the branch and local edits in each folder.",
       ],
       mechanics: [
         "main → feat/flag-cache",
@@ -1077,10 +923,7 @@ const editorialBlocks = {
         "The PR number is a perfectly good starting point.",
         "You don’t have to remember the branch name. Watch it turn up in the title bar after checkout.",
       ],
-      demo: [
-        "Pick the request marked “Not checked out.”",
-        "Open #1131, switch to its PR panel, then Ask about the cache hit.",
-      ],
+      demo: ["Find #1131 in the popup.", "Choose a clean worktree, then Ask about the cache hit in the PR panel."],
     },
     {
       topic: "reviewCommits",
@@ -1093,7 +936,7 @@ const editorialBlocks = {
         "Pick Cache flag reads. The test file belongs to the other commit.",
       ],
       mechanics: [
-        "The review starts in Commits.",
+        "The commits are one tab over.",
         "Changes compares the checked-out PR with its base. All commits shows both files; a single commit narrows the patch.",
       ],
       note: [
@@ -1102,28 +945,7 @@ const editorialBlocks = {
       ],
       demo: [
         "Read just the test commit.",
-        "Choose Cover a cache hit in Changes. Back on #1131, View Changes brings both commits back.",
-      ],
-    },
-  ],
-  "tour-ci": [
-    {
-      topic: "ci",
-      question: [
-        "The bundle built. Why is CI red?",
-        "Open Logs on the expiry job. A cached true came back where the test expected false.",
-      ],
-      mechanics: [
-        "The failed job goes with the prompt.",
-        "Fix CI gives the agent the branch and failing check. Follow the log read, patch and test run in the session.",
-      ],
-      note: [
-        "A stale boolean still typechecks.",
-        "The interesting evidence is in the expiry job. The two passing checks can stay folded.",
-      ],
-      demo: [
-        "Read the assertion before clicking Fix CI.",
-        "Watch the session check its branch, then look for the new run in Checks.",
+        "Choose Cover a cache hit in Changes. Back on #1131, click the line count to bring both commits back.",
       ],
     },
     {
@@ -1150,6 +972,114 @@ const editorialBlocks = {
       ],
     },
   ],
+  "tour-review-flow": [
+    {
+      topic: "verdict",
+      question: [
+        "Which file changed since I looked?",
+        "Pull the expiry fix in #1131. The test you already read can stay folded.",
+      ],
+      mechanics: [
+        "Review against the PR head.",
+        "A new push disables line comments on the old patch. Pull before posting.",
+      ],
+      note: ["Viewed means that version of the file.", "A new push can put cache.ts back on your reading list."],
+      demo: [
+        "Review the expiry fix.",
+        "Try the sample link, pick a worktree and mark cache.ts viewed. Simulate the push and pull it.",
+      ],
+    },
+    {
+      topic: "checkout",
+      statement: [
+        "One link, one worktree.",
+        "Open #1131 in a worktree that can take the review. Your edits on main stay put.",
+      ],
+      question: ["Which checkout gets the review?", "Use the worktree picker to see where the branch can go."],
+      mechanics: ["The PR opens first.", "Git changes opens in the next tab with the commits against the PR base."],
+      note: [
+        "A review doesn’t need your stash.",
+        "A clean review worktree keeps the half-written patch out of the way.",
+      ],
+      demo: [
+        "Start with the link from chat.",
+        "Try the sample link and press Enter. Pick a worktree, then read Description.",
+      ],
+    },
+  ],
+  "tour-author-flow": [
+    {
+      topic: "authorReview",
+      question: [
+        "Green checks. Why the red dot?",
+        "A reviewer requested changes. Open the thread about the merchant cap.",
+      ],
+      mechanics: [
+        "A reply and a resolution are separate.",
+        "Reply keeps the thread open. Reply & resolve sends your answer and closes the thread.",
+      ],
+      note: [
+        "A passing test didn’t read the contract.",
+        "Ask whether the cap belongs to the merchant before changing the fallback.",
+      ],
+      demo: [
+        "Follow the cap thread to a decision.",
+        "Read the reviewer’s question, compare Ask with Fix, then inspect the merge step.",
+      ],
+    },
+    {
+      topic: "threads",
+      statement: [
+        "Read the cap thread beside its code.",
+        "Check which limit the branch actually returns before replying.",
+      ],
+      question: ["Does every merchant get the same cap?", "Open #481, read limits.ts, then ask for a second opinion."],
+      mechanics: [
+        "Attach keeps it in the draft.",
+        "Quote the thread into the session and add your own question before sending.",
+      ],
+      note: ["Resolve the threads. Land your PR.", ""],
+      demo: [
+        "Try the thread on #481.",
+        "Click the counts, inspect limits.ts, then return to the thread for Ask or Fix.",
+      ],
+    },
+  ],
+  "tour-ticket-flow": [
+    {
+      topic: "ticketPatch",
+      question: [
+        "Did the patch implement the ticket?",
+        "Read the cap comparison and ask which currency the amount is in.",
+      ],
+      mechanics: [
+        "The ticket and its patch share a session.",
+        "The agent reads the tracker through its connected tools. Loom shows the worktree, diff and PR.",
+      ],
+      note: [
+        "The debug print can stay out of this commit.",
+        "Stage the refund fix and leave the unrelated hunk behind.",
+      ],
+      demo: [
+        "Follow the refund from ticket to PR.",
+        "Trace the worktree, the selected lines and the commit before the agent opens a draft PR.",
+      ],
+    },
+    {
+      topic: "lines",
+      statement: [
+        "Check the line that implements the ticket.",
+        "Ask the agent about the comparison before accepting the patch.",
+      ],
+      question: ["Which return did you mean?", "Select its line number. The path and code travel with the question."],
+      mechanics: [
+        "Explain goes to the session.",
+        "The selected lines are the context. Reading the answer doesn’t post a PR comment.",
+      ],
+      note: ["A line number beats ‘that bit’.", "Read the agent’s explanation next to the code it’s explaining."],
+      demo: ["Try a question on the diff.", "Open the live diff and select a gutter number. Choose Explain."],
+    },
+  ],
   "tour-keys": [
     {
       topic: "search",
@@ -1161,10 +1091,7 @@ const editorialBlocks = {
         "Typing selects the first match.",
         "Enter opens it. Down then Enter opens the next one if the first ‘refund’ wasn’t yours.",
       ],
-      note: [
-        "Leave the mouse where it is.",
-        "A fragment of a branch name works just as well as a fragment of the chat title.",
-      ],
+      note: ["Leave the mouse where it is.", ""],
       demo: [
         "Type rounding in the pop-up.",
         "Look at the highlighted row before pressing Enter. That’s the session you’ll open.",
@@ -1194,78 +1121,6 @@ const editorialBlocks = {
       ],
     },
   ],
-  "tour-details": [
-    {
-      topic: "fork",
-      question: ["Can you take another run at just that prompt?", "Fork there. The earlier conversation comes along."],
-      mechanics: [
-        "Before the prompt, not after it.",
-        "The selected message starts as editable composer text in the fork.",
-      ],
-      note: [
-        "The first attempt can keep its history.",
-        "Take the useful part into a new session and try a different instruction.",
-      ],
-      demo: ["Compare the second and third fork points.", "Look at the history above the unsent draft in each fork."],
-    },
-    {
-      topic: "drafts",
-      statement: ["There’s an empty one we can use.", "Hit + on checkout-api. Still just two sessions."],
-      question: ["Did + really need to make another Session?", "Watch the two rows when you press it."],
-      mechanics: ["Reuse is scoped to the worktree.", "+ looks for a spare in this folder."],
-      note: ["A blank composer is still good tomorrow.", "One click puts you back in it."],
-      demo: ["Count the empty chats.", "Try + twice in checkout-api."],
-    },
-    {
-      topic: "hidden",
-      statement: ["Keep the release checkout offstage.", "Hide it now. Show it when the backport lands."],
-      question: ["Where did release-2.4 go?", "Into Hidden folders. Its files haven’t moved."],
-      mechanics: ["Hide is a Loom setting.", "Show reverses it under Settings › Loom › Hidden folders."],
-      note: ["A quiet release branch doesn’t need a permanent row.", "No fresh clone needed when it comes back."],
-      demo: ["Put a worktree away for a minute.", "Watch the release row disappear, then click Show."],
-    },
-  ],
-  "tour-install": [
-    {
-      topic: "setup",
-      question: [
-        "What replaces /absolute/path here?",
-        "The path to the repo you just cloned and ran bun install in. Use your checkout, not the sample string.",
-      ],
-      mechanics: [
-        "The desktop bundle ships in the repo.",
-        "Install dependencies and register the folder in plugins. A separate compile step isn’t part of this install.",
-      ],
-      note: ["Leave Desktop open for this bit.", "It picks up the config change without a restart."],
-      demo: [
-        "Read the two snippets left to right.",
-        "First make the checkout usable; then tell OpenCode where it lives.",
-      ],
-    },
-    {
-      topic: "needs",
-      statement: [
-        "git is required. gh is for review.",
-        "A local worktree doesn’t need a GitHub login to have a branch or a diff.",
-      ],
-      question: [
-        "Will the sidebar work before gh auth login?",
-        "Yes. Use Desktop’s local server and git. Sign in with gh when you want GitHub pull requests.",
-      ],
-      mechanics: [
-        "Two CLIs, two jobs.",
-        "git supplies local branch state. gh talks to github.com for the PR tab and panel.",
-      ],
-      note: [
-        "Your first test can be entirely about local code.",
-        "Open a changed file from ✱. Leave the GitHub integration for your next review.",
-      ],
-      demo: [
-        "Check which half you need.",
-        "For worktrees, check git is on PATH. For review threads, check that gh is signed in as well.",
-      ],
-    },
-  ],
   "tour-close": [
     {
       topic: "firstRun",
@@ -1286,28 +1141,23 @@ const editorialBlocks = {
         "Use the worktree you left half-finished. That’s enough to try the sidebar on real code.",
       ],
     },
-    {
-      topic: "setup",
-      statement: [
-        "One local plugin.|Your usual repo.",
-        "The install steps have the clone command and the config entry. Your existing sessions are already in Desktop.",
-      ],
-      question: [
-        "Got a checkout|to try it on?",
-        "Head back to Installation. Clone Loom, install its dependencies and register its folder.",
-      ],
-      mechanics: [
-        "A folder path|in plugins.",
-        "Desktop loads the built bundle from that checkout. The install slide has the exact config shape.",
-      ],
-      note: [
-        "You can keep|this session open.",
-        "Loom loads without restarting Desktop. Go back to the two install snippets when you’re ready.",
-      ],
-      demo: [
-        "Take the two snippets|back to your editor.",
-        "Use Installation for the clone command and config entry, then open Sessions to check the result.",
-      ],
-    },
   ],
+}
+
+const publishedEditorialChoices = {
+  sidebar: { topic: "pins", copy: "demo", format: "original" },
+  settings: { topic: "layout", copy: "mechanics", format: "original" },
+  keyboard: { topic: "search", copy: "demo", format: "original" },
+  "tour-open": { topic: "branches", copy: "note", format: "original" },
+  "tour-flat": { topic: "git", copy: "statement", format: "original" },
+  "tour-settings": { topic: "layout", copy: "question", format: "original" },
+  "tour-lines": { topic: "lines", copy: "demo", format: "original" },
+  "tour-pr-tools": { topic: "threads", copy: "question", format: "original" },
+  "tour-author-flow": { topic: "threads", copy: "note", format: "original" },
+  "tour-keys": { topic: "search", copy: "note", format: "original" },
+}
+
+function editorialDraft(id, { topic, copy, format }) {
+  const angle = editorialBlocks[id].find((item) => item.topic === topic)
+  return { ...editorialTopics[topic], copy: angle[copy] || null, format }
 }

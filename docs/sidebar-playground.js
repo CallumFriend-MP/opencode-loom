@@ -174,7 +174,9 @@
       const rows = visible.filter((s) => s.pin !== "global")
       if (rows.length || (!scoped(pane) && matchesFolder(folder))) folders += folderBlock(pane, folder, rows)
     }
-    const pinned = pins ? `<div class="pinned"><h4>Pinned</h4>${pins}</div>` : ""
+    const pinned = pins
+      ? `<div class="pinned" role="group" aria-label="Pinned">${has(pane, "pinned-case") ? "<h4>Pinned</h4>" : ""}${pins}</div>`
+      : ""
     tree.innerHTML =
       pinned + folders ||
       `<div class="no-results">${scoped(pane) ? "No waiting sessions match." : "No matches."}<button data-action="clear">Clear ${state.query ? "search" : "filter"}</button></div>`

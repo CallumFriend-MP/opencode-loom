@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 224">
+  <defs>
+    <pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r=".65" fill="#42463e" />
+    </pattern>
+    <path id="copper" d="M-8 72H68C160 72 160 178 253 178S369 57 467 57H516" />
+    <path id="upper" d="M-8 118H58C153 118 177 43 249 43S372 124 452 124H516" />
+    <path id="lower" d="M-8 166H72C140 166 164 107 242 107S354 183 449 183H516" />
+  </defs>
+  <rect width="530" height="224" fill="#191d16" />
+  <rect width="530" height="224" fill="url(#dots)" />
+  <g fill="none" stroke-width="1.25">
+    <g stroke="#ffb089">
+      <use href="#copper" stroke="#191d16" stroke-width="36" />
+      <use href="#copper" y="-15.6" />
+      <use href="#copper" y="-13" />
+      <use href="#copper" y="-10.4" />
+      <use href="#copper" y="-7.8" />
+      <use href="#copper" y="-5.2" />
+      <use href="#copper" y="-2.6" />
+      <use href="#copper" />
+      <use href="#copper" y="2.6" />
+      <use href="#copper" y="5.2" />
+      <use href="#copper" y="7.8" />
+      <use href="#copper" y="10.4" />
+      <use href="#copper" y="13" />
+      <use href="#copper" y="15.6" />
+    </g>
+    <g stroke="#77826b">
+      <use href="#upper" stroke="#191d16" stroke-width="36" />
+      <use href="#upper" y="-15.6" />
+      <use href="#upper" y="-13" />
+      <use href="#upper" y="-10.4" />
+      <use href="#upper" y="-7.8" />
+      <use href="#upper" y="-5.2" />
+      <use href="#upper" y="-2.6" />
+      <use href="#upper" />
+      <use href="#upper" y="2.6" />
+      <use href="#upper" y="5.2" />
+      <use href="#upper" y="7.8" />
+      <use href="#upper" y="10.4" />
+      <use href="#upper" y="13" />
+      <use href="#upper" y="15.6" />
+      <use href="#lower" stroke="#191d16" stroke-width="36" />
+      <use href="#lower" y="-15.6" />
+      <use href="#lower" y="-13" />
+      <use href="#lower" y="-10.4" />
+      <use href="#lower" y="-7.8" />
+      <use href="#lower" y="-5.2" />
+      <use href="#lower" y="-2.6" />
+      <use href="#lower" />
+      <use href="#lower" y="2.6" />
+      <use href="#lower" y="5.2" />
+      <use href="#lower" y="7.8" />
+      <use href="#lower" y="10.4" />
+      <use href="#lower" y="13" />
+      <use href="#lower" y="15.6" />
+    </g>
+  </g>
+  <circle cx="516" cy="57" r="4" fill="#ffb089" />
+  <circle cx="516" cy="124" r="4" fill="#77826b" />
+  <circle cx="516" cy="183" r="4" fill="#77826b" />
+</svg>
