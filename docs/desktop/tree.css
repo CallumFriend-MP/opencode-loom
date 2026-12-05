@@ -353,6 +353,17 @@
   padding: 12px 44px 6px 6px;
 }
 
+.wts-tablist {
+  display: flex;
+  gap: 4px;
+}
+
+.wts-tab-visibility {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .wts-tab {
   display: flex;
   align-items: center;
@@ -3272,7 +3283,6 @@
   box-shadow: inset 2px 0 0 var(--wcp-check-blue, #3b6fd1);
 }
 
-/* The pop-up's keyboard shortcuts, in the tooltip of a keyboard button at the end of the tab row. */
 .wts-tabs-end {
   display: flex;
   align-items: center;
