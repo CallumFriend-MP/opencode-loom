@@ -4551,7 +4551,9 @@
             <p>
               For large projects, we recommend enabling Git’s file watcher and untracked-file cache so
               <code>git status</code> can skip unchanged files and directories. With the watcher enabled, Loom checks
-              folder status every 10 seconds instead of 60.
+              folder status every 10 seconds instead of 60. Stages, discards, commits, pulls, pushes, branch switches,
+              fetches and agent steps that edit files recheck just the folders they touched, so those counts update
+              right away either way.
             </p>
             <p>Run these commands once in the main checkout of each project you use with Loom:</p>
             <div class="code">

@@ -81,24 +81,28 @@ const WHOLE_CONVERSATION = "whole-conversation"
 const GIT_DEBOUNCE_MS = 1_000
 const GIT_REFRESH_MS = 10_000
 const GIT_FULL_REFRESH_MS = 60_000
-const GIT_EVENTS = ["session.step.ended", "session.idle", "session.shell.ended", "vcs.branch.updated"] as const
 const DIALOG_TABS = ["all", "active", "new", "prs"] as const
 type DialogTab = (typeof DIALOG_TABS)[number]
 
-const REFRESH_EVENTS = [
+// Events that add, remove or move sessions in the list.
+const SESSION_LIST_EVENTS = [
   "session.created",
   "session.deleted",
   "session.archived",
   "session.unarchived",
-  "session.renamed",
   "session.moved",
   "session.forked",
+] as const
+// One collator for every sort; localeCompare with options builds a new one per comparison.
+const FOLDER_NAMES = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
+const PROJECT_EVENTS = ["project.updated", "worktree.updated"] as const
+// Events that change one listed session in place.
+const SESSION_ROW_EVENTS = [
+  "session.renamed",
   "session.execution.started",
   "session.idle",
   "session.viewed",
   "session.execution.succeeded",
-  "project.updated",
-  "worktree.updated",
 ] as const
 
 type SessionRow = {
@@ -423,6 +427,7 @@ const formatElapsed = (ms: number) => {
   return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`
 }
 
+const RELATIVE_TIME_TICK_MS = 15_000
 const relativeTime = (time: number, now: number) => {
   const minutes = Math.round((now - time) / 60_000)
   if (minutes < 1) return "now"
@@ -1520,8 +1525,13 @@ export default Plugin.define({
     const [prQuery, setPrQuery] = createSignal("")
 
     type ProjectInfo = Awaited<ReturnType<OpenCodeClient["project"]["list"]>>[number]
-    const listProjects = async (client: OpenCodeClient) =>
-      (await client.project.list()).filter((project) => project.id !== "global" && !project.time.archived)
+    // Every project the server knows, including the ones the sidebar leaves out, so their sessions don't look new.
+    let knownProjectIds: Set<string> | undefined
+    const listProjects = async (client: OpenCodeClient) => {
+      const list = await client.project.list()
+      knownProjectIds = new Set(list.map((project) => project.id))
+      return list.filter((project) => project.id !== "global" && !project.time.archived)
+    }
     const projectRow = (project: ProjectInfo, directories: string[] = []): ProjectRow => ({
       id: project.id,
       name: project.name || basename(project.canonical),
@@ -1541,15 +1551,36 @@ export default Plugin.define({
         }),
       )
 
+    type SessionInfo = Awaited<ReturnType<OpenCodeClient["session"]["get"]>>
+    const sessionRow = (info: SessionInfo): SessionRow => ({
+      id: info.id,
+      title: info.title || ctx.t("untitled"),
+      projectID: info.projectID,
+      directory: info.location.directory,
+      // time.updated also moves on renames, reads and moves, so it doesn't say when the session last worked.
+      updated: Math.max(info.time.busy ?? 0, info.time.idle ?? 0) || info.time.created,
+      idle: info.time.idle,
+      viewed: info.time.viewed,
+      busy: info.time.busy,
+      empty: !info.title && info.time.idle === undefined && info.time.busy === undefined,
+      model: info.model ? { providerID: info.model.providerID, modelID: info.model.id } : undefined,
+    })
+
+    // Full loads and single-row reloads overlap, so each row keeps whichever read started last; a full load that
+    // started before a row's reload would otherwise bring back the row from before the change.
+    let rowSeq = 0
+    const rowShownSeq = new Map<string, number>()
     let generation = 0
-    const load = async () => {
+    /** Reloads the session list; `withProjects` also reloads projects and each one's worktree list. */
+    const load = async (withProjects: boolean) => {
       const ref = server()
       if (!ref) return
       const current = ++generation
+      const seq = ++rowSeq
       try {
-        const projectList = listProjects(ref.client)
-        const projectRows = projectList.then((list) => withWorktrees(ref.client, list))
-        projectRows.catch(() => undefined)
+        const projectList = withProjects ? listProjects(ref.client) : undefined
+        const projectRows = projectList?.then((list) => withWorktrees(ref.client, list))
+        projectRows?.catch(() => undefined)
         // With nothing drawn yet, the first page shows at once, with folders from the project list; worktrees and
         // older pages follow.
         let drawFirstPage = sessions() === undefined
@@ -1568,55 +1599,92 @@ export default Plugin.define({
           )
           for (const info of page.data) {
             if (info.parentID || info.time.archived) continue
-            rows.push({
-              id: info.id,
-              title: info.title || ctx.t("untitled"),
-              projectID: info.projectID,
-              directory: info.location.directory,
-              // time.updated also moves on renames, reads and moves, so it doesn't say when the session last worked.
-              updated: Math.max(info.time.busy ?? 0, info.time.idle ?? 0) || info.time.created,
-              idle: info.time.idle,
-              viewed: info.time.viewed,
-              busy: info.time.busy,
-              empty: !info.title && info.time.idle === undefined && info.time.busy === undefined,
-              model: info.model ? { providerID: info.model.providerID, modelID: info.model.id } : undefined,
-            })
+            rows.push(sessionRow(info))
           }
           cursor = page.cursor.next ?? undefined
           if (drawFirstPage) {
             drawFirstPage = false
             const list = await projectList
             if (current !== generation) return
-            setProjects(list.map((project) => projectRow(project)))
+            if (list) setProjects(list.map((project) => projectRow(project)))
             setSessions([...rows])
             setError(undefined)
           }
         } while (cursor && rows.length < MAX_SESSIONS)
         const loadedProjects = await projectRows
         if (current !== generation) return
-        setProjects(loadedProjects)
-        setSessions(rows)
+        if (loadedProjects) setProjects(loadedProjects)
+        const shown = sessionsById()
+        setSessions(
+          rows.map((row) => {
+            if ((rowShownSeq.get(row.id) ?? 0) > seq) return shown.get(row.id) ?? row
+            rowShownSeq.set(row.id, seq)
+            return row
+          }),
+        )
         setSessionsLive(true)
         setError(undefined)
         saveSnapshot()
+        // A session in a project not listed yet means the projects changed without word of it.
+        const known = knownProjectIds
+        if (!withProjects && known && rows.some((row) => !known.has(row.projectID))) scheduleLoad(true)
       } catch (cause) {
         if (current === generation) setError(cause)
       }
     }
 
     let timer: ReturnType<typeof setTimeout> | undefined
-    const scheduleLoad = () => {
+    let pendingProjects = false
+    const scheduleLoad = (withProjects: boolean) => {
+      pendingProjects ||= withProjects
       clearTimeout(timer)
-      timer = setTimeout(() => void load(), REFRESH_DEBOUNCE_MS)
+      timer = setTimeout(() => {
+        const projects = pendingProjects
+        pendingProjects = false
+        void load(projects)
+      }, REFRESH_DEBOUNCE_MS)
     }
     onCleanup(() => clearTimeout(timer))
+
+    // Runs starting and ending, reads and renames change one listed row, so only that row is read again.
+    const pendingRows = new Set<string>()
+    let rowTimer: ReturnType<typeof setTimeout> | undefined
+    const reloadRows = async () => {
+      const ref = server()
+      const ids = [...pendingRows]
+      pendingRows.clear()
+      if (!ref) return
+      await Promise.all(
+        ids.map(async (id) => {
+          const seq = ++rowSeq
+          const info = await ref.client.session.get({ sessionID: id }).catch(() => undefined)
+          if (!info || disposed || (rowShownSeq.get(id) ?? 0) > seq) return
+          if (info.parentID || info.time.archived) return scheduleLoad(false)
+          rowShownSeq.set(id, seq)
+          const row = sessionRow(info)
+          setSessions((rows) => rows?.map((item) => (item.id === id ? row : item)))
+        }),
+      )
+      saveSnapshot()
+    }
+    const scheduleRow = (id: string) => {
+      // Sessions not listed are subagents, archived or not loaded yet; the events that list them reload the list.
+      if (!sessionsById().has(id)) return
+      pendingRows.add(id)
+      clearTimeout(rowTimer)
+      rowTimer = setTimeout(() => void reloadRows(), REFRESH_DEBOUNCE_MS)
+    }
+    onCleanup(() => clearTimeout(rowTimer))
 
     createKeyed(
       () => server()?.data,
       (data) => {
-        void load()
+        void load(true)
         void data.project.sync()
-        for (const type of REFRESH_EVENTS) onCleanup(data.on(type, scheduleLoad))
+        for (const type of SESSION_LIST_EVENTS) onCleanup(data.on(type, () => scheduleLoad(false)))
+        for (const type of PROJECT_EVENTS) onCleanup(data.on(type, () => scheduleLoad(true)))
+        for (const type of SESSION_ROW_EVENTS)
+          onCleanup(data.on(type, (event: { data: { sessionID: string } }) => scheduleRow(event.data.sessionID)))
       },
     )
 
@@ -1648,6 +1716,27 @@ export default Plugin.define({
     let gitFirstRunning = false
     let gitRetry = 0
     let gitTimer: ReturnType<typeof setTimeout> | undefined
+    // Checks overlap (a single folder's after a git action, a slow full one), so each folder keeps the result of the
+    // check that started last; one that started earlier would bring back the state from before the action.
+    let gitSeq = 0
+    const gitShownSeq = new Map<string, number>()
+    const applyGit = (seq: number, directories: string[], states: GitState[], full: boolean) => {
+      const previous = gitStates()
+      const fresh = new Map(states.map((state) => [state.directory, state]))
+      const next: Record<string, GitState> = full ? {} : { ...previous }
+      for (const directory of directories) {
+        gitChecked.add(directory)
+        const state = fresh.get(directory)
+        if ((gitShownSeq.get(directory) ?? 0) > seq) {
+          if (previous[directory]) next[directory] = previous[directory]
+        } else if (state) {
+          gitShownSeq.set(directory, seq)
+          next[directory] = state
+        }
+      }
+      setGitStates(next)
+      saveSnapshot()
+    }
     const loadGit = async (full: boolean) => {
       const ref = server()
       const known = gitStates()
@@ -1656,16 +1745,14 @@ export default Plugin.define({
         : gitDirectories().filter((directory) => known[directory]?.watched ?? !gitChecked.has(directory))
       if (!ref || directories.length === 0) return
       const current = full ? ++gitGeneration : gitGeneration
+      const seq = ++gitSeq
       if (full) lastFullGit = Date.now()
       const first = full && !gitLoaded
       if (first) gitFirstRunning = true
       try {
         const { states } = (await ref.client.rpc(Loom).gitState({ directories })) as { states: GitState[] }
         if (current !== gitGeneration) return
-        for (const directory of directories) gitChecked.add(directory)
-        const fresh = Object.fromEntries(states.map((state) => [state.directory, state]))
-        setGitStates((previous) => (full ? fresh : { ...previous, ...fresh }))
-        saveSnapshot()
+        applyGit(seq, directories, states, full)
         if (full) gitLoaded = true
       } catch {
         if (disposed || !first || gitLoaded || current !== gitGeneration) return
@@ -1681,6 +1768,41 @@ export default Plugin.define({
       if (gitLoaded || gitFirstRunning || gitCached) gitTimer = setTimeout(() => void loadGit(true), GIT_DEBOUNCE_MS)
       else void loadGit(true)
     }
+    // A folder's status can take seconds in a large repo, so a burst of actions on it runs one check at a time plus a
+    // single follow-up that starts after the last of them.
+    const gitRefreshing = new Set<string>()
+    const gitRefreshAgain = new Set<string>()
+    /** Rechecks just these folders, right away, after a git action changed them. */
+    const refreshGitFor = async (directories: string[]) => {
+      const ref = server()
+      if (!ref || disposed) return
+      const visible = new Set(gitDirectories())
+      const wanted: string[] = []
+      for (const directory of new Set(directories)) {
+        if (!visible.has(directory)) continue
+        if (gitRefreshing.has(directory)) gitRefreshAgain.add(directory)
+        else wanted.push(directory)
+      }
+      if (wanted.length === 0) return
+      for (const directory of wanted) gitRefreshing.add(directory)
+      const seq = ++gitSeq
+      try {
+        const { states } = (await ref.client.rpc(Loom).gitState({ directories: wanted })) as { states: GitState[] }
+        applyGit(seq, wanted, states, false)
+      } catch {
+        // The periodic check catches up.
+      } finally {
+        for (const directory of wanted) gitRefreshing.delete(directory)
+        const again = wanted.filter((directory) => gitRefreshAgain.delete(directory))
+        if (again.length > 0) void refreshGitFor(again)
+      }
+    }
+    // Remote refs are shared by a repository's worktrees, so a pull or fetch can move all of their counts.
+    const withSiblingWorktrees = (directories: string[]) =>
+      directories.flatMap(
+        (directory) =>
+          projects().find((project) => project.directories.includes(directory))?.directories ?? [directory],
+      )
     const gitInterval = setInterval(() => {
       if (document.hidden) return
       if (Date.now() - lastFullGit >= GIT_FULL_REFRESH_MS) scheduleGit()
@@ -1701,7 +1823,7 @@ export default Plugin.define({
         const { fetched } = (await ref.client.rpc(Loom).gitFetch({ directories, periodMs: minutes * 60_000 })) as {
           fetched: string[]
         }
-        if (fetched.length > 0) scheduleGit()
+        if (fetched.length > 0) void refreshGitFor(withSiblingWorktrees(fetched))
       } catch {
         // The server part may still be loading; the next tick retries.
       }
@@ -1727,9 +1849,39 @@ export default Plugin.define({
       () => server()?.data,
       (data) => {
         if (!gitLoaded && !gitFirstRunning) scheduleGit()
-        for (const type of GIT_EVENTS) onCleanup(data.on(type, scheduleGit))
+        // Session activity rechecks just the session's folder; a folder not listed yet waits for the full check.
+        const sessionChanged = (sessionID: string) => {
+          const directory = sessionsById().get(sessionID)?.directory
+          if (directory) void refreshGitFor([directory])
+          else scheduleGit()
+        }
+        onCleanup(
+          data.on("session.step.ended", (event) => {
+            // A step that reports its touched files and touched none (a plain reply) can't have moved the counts.
+            if (event.data.files?.length === 0) return
+            sessionChanged(event.data.sessionID)
+          }),
+        )
+        onCleanup(data.on("session.shell.ended", (event) => sessionChanged(event.data.sessionID)))
+        // The end of a run catches anything a step didn't report.
+        onCleanup(data.on("session.idle", (event) => sessionChanged(event.data.sessionID)))
+        onCleanup(
+          data.on("vcs.branch.updated", (event) => {
+            const directory = event.location?.directory
+            if (directory) void refreshGitFor([directory])
+            else scheduleGit()
+          }),
+        )
       },
     )
+    // Git actions from any window report their folder.
+    createEffect(() => {
+      const ref = server()
+      if (!ref) return
+      onCleanup(
+        ref.client.rpc(Loom).events.on("changed", (event) => void refreshGitFor([event.data.directory as string])),
+      )
+    })
 
     // The plugin's own git check reports the branch together with the counts, so prefer it and fall back to
     // OpenCode's tracking until the first check returns or for folders it cannot read.
@@ -1914,11 +2066,14 @@ export default Plugin.define({
       const rows = sessions()
       if (!rows) return undefined
       const groups = new Map<string, ProjectGroup>()
+      const worktrees = new Map<string, WorktreeGroup>()
       const worktreeOf = (project: ProjectGroup, directory: string) => {
-        let worktree = project.worktrees.find((item) => item.directory === directory)
+        const key = `${project.id}\n${directory}`
+        let worktree = worktrees.get(key)
         if (!worktree) {
           worktree = { directory, updated: 0, sessions: [] }
           project.worktrees.push(worktree)
+          worktrees.set(key, worktree)
         }
         return worktree
       }
@@ -2118,6 +2273,10 @@ export default Plugin.define({
     const [now, setNow] = createSignal(Date.now())
     const clock = setInterval(() => setNow(Date.now()), 1_000)
     onCleanup(() => clearInterval(clock))
+    // Relative times only change by the minute, so the rows showing them needn't re-render every second.
+    const [labelNow, setLabelNow] = createSignal(Date.now())
+    const labelClock = setInterval(() => setLabelNow(Date.now()), RELATIVE_TIME_TICK_MS)
+    onCleanup(() => clearInterval(labelClock))
     const elapsed = (session: SessionRow) => {
       const run = runs[session.id]
       return run ? formatElapsed(Math.max(0, now() - run.start)) : undefined
@@ -2144,7 +2303,7 @@ export default Plugin.define({
       setMarked(session.id, false)
       const ref = server()
       if (ref && serverUnread(session) && session.idle !== undefined) {
-        void ref.client.session.view({ sessionID: session.id, idle: session.idle }).then(scheduleLoad)
+        void ref.client.session.view({ sessionID: session.id, idle: session.idle }).then(() => scheduleRow(session.id))
       }
     }
 
@@ -2157,7 +2316,7 @@ export default Plugin.define({
       if (!title || title === session.title || !ref) return
       try {
         await ref.client.session.update({ sessionID: session.id, title })
-        scheduleLoad()
+        scheduleRow(session.id)
       } catch {
         ctx.toast.show({ variant: "error", title: ctx.t("rename.failed") })
       }
@@ -2208,7 +2367,7 @@ export default Plugin.define({
         })
         ctx.tabs.open({ server: SERVER, id: forked.id }, { focus: true })
         if (prompt) whenRouted(forked.id, () => ctx.screen.current()?.composer.setText(prompt))
-        scheduleLoad()
+        scheduleLoad(false)
       } catch {
         ctx.toast.show({ variant: "error", title: ctx.t("fork.failed") })
       } finally {
@@ -2217,7 +2376,9 @@ export default Plugin.define({
     }
 
     const setArchived = (sessionID: string, archived: boolean) =>
-      server()?.client.session.update({ sessionID, archived }).then(scheduleLoad)
+      server()
+        ?.client.session.update({ sessionID, archived })
+        .then(() => scheduleLoad(false))
 
     // Session order within a folder as the sidebar lists it: locally pinned first, then newest first.
     const folderOrder = (directory: string) => {
@@ -2535,7 +2696,10 @@ export default Plugin.define({
         .then((done) => {
           unsubscribe()
           setResult(done)
-          scheduleGit()
+          // Pulls, pushes and switches report their own folder through the server's change event.
+          if (input.action === "pull")
+            void refreshGitFor(withSiblingWorktrees([input.directory]).filter((item) => item !== input.directory))
+          else if (input.action === "review") void refreshGitFor([input.directory])
           const summary = summarize(done)
           if (done.ok) {
             scheduleBranchPrs(true)
@@ -2777,7 +2941,7 @@ export default Plugin.define({
           from: source,
           name: `pr-${pr.number}`,
         })
-        scheduleLoad()
+        scheduleLoad(true)
         return created.directory as string
       } catch (cause) {
         ctx.toast.show({
@@ -3291,7 +3455,7 @@ export default Plugin.define({
           expandDirectory(directory)
         }
         ctx.tabs.open({ server: SERVER, id: created.id }, { focus: true })
-        scheduleLoad()
+        scheduleLoad(false)
         return created.id
       } catch {
         ctx.toast.show({ variant: "error", title: ctx.t("newSession.failed") })
@@ -3391,7 +3555,7 @@ export default Plugin.define({
       prompt,
       commitInstructions: () => customPrompt("changes.commitDraftPrompt"),
       switchBranch: (directory) => void switchBranch(directory),
-      changed: () => scheduleGit(),
+      changed: (directory) => void refreshGitFor([directory]),
       // A push moves the PR's head on GitHub; re-reading it soon keeps PR line comments available.
       pushed: () => scheduleBranchPrs(true),
       pullRequest: (directory) => {
@@ -3558,7 +3722,7 @@ export default Plugin.define({
                 fallback={
                   <Show when={props.folder || !search.sidebar || ctx.stores.activityTime.value.shown}>
                     <span class="wts-muted">
-                      {props.folder ? basename(row().directory) : relativeTime(row().updated, now())}
+                      {props.folder ? basename(row().directory) : relativeTime(row().updated, labelNow())}
                     </span>
                   </Show>
                 }
@@ -3868,10 +4032,7 @@ export default Plugin.define({
         .sort(
           (a, b) =>
             (recent ? b.worktree.updated - a.worktree.updated : 0) ||
-            basename(a.worktree.directory).localeCompare(basename(b.worktree.directory), undefined, {
-              numeric: true,
-              sensitivity: "base",
-            }) ||
+            FOLDER_NAMES.compare(basename(a.worktree.directory), basename(b.worktree.directory)) ||
             a.worktree.directory.localeCompare(b.worktree.directory),
         )
     }
@@ -3917,7 +4078,6 @@ export default Plugin.define({
       }
     }
     const sidebarSearch = makeSearch(query, setQuery, true)
-    const dialogSearch = makeSearch(dialogQuery, setDialogQuery, false)
     const SearchContext = createContext(sidebarSearch)
 
     // A list's empty, loading or error message with the actions that get past it; centered in the pop-up.
@@ -4617,7 +4777,7 @@ export default Plugin.define({
               >
                 <EmptyState
                   actions={
-                    <ui.Button size="small" variant="ghost" onClick={() => void load()}>
+                    <ui.Button size="small" variant="ghost" onClick={() => void load(true)}>
                       {ctx.t("retry")}
                     </ui.Button>
                   }
@@ -5146,10 +5306,7 @@ export default Plugin.define({
         .sort(
           (a, b) =>
             (latest.get(b) ?? 0) - (latest.get(a) ?? 0) ||
-            basename(a).localeCompare(basename(b), undefined, {
-              numeric: true,
-              sensitivity: "base",
-            }) ||
+            FOLDER_NAMES.compare(basename(a), basename(b)) ||
             a.localeCompare(b),
         )
     })
@@ -5290,12 +5447,12 @@ export default Plugin.define({
                       title={
                         activity()
                           ? ctx.plural("dialog.folderSessions", activity()!.count, {
-                              time: relativeTime(activity()!.latest, now()),
+                              time: relativeTime(activity()!.latest, labelNow()),
                             })
                           : ctx.t("dialog.noSessionsYet")
                       }
                     >
-                      {activity() ? `${activity()!.count} · ${relativeTime(activity()!.latest, now())}` : "—"}
+                      {activity() ? `${activity()!.count} · ${relativeTime(activity()!.latest, labelNow())}` : "—"}
                     </span>
                     <ui.Icon name="plus" size="small" class="wts-new-plus" />
                   </button>
@@ -5701,7 +5858,7 @@ export default Plugin.define({
       const updated = () => {
         const at = prsLoadedAt()
         if (!at) return ""
-        const time = relativeTime(at, now())
+        const time = relativeTime(at, labelNow())
         return time === "now" ? ctx.t("prs.updatedNow") : ctx.t("prs.updated", { time })
       }
       const checks = (pr: PullRequest): JSX.Element =>
@@ -6082,6 +6239,8 @@ export default Plugin.define({
       const ghWorks = prs()?.status === "ok" || (prs() === undefined && !branchPrsDisabled)
       if (ghWorks && gitDirectories().length > 0 && Date.now() - prsLoadedAt() > PRS_REFRESH_MS) void loadPrs()
       dialog = ctx.dialogs.open((handle) => {
+        // Built per opening, so the pop-up's grouped list isn't kept current while it's closed.
+        const dialogSearch = makeSearch(dialogQuery, setDialogQuery, false)
         let usedKeyboard = false
         let visibilityDialog: { close(): void } | undefined
         const openTabVisibility = () => {
@@ -7161,7 +7320,7 @@ export default Plugin.define({
       id: "refresh",
       title: ctx.t("command.refresh"),
       group: ctx.t("title"),
-      run: () => void load(),
+      run: () => void load(true),
     }))
   },
 })

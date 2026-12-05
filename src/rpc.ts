@@ -1063,7 +1063,8 @@ export const Loom = Rpc.define({
     },
   },
   events: {
-    // Sent after a stage, unstage or revert, so every window showing that folder refreshes.
+    // Sent after a stage, unstage, revert, commit, pull, push or branch switch, so every window showing that folder
+    // refreshes.
     changed: {
       schema: {
         type: "object",

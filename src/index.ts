@@ -441,6 +441,7 @@ export default Plugin.define({
       gitPull: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
         const result = await run(directory, runID, ["pull", "--progress"])
+        void registration.events.emit("changed", { directory })
         if (result.ok) await resumeFetching(directory, true)
         return result
       },
@@ -448,6 +449,7 @@ export default Plugin.define({
       gitPush: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
         const result = await run(directory, runID, ["push", "--progress"])
+        void registration.events.emit("changed", { directory })
         if (result.ok) await resumeFetching(directory, false)
         return result
       },
@@ -576,13 +578,18 @@ export default Plugin.define({
           branch: string
           remote: boolean
         }
-        if (!remote) return run(directory, runID, ["switch", branch])
-        // A remote branch switches to its local counterpart, creating a tracking branch the first time.
-        const local = branch.slice(branch.indexOf("/") + 1)
-        const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
-        return exists === undefined
-          ? run(directory, runID, ["switch", "--track", branch])
-          : run(directory, runID, ["switch", local])
+        const switched = async () => {
+          if (!remote) return run(directory, runID, ["switch", branch])
+          // A remote branch switches to its local counterpart, creating a tracking branch the first time.
+          const local = branch.slice(branch.indexOf("/") + 1)
+          const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
+          return exists === undefined
+            ? run(directory, runID, ["switch", "--track", branch])
+            : run(directory, runID, ["switch", local])
+        }
+        const result = await switched()
+        void registration.events.emit("changed", { directory })
+        return result
       },
 
       githubFolderRepos: async (input) => {

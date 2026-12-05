@@ -651,8 +651,8 @@ function Checkbox(props: {
 export type ChangesPanelDeps = {
   rpc: () => Rpc | undefined
   switchBranch: (directory: string) => void
-  /** Refreshes the sidebar's git numbers after a change. */
-  changed: () => void
+  /** Rechecks the sidebar's git numbers for a folder. Stages, reverts and commits report themselves. */
+  changed: (directory: string) => void
   icons: {
     expand: IconName
     collapse: IconName
@@ -957,7 +957,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           updateCommitMsg("")
           await load()
           void loadCommits()
-          deps.changed()
           if (res.pushed) deps.pushed?.()
         }
         if (res.ok) {
@@ -1875,7 +1874,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       } finally {
         setBusy(false)
         await load()
-        deps.changed()
       }
     }
 
@@ -2174,7 +2172,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       void load()
       void loadCommits()
       void loadViewed(true)
-      deps.changed()
+      deps.changed(props.directory)
     }
 
     const composer = () => ctx.screen.current()?.composer
@@ -2314,7 +2312,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       } finally {
         setBusy(false)
         await load()
-        deps.changed()
       }
       if (ok && target !== "discard" && toastTitle) {
         ctx.toast.show({
