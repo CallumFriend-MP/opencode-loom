@@ -30,7 +30,7 @@ The [sidebar playground](https://koskokos2.github.io/opencode-loom/sidebar-playg
 - **Activity at a glance.** A line under the sidebar's search shows what the pop-up's Active tab knows: sessions waiting for you, running and unread (one mark each, with the same icons as the rows), plus your folders' open PRs with their readiness dots. When it doesn't fit, running sessions fold into a count first, then unread, then PRs; waiting sessions always keep a mark each. With three or fewer sessions in a state, each mark is its own button that opens that session; with more, they join into one group, and clicking it lists just those sessions in the sidebar (click it again, or **Show all**, to go back). Turn it off with **Show activity strip** in settings.
 - **Filter the list.** The funnel at the right of the sidebar's search opens a filter like the one in Git changes. **Hide idle sessions** keeps only sessions that are waiting for you, running, unread, pinned, or active more recently than **Idle after** (now, 1 or 3 days, or 1, 2 or 3 weeks). Choosing any **Idle after** option also turns on **Hide idle sessions**. The activity strip stays the same whatever the filter. **Hide idle folders** hides folders with no sessions, uncommitted changes, commits to push or open PR; a merged PR or commits to pull alone still count as idle, and while idle sessions are hidden, only the sessions still shown count. Typing a search looks through idle sessions and folders too. A dot on the funnel means a filter is on; **Reset** clears it. These choices are remembered. Clicking a strip group of four or more lists just that state until you press **Show all**.
 - **See the PR at a glance.** A PR icon appears before the branch: grey for a draft, green when open, purple once merged. On an open PR, a small corner dot shows how close it is to merging: green when approved and mergeable, red for requested changes, failing checks or conflicts, amber while checks run. Hover for the full summary (review, checks, merge state) and click to open that pull request beside the session. It refreshes every 30 seconds while OpenCode is focused, and shows in the pop-up's All and New tabs too.
-- **Git from the folder menu.** Right-click a folder for **Changes**, **Review PR**, **Pull**, **Push**, **Switch branch** and **Hide folder**. **Switch branch** lists the folder's base branch first, marked **Base branch**, unless it's already checked out: in a worktree, the branch it was created on; elsewhere, its PR's target or the repo's default branch. Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes. When a pull fails, for example because local changes are in the way, **Fix in new session** opens a session in that folder and sends git's output to the agent to finish the pull without losing your work.
+- **Git from the folder menu.** Right-click a folder for **Changes**, **Review PR**, **Reveal in Finder** (File Explorer on Windows, File Manager on Linux), **Pull**, **Push**, **Switch branch** and **Hide folder**. **Switch branch** lists the folder's base branch first, marked **Base branch**, unless it's already checked out: in a worktree, the branch it was created on; elsewhere, its PR's target or the repo's default branch. Close the progress window and git keeps running in the background. git never waits for a password, and each action stops after five minutes. When a pull fails, for example because local changes are in the way, **Fix in new session** opens a session in that folder and sends git's output to the agent to finish the pull without losing your work.
 
 Right-click a session for **Mark as unread**, **Rename**, **Fork**, **Changes**, **Pin**, **Pin globally** and **Archive**.
 
@@ -115,7 +115,7 @@ Click the **eye** beside the keyboard icon or press <kbd>F6</kbd> to choose whic
 
 In the pop-up: <kbd>⇥</kbd> or <kbd>←</kbd> <kbd>→</kbd> cycle through visible tabs (on the PRs tab, <kbd>←</kbd> <kbd>→</kbd> first switch between **Mine** and **Review requested**, and <kbd>⇧↵</kbd> or <kbd>⌥↵</kbd> opens a PR without checking it out), <kbd>⌘1</kbd>–<kbd>⌘4</kbd> jump to **All**, **Active**, **New** or **PRs** when visible, <kbd>↑</kbd> <kbd>↓</kbd> move (the pointer moves the same highlight), <kbd>Home</kbd> <kbd>End</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> jump, <kbd>↵</kbd> opens, <kbd>⌘.</kbd> or <kbd>⇧F10</kbd> opens the highlighted row's menu, <kbd>⌘F</kbd> searches and <kbd>esc</kbd> clears the search, then goes back or closes. <kbd>⌘W</kbd> closes the pop-up straight away. Every list starts with its first row highlighted and typing moves the highlight to the first match, so <kbd>↵</kbd> in the search always opens something; <kbd>Space</kbd> opens the highlighted row only after you've moved to it with the arrows or pointer and the search is empty. In the sidebar, <kbd>↵</kbd> in the search opens the first match. A one-line footer shows the main shortcuts until you've used the keyboard in the pop-up a few times; the keyboard button's tooltip lists them all.
 
-**Model aliases** name the setups you use, such as _Review_ or _Coding_, each with a model and a reasoning level. With **After creating a session** set to **Pick a model alias**, a new session starts by asking which one to use. Tick **Don't ask again** under the list to keep using that choice. The + in the left sidebar and the pop-up each remember their own choice, so ticking it in one still asks in the other. To be asked again, use **Ask again** next to the remembered model in settings.
+**Model aliases** name the setups you use, such as _Review_ or _Coding_, each with a model and a reasoning level. By default, **After creating a session** is set to **Pick a model alias**. The **+** in the sidebar and the pop-up's **New** tab ask which alias to use once you've added one. With no aliases, the session opens directly. Tick **Don't ask again** under the list to keep using that choice. The sidebar and the pop-up remember their choices separately. To be asked again, use **Ask again** next to the remembered model in settings.
 
 ## Details
 
@@ -123,7 +123,7 @@ In the pop-up: <kbd>⇥</kbd> or <kbd>←</kbd> <kbd>→</kbd> cycle through vis
 - **Fork from any prompt.** The new session keeps the history before that prompt and puts its text back in the message box.
 - **Archive with Undo.** Archiving the open session takes you back to the one you had open before, even when you archive with OpenCode's own shortcut.
 - **Hide folders you don't use.** A hidden folder leaves the tree and the git checks. Bring it back from **Settings › Loom**.
-- **Open in your editor.** Pick an app under **Settings › Loom › Open folder in** (such as Cursor, VS Code, Zed, a terminal or Finder) to add **Open in `<App>`** to each folder's right-click menu, plus a matching button in the Git changes toolbar. Editors and the file manager also get a button on each file header in Git changes and the PR panel's threads, which opens or selects that file.
+- **Open in your editor.** Pick an app under **Settings › Loom › Open folder in** (such as Cursor, VS Code, Zed, a terminal or Finder) to add **Open in `<App>`** to each folder's right-click menu (with Finder picked, the menu's **Reveal in Finder** covers it), plus a matching button in the Git changes toolbar. Editors and the file manager also get a button on each file header in Git changes and the PR panel's threads, which opens or selects that file.
 - **Long names stay readable.** Long folder and branch names are shortened in the middle. Hover a cut-off name and it scrolls to show the rest.
 - **Counts that stay current.** Each repo is fetched every three minutes while OpenCode is focused, the way VS Code's autofetch works. Worktrees of a repo share one fetch. Loom never pulls, pushes or prunes on its own.
 - **Never blocks your git.** Status is read without taking git's lock.
@@ -133,12 +133,10 @@ In the pop-up: <kbd>⇥</kbd> or <kbd>←</kbd> <kbd>→</kbd> cycle through vis
 
 The [website’s Install section](https://koskokos2.github.io/opencode-loom/#install) includes the setup snippets and requirements. The closing slide pairs its headline with a short guide to reviewing a PR. Beneath the headline, **Installation** opens setup and **Back to website** opens the introduction.
 
-1. Clone the repo and install its dependencies:
+1. Clone the repo. The built plugin is checked in, so there's nothing to install or build:
 
    ```sh
    git clone https://github.com/koskokos2/opencode-loom.git
-   cd opencode-loom
-   bun install
    ```
 
 2. Add the folder to `~/.config/opencode/opencode.jsonc`:
@@ -176,6 +174,7 @@ Then run `git status` once in each worktree to initialize the watcher and cache.
 
 ## Development
 
+- Run `bun install` before working on the plugin. Using it doesn't need Bun or any installed dependencies.
 - The built desktop part, `dist/gui-experimental.cjs`, is committed. Run `bun run build` after changing the plugin and commit the rebuilt file with the change, or `bun run dev` to rebuild on every save.
 - The plugin's internal id is still `opencode-worktree-sidebar`, its original name. OpenCode stores pins, unread marks and settings under that id, so changing it would reset them. It also appears in the RPC routes, such as `/api/rpc/opencode-worktree-sidebar/<method>`.
 - `bunfig.toml` limits installs to package versions at least a week old, for networks whose npm registry rejects very recent ones.

@@ -222,9 +222,9 @@ const editorialTopics = {
   setup: {
     label: "Load the local checkout",
     example:
-      "The built desktop plugin is in the repo. Clone it, install its dependencies with bun and give OpenCode the absolute path to that folder. You don’t need a local build, and you can leave Desktop open.",
+      "The built desktop plugin is in the repo. Clone it and give OpenCode the absolute path to that folder. You don’t need to install or build anything, and you can leave Desktop open.",
     steps: [
-      "Clone the repo and run bun install inside it.",
+      "Clone the repo.",
       "Add that folder’s absolute path to plugins in opencode.jsonc.",
       "Open Sessions in Desktop to check it loaded.",
     ],
@@ -557,19 +557,19 @@ const editorialBlocks = {
       topic: "setup",
       question: [
         "Where does OpenCode look for the plugin?",
-        "Wherever you cloned it. Run bun install there and put the absolute folder path in the plugins list in opencode.jsonc.",
+        "Wherever you cloned it. Put the absolute folder path in the plugins list in opencode.jsonc.",
       ],
       mechanics: [
         "plugins takes the checkout path.",
-        "The repo includes the compiled desktop bundle. Install its dependencies, add the local path to your config and leave Desktop running.",
+        "The repo includes the compiled desktop bundle. Add the local path to your config and leave Desktop running.",
       ],
       note: [
         "You can leave the build instructions for another day.",
-        "For an install, clone plus bun install is enough on the repo side. Register that folder with OpenCode and try Sessions.",
+        "For an install, a clone is enough on the repo side. No Bun, no dependencies. Register that folder with OpenCode and try Sessions.",
       ],
       demo: [
         "Use a real path for this bit.",
-        "Clone the repo, run bun install and copy the checkout’s absolute path into the config example. Open Sessions in Desktop to check it loaded.",
+        "Clone the repo and copy the checkout’s absolute path into the config example. Open Sessions in Desktop to check it loaded.",
       ],
     },
     {

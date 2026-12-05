@@ -4508,8 +4508,8 @@
             <div>
               <h2>It’s a path in a config file.</h2>
               <p class="lede">
-                Clone Loom, run <code>bun install</code>, then point OpenCode at the folder. The desktop bundle is
-                checked in. You can skip the part where you watch a bundler work.
+                Clone Loom and point OpenCode at the folder. The desktop bundle is checked in, so there’s nothing to
+                install or build.
               </p>
             </div>
           </div>
@@ -4517,17 +4517,12 @@
           <div class="steps">
             <div class="step">
               <span class="step-n">Step 1</span>
-              <p>Clone the repo and install its dependencies.</p>
+              <p>Clone the repo.</p>
               <div class="code">
-                <button
-                  class="copy"
-                  data-copy="git clone https://github.com/koskokos2/opencode-loom.git&#10;cd opencode-loom&#10;bun install"
-                >
+                <button class="copy" data-copy="git clone https://github.com/koskokos2/opencode-loom.git">
                   <svg class="ic"><use href="#i-copy" /></svg>Copy
                 </button>
-                <pre><span class="p">$ </span>git clone https://github.com/koskokos2/opencode-loom.git
-<span class="p">$ </span>cd opencode-loom
-<span class="p">$ </span>bun install</pre>
+                <pre><span class="p">$ </span>git clone https://github.com/koskokos2/opencode-loom.git</pre>
               </div>
             </div>
             <div class="step">
@@ -5379,6 +5374,7 @@
           ],
         }[OS]
         const openInApp = () => OPEN_APPS.find(([id]) => id === setCfg.openIn)
+        const fileManager = OPEN_APPS.find(([id]) => id === "finder")
         const OPEN_TERMINALS = ["terminal", "iterm2", "ghostty", "warp", "windows-terminal", "powershell"]
         const openInIcon = ([id]) =>
           id === "finder" ? "folder" : OPEN_TERMINALS.includes(id) ? "open-term" : "open-in"
@@ -5559,7 +5555,10 @@
               return openMenu(e.clientX, e.clientY, [
                 ["Changes", () => gitAction(f, "changes", row)],
                 ["Review PR", () => gitAction(f, "review", row)],
-                ...(app ? [[`Open in ${app[1]}`, () => toast(`Opens ~/dev/${esc(f.name)} in ${esc(app[1])}`)]] : []),
+                ...(app && app[0] !== "finder"
+                  ? [[`Open in ${app[1]}`, () => toast(`Opens ~/dev/${esc(f.name)} in ${esc(app[1])}`)]]
+                  : []),
+                [`Reveal in ${fileManager[1]}`, () => toast(`Shows ~/dev/${esc(f.name)} in ${esc(fileManager[1])}`)],
                 "-",
                 ["Pull", () => gitAction(f, "pull", row)],
                 ["Push", () => gitAction(f, "push", row)],

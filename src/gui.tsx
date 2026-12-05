@@ -1074,6 +1074,7 @@ export default Plugin.define({
       "settings.openIn.none": "Off",
       "openIn.menu": "Open in {{app}}",
       "openIn.failed": "Couldn't open in {{app}}",
+      "revealIn.menu": "Reveal in {{app}}",
       "settings.folderOrder": "Folder order",
       "settings.folderOrderDescription":
         "How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the folder whose session last worked first.",
@@ -3124,11 +3125,21 @@ export default Plugin.define({
 
     const folderMenu = (directory: string): MenuEntry[] => {
       const app = selectedOpenApp()
+      const fileManager = desktopApps.find((item) => item.reveal)
       return [
         { label: ctx.t("changes"), run: () => void showChanges({ directory }) },
         { label: ctx.t("review.menu"), run: () => void reviewPr(directory) },
-        ...(app && ctx.desktop
+        // With the file manager picked as the Open in app, Reveal already covers it.
+        ...(app && !app.reveal && ctx.desktop
           ? [{ label: ctx.t("openIn.menu", { app: app.label }), run: () => void openInApp(directory, app) }]
+          : []),
+        ...(fileManager && ctx.desktop
+          ? [
+              {
+                label: ctx.t("revealIn.menu", { app: fileManager.label }),
+                run: () => void openInApp(directory, fileManager),
+              },
+            ]
           : []),
         "separator",
         { label: ctx.t("git.pull"), run: () => void pull(directory) },
