@@ -82,6 +82,8 @@ const GIT_DEBOUNCE_MS = 1_000
 const GIT_REFRESH_MS = 10_000
 const GIT_FULL_REFRESH_MS = 60_000
 const GIT_EVENTS = ["session.step.ended", "session.idle", "session.shell.ended", "vcs.branch.updated"] as const
+const DIALOG_TABS = ["all", "active", "new", "prs"] as const
+type DialogTab = (typeof DIALOG_TABS)[number]
 
 const REFRESH_EVENTS = [
   "session.created",
@@ -519,7 +521,7 @@ export default Plugin.define({
     // Replaced by afterCreate; read once to carry an earlier "on" over.
     settings: Store.global(Schema.Struct({ modelPicker: Schema.Boolean }), { modelPicker: false }),
     afterCreate: Store.global(Schema.Struct({ do: Schema.Literals(["nothing", "picker", "alias"]) }), {
-      do: "nothing",
+      do: "alias",
     }),
     // The alias step's choice kept by "don't ask again", per where the step opens from; empty asks each time.
     rememberAlias: Store.global(Schema.Struct({ sidebar: Schema.String, popup: Schema.String }), {
@@ -568,7 +570,10 @@ export default Plugin.define({
     perFolder: Store.global(Schema.Struct({ count: Schema.Number }), { count: 5 }),
     popupTab: Store.global(Schema.Struct({ open: Schema.Literals(["last", "all", "active"]) }), { open: "last" }),
     // Kept apart from popupTab so its saved value still decodes.
-    popupLast: Store.global(Schema.Struct({ tab: Schema.Literals(["all", "active", "new", "prs"]) }), { tab: "all" }),
+    popupLast: Store.global(Schema.Struct({ tab: Schema.Literals(DIALOG_TABS) }), { tab: "all" }),
+    popupTabVisibility: Store.global(Schema.Struct({ hidden: Schema.Array(Schema.Literals(DIALOG_TABS)) }), {
+      hidden: [],
+    }),
     // How many pop-up visits used the keyboard; the shortcut footer shows until POPUP_HINT_USES.
     popupHints: Store.global(Schema.Struct({ uses: Schema.Number }), { uses: 0 }),
     shiftTab: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
@@ -699,8 +704,11 @@ export default Plugin.define({
       "dialog.active": "Active",
       "dialog.new": "New",
       "dialog.prs": "PRs",
+      "dialog.tabVisibility": "Visible tabs",
+      "dialog.tabVisibilityDescription": "Choose which tabs to show in Sessions. At least one tab stays visible.",
       "hints.title": "Keyboard shortcuts",
       "hints.tabs": "switch tab",
+      "hints.tabVisibility": "choose visible tabs",
       "hints.move": "move",
       "hints.open": "open",
       "hints.create": "create",
@@ -1078,13 +1086,13 @@ export default Plugin.define({
         "Loom's session list replaces the app's own in the left sidebar. When off, the app's list comes back and Loom stays in the ⌘⇧E pop-up.",
       "settings.modelPicker": "After creating a session",
       "settings.modelPickerDescription":
-        "What happens after + in the sidebar or a folder in the pop-up's New tab. Model aliases are set up below.",
+        "Applies to + in the sidebar and the pop-up's New tab. If there are no model aliases, Pick a model alias opens the session without a picker.",
       "settings.afterCreate.nothing": "Nothing",
       "settings.afterCreate.picker": "Open OpenCode's model picker",
       "settings.afterCreate.alias": "Pick a model alias",
       "aliases.title": "Model aliases",
       "aliases.description":
-        "Named models, such as Review or Coding, to pick from when you create a session. Choose Pick a model alias above to use them.",
+        "Named models, such as Review or Coding. By default, Loom asks which alias to use when you start a session.",
       "aliases.empty": "No model aliases yet",
       "aliases.add": "Add alias…",
       "aliases.edit": "Edit alias",
@@ -5006,8 +5014,9 @@ export default Plugin.define({
       group: ctx.t("title"),
       section: "navigation",
       run: () => {
-        if (dialog) setDialogTab("prs")
-        else openDialog("prs")
+        if (!dialog) openDialog("prs")
+        else if (visibleTabs().includes("prs")) setDialogTab("prs")
+        else setDialogTabSignal({ tab: "prs", direct: true })
         void navigator.clipboard
           ?.readText()
           .then((text) => {
@@ -5036,8 +5045,10 @@ export default Plugin.define({
 
     // The tree's pop-up, for drafts, Home and anywhere the left sidebar isn't showing it.
     // Sessions that want a look: waiting for you first, then running, then unread; newest first within each.
-    const DIALOG_TABS = ["all", "active", "new", "prs"] as const
-    type DialogTab = (typeof DIALOG_TABS)[number]
+    const visibleTabs = createMemo(() => {
+      const tabs = DIALOG_TABS.filter((tab) => !ctx.stores.popupTabVisibility.value.hidden.includes(tab))
+      return tabs.length ? tabs : ["all" as const]
+    })
 
     const allActiveSessions = createMemo(() => {
       const rank = (session: SessionRow) =>
@@ -5073,12 +5084,16 @@ export default Plugin.define({
                 <EmptyState
                   actions={
                     <>
-                      <ui.Button size="small" variant="ghost" onClick={() => props.onTab("all")}>
-                        {ctx.t("dialog.showAll")}
-                      </ui.Button>
-                      <ui.Button size="small" variant="ghost" onClick={() => props.onTab("new")}>
-                        {ctx.t("dialog.newSession")}
-                      </ui.Button>
+                      <Show when={visibleTabs().includes("all")}>
+                        <ui.Button size="small" variant="ghost" onClick={() => props.onTab("all")}>
+                          {ctx.t("dialog.showAll")}
+                        </ui.Button>
+                      </Show>
+                      <Show when={visibleTabs().includes("new")}>
+                        <ui.Button size="small" variant="ghost" onClick={() => props.onTab("new")}>
+                          {ctx.t("dialog.newSession")}
+                        </ui.Button>
+                      </Show>
                     </>
                   }
                 >
@@ -5186,7 +5201,7 @@ export default Plugin.define({
     const startSession = async (directory: string) => {
       const id = await newSession(directory)
       if (!id) return
-      if (ctx.stores.afterCreate.value.do !== "nothing") openModelPicker(id)
+      if (ctx.stores.afterCreate.value.do === "picker") openModelPicker(id)
     }
     // `close` closes whatever the folder was picked from, when the session is created straight away.
     const pickFolder = (directory: string, close?: () => void) => {
@@ -5896,6 +5911,7 @@ export default Plugin.define({
 
     type HintLabel =
       | "hints.tabs"
+      | "hints.tabVisibility"
       | "hints.jump"
       | "hints.move"
       | "hints.open"
@@ -5937,6 +5953,7 @@ export default Plugin.define({
       return [
         tabs,
         [[...ctx.keybinds.keys("mod+1").slice(0, -1), "1–4"], "hints.jump"],
+        [["F6"], "hints.tabVisibility"],
         ...prFilterKeys,
         move,
         open,
@@ -5992,11 +6009,35 @@ export default Plugin.define({
       </Show>
     )
 
-    const [dialogTab, setDialogTabSignal] = createSignal<DialogTab>("all")
+    const [dialogSelection, setDialogTabSignal] = createSignal<{ tab: DialogTab; direct?: boolean }>({ tab: "all" })
+    const dialogTab = () => dialogSelection().tab
     const setDialogTab = (tab: DialogTab) => {
-      setDialogTabSignal(tab)
+      if (!visibleTabs().includes(tab)) return
+      setDialogTabSignal({ tab })
       if (ctx.stores.popupLast.value.tab !== tab) ctx.stores.popupLast.set({ tab })
     }
+    const TabVisibility = () => (
+      <ui.Dialog title={ctx.t("dialog.tabVisibility")} description={ctx.t("dialog.tabVisibilityDescription")}>
+        <div class="wts-tab-visibility">
+          <For each={DIALOG_TABS}>
+            {(tab) => (
+              <ui.Switch
+                label={ctx.t(`dialog.${tab}`)}
+                checked={visibleTabs().includes(tab)}
+                disabled={visibleTabs().length === 1 && visibleTabs()[0] === tab}
+                onChange={(shown) => {
+                  const tabs = visibleTabs()
+                  if (!shown && tabs.length === 1 && tabs[0] === tab) return
+                  ctx.stores.popupTabVisibility.set({
+                    hidden: DIALOG_TABS.filter((item) => (item === tab ? !shown : !tabs.includes(item))),
+                  })
+                }}
+              />
+            )}
+          </For>
+        </div>
+      </ui.Dialog>
+    )
     const tabQuery = (tab: DialogTab): [() => string, (value: string) => void] =>
       tab === "all"
         ? [dialogQuery, setDialogQuery]
@@ -6014,18 +6055,33 @@ export default Plugin.define({
       setNewQuery("")
       setPrQuery("")
       const start = ctx.stores.popupTab.value.open
-      if (tab) setDialogTabSignal(tab)
-      else if (start === "last") setDialogTabSignal(ctx.stores.popupLast.value.tab)
-      else if (start === "all") setDialogTabSignal("all")
-      else if (start === "active") setDialogTabSignal(allActiveSessions().length > 0 ? "active" : "all")
+      const preferred =
+        start === "last"
+          ? ctx.stores.popupLast.value.tab
+          : start === "active" && allActiveSessions().length
+            ? "active"
+            : "all"
+      setDialogTabSignal(
+        tab
+          ? { tab, direct: !visibleTabs().includes(tab) }
+          : { tab: visibleTabs().includes(preferred) ? preferred : visibleTabs()[0] },
+      )
       // Keeps the PRs tab's count current without visiting it, at most once per PRS_REFRESH_MS, and only while gh
       // works (the branch PR icons find out at startup).
       const ghWorks = prs()?.status === "ok" || (prs() === undefined && !branchPrsDisabled)
       if (ghWorks && gitDirectories().length > 0 && Date.now() - prsLoadedAt() > PRS_REFRESH_MS) void loadPrs()
       dialog = ctx.dialogs.open((handle) => {
         let usedKeyboard = false
+        let visibilityDialog: { close(): void } | undefined
+        const openTabVisibility = () => {
+          visibilityDialog ??= ctx.dialogs.open(() => {
+            onCleanup(() => (visibilityDialog = undefined))
+            return <TabVisibility />
+          })
+        }
         onCleanup(() => {
           dialog = undefined
+          visibilityDialog?.close()
           setAliasOpenedPopup(false)
           setAliasFolder(undefined)
           setReviewOpenedPopup(false)
@@ -6054,6 +6110,13 @@ export default Plugin.define({
               ? !aliasOpenedPopup()
               : tabQuery(dialogTab())[0]().length > 0)
 
+        const moveTab = (direction: -1 | 1) => {
+          const tabs = visibleTabs()
+          const current = tabs.indexOf(dialogTab())
+          const next =
+            current < 0 ? (direction === 1 ? 0 : tabs.length - 1) : (current + tabs.length + direction) % tabs.length
+          setDialogTab(tabs[next])
+        }
         // Tab and Shift+Tab switch between the pop-up's tabs instead of moving focus; Cmd/Ctrl+1–4 jump to one.
         const cycleTabs = (event: KeyboardEvent) => {
           if (event.isComposing || elsewhere(event)) return
@@ -6080,6 +6143,11 @@ export default Plugin.define({
             return
           }
           if (aliasFolder() || reviewStep()) return
+          if (event.key === "F6" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+            consume(event)
+            if (!event.repeat) openTabVisibility()
+            return
+          }
           if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && /^[1-4]$/.test(event.key)) {
             consume(event)
             setDialogTab(DIALOG_TABS[Number(event.key) - 1])
@@ -6087,8 +6155,7 @@ export default Plugin.define({
           }
           if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey) return
           consume(event)
-          const step = event.shiftKey ? DIALOG_TABS.length - 1 : 1
-          setDialogTab(DIALOG_TABS[(DIALOG_TABS.indexOf(dialogTab()) + step) % DIALOG_TABS.length])
+          moveTab(event.shiftKey ? -1 : 1)
         }
         document.addEventListener("keydown", cycleTabs, true)
         onCleanup(() => document.removeEventListener("keydown", cycleTabs, true))
@@ -6160,6 +6227,7 @@ export default Plugin.define({
             return
           }
           if (event.metaKey || event.ctrlKey || (event.altKey && event.key !== "Enter")) return
+          if (event.target instanceof Element && event.target.closest(".wts-tabs-end")) return
           const field = event.target instanceof HTMLInputElement ? event.target : undefined
           const move = MOVES[event.key]
           if (move !== undefined) {
@@ -6214,8 +6282,7 @@ export default Plugin.define({
           ) {
             if (field?.value) return
             consume(event)
-            const step = event.key === "ArrowLeft" ? DIALOG_TABS.length - 1 : 1
-            setDialogTab(DIALOG_TABS[(DIALOG_TABS.indexOf(dialogTab()) + step) % DIALOG_TABS.length])
+            moveTab(event.key === "ArrowLeft" ? -1 : 1)
             return
           }
           if (!highlighted) return
@@ -6309,7 +6376,10 @@ export default Plugin.define({
         let shownTab = dialogTab()
         let shownStep: unknown
         createEffect(() => {
-          const tab = dialogTab()
+          const { tab, direct } = dialogSelection()
+          const tabs = visibleTabs()
+          if (!tabs.includes(tab) && !direct) return setDialogTab(tabs[0])
+          if (direct && tabs.includes(tab)) return setDialogTabSignal({ tab })
           const step = aliasFolder() ?? reviewStep()
           highlight(undefined)
           if (tab !== shownTab || (shownStep && !step)) focusSearch()
@@ -6333,45 +6403,58 @@ export default Plugin.define({
                       when={aliasFolder()}
                       fallback={
                         <>
-                          <div class="wts-tabs" role="tablist" aria-label={ctx.t("title")}>
-                            <For each={DIALOG_TABS}>
-                              {(tab) => (
-                                <button
-                                  type="button"
-                                  role="tab"
-                                  id={`wts-tab-${tab}`}
-                                  class="wts-tab"
-                                  aria-selected={dialogTab() === tab}
-                                  aria-controls="wts-tabpanel"
-                                  tabIndex={dialogTab() === tab ? 0 : -1}
-                                  onClick={() => setDialogTab(tab)}
-                                >
-                                  {ctx.t(`dialog.${tab}`)}
-                                  <Show when={tab === "active" && allActiveSessions().length}>
-                                    {(count) => (
-                                      <span
-                                        class="wts-tab-count"
-                                        aria-label={ctx.plural("dialog.tabCount.active", count())}
-                                      >
-                                        {count()}
-                                      </span>
-                                    )}
-                                  </Show>
-                                  <Show when={tab === "prs" && prsNeedingYou()}>
-                                    {(count) => (
-                                      <span
-                                        class="wts-tab-count wts-tab-count-alert"
-                                        aria-label={ctx.plural("dialog.tabCount.prs", count())}
-                                      >
-                                        {count()}
-                                      </span>
-                                    )}
-                                  </Show>
-                                </button>
-                              )}
-                            </For>
+                          <div class="wts-tabs">
+                            <div class="wts-tablist" role="tablist" aria-label={ctx.t("title")}>
+                              <For
+                                each={DIALOG_TABS.filter((tab) => visibleTabs().includes(tab) || dialogTab() === tab)}
+                              >
+                                {(tab) => (
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    id={`wts-tab-${tab}`}
+                                    class="wts-tab"
+                                    aria-selected={dialogTab() === tab}
+                                    aria-controls="wts-tabpanel"
+                                    tabIndex={dialogTab() === tab ? 0 : -1}
+                                    onClick={() => setDialogTab(tab)}
+                                  >
+                                    {ctx.t(`dialog.${tab}`)}
+                                    <Show when={tab === "active" && allActiveSessions().length}>
+                                      {(count) => (
+                                        <span
+                                          class="wts-tab-count"
+                                          aria-label={ctx.plural("dialog.tabCount.active", count())}
+                                        >
+                                          {count()}
+                                        </span>
+                                      )}
+                                    </Show>
+                                    <Show when={tab === "prs" && prsNeedingYou()}>
+                                      {(count) => (
+                                        <span
+                                          class="wts-tab-count wts-tab-count-alert"
+                                          aria-label={ctx.plural("dialog.tabCount.prs", count())}
+                                        >
+                                          {count()}
+                                        </span>
+                                      )}
+                                    </Show>
+                                  </button>
+                                )}
+                              </For>
+                            </div>
                             <span class="wts-tabs-end">
                               <KeyHints />
+                              <ui.Tooltip placement="bottom" value={ctx.t("dialog.tabVisibility")} keys={["F6"]}>
+                                <ui.IconButton
+                                  icon="eye"
+                                  size="small"
+                                  variant="ghost-muted"
+                                  label={ctx.t("dialog.tabVisibility")}
+                                  onClick={openTabVisibility}
+                                />
+                              </ui.Tooltip>
                             </span>
                           </div>
                           <div

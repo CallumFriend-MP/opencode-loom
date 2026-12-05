@@ -2869,6 +2869,30 @@
       .pop-head .kb {
         margin-left: auto;
       }
+      .pop-visibility {
+        width: min(480px, calc(100vw - 32px));
+        padding: 16px;
+        border: 1px solid var(--bd);
+        border-radius: 12px;
+      }
+      .pop-visibility::backdrop {
+        background: #0008;
+      }
+      .pop-visibility-head,
+      .pop-visibility label {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .pop-visibility h2 {
+        margin: 0;
+        font-size: 15px;
+      }
+      .pop-visibility p {
+        margin: 0 0 16px;
+        color: var(--mut);
+      }
       .pop-s {
         padding: 2px 6px 6px;
         flex: none;
@@ -3757,6 +3781,10 @@
       <symbol id="i-x" viewBox="0 0 16 16" stroke="none" fill="none">
         <path d="M4.5 11.5L8 8M8 8L11.5 4.5M8 8L4.5 4.5M8 8L11.5 11.5" stroke-linecap="round" stroke="currentColor" />
       </symbol>
+      <symbol id="i-eye" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+        <path d="M1.5 8S3.8 3.8 8 3.8 14.5 8 14.5 8 12.2 12.2 8 12.2 1.5 8 1.5 8Z" />
+        <circle cx="8" cy="8" r="1.8" />
+      </symbol>
       <symbol id="i-copy" viewBox="0 0 16 16" stroke="none" fill="none">
         <path d="M9.5 3.5V1.5H1.5V10.5H4.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" />
         <path d="M6.5 14.5V5.5H14.5V14.5H6.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" />
@@ -4119,6 +4147,8 @@
           <button type="button" data-pop-example="alias">
             <b>Start a session with a model alias</b><kbd>New</kbd>
           </button>
+          <p>Loom asks for an alias by default once you’ve added one. With no aliases, the session opens directly.</p>
+          <p>Use the eye beside the keyboard icon to choose which tabs to show. Sessions remembers your choices.</p>
         </div>
         <div class="stage center" data-present="pop" style="padding: 40px 28px">
           <div
@@ -4127,6 +4157,18 @@
             tabindex="0"
             aria-label="Sessions pop-up demo. Use Tab, arrow keys, Enter and Escape."
           ></div>
+          <dialog class="app pop-visibility" id="pop-visibility" aria-labelledby="pop-visibility-title">
+            <div class="pop-visibility-head">
+              <h2 id="pop-visibility-title">Visible tabs</h2>
+              <form method="dialog">
+                <button type="submit" class="ibtn" aria-label="Close">
+                  <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg>
+                </button>
+              </form>
+            </div>
+            <p>Choose which tabs to show in Sessions. At least one tab stays visible.</p>
+            <div class="wts-tab-visibility"></div>
+          </dialog>
         </div>
         <div
           class="rflow"
@@ -4275,7 +4317,8 @@
               <h3><span class="rflow-n">2</span>Start a session where it belongs</h3>
               <p>
                 Open Sessions with <kbd>Shift+Tab</kbd> (or <kbd data-keys="mod shift E">⌘⇧E</kbd> for compatibility).
-                Choose <strong>New</strong>, the ticket’s worktree, and a model alias such as <strong>Coding</strong>.
+                Choose <strong>New</strong> and the ticket’s worktree. If you’ve set up model aliases, Loom asks you to
+                pick one, such as <strong>Coding</strong>.
               </p>
             </li>
             <li>
@@ -4661,7 +4704,7 @@
         const POP_PR_KEYS =
           '<div class="krow"><kbd>←</kbd><kbd>→</kbd>Mine / Review requested</div><div class="krow"><kbd>⇧↵</kbd>/<kbd>⌥↵</kbd>open without checkout</div>'
         const POP_HINTS = (pr = "") =>
-          `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>1–4</kbd>jump to tab</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>back</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>W</kbd>close</div>`
+          `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>1–4</kbd>jump to tab</div><div class="krow"><kbd>F6</kbd>choose visible tabs</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>back</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>W</kbd>close</div>`
         const POP_FOOT = (pr = "") =>
           `<div class="krow"><kbd>⇥</kbd>switch tab</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div>`
 
@@ -7425,9 +7468,20 @@
         ]
         const REQ = [reviewPickerRow(reviewFixtures.flags, "")]
         const TABS = ["All", "Active", "New", "PRs"]
+        const TAB_VISIBILITY_KEY = "loom-demo-hidden-tabs"
+        let hiddenTabs = ""
+        try {
+          hiddenTabs = localStorage.getItem(TAB_VISIBILITY_KEY) || ""
+        } catch {
+          // The demo also runs in browsers that restrict storage for local files.
+        }
+        const visiblePopTabs = () => {
+          const tabs = TABS.map((_, i) => i).filter((i) => !hiddenTabs.includes(String(i)))
+          return tabs.length ? tabs : [0]
+        }
         // Each tab keeps its own search; `typed` marks a highlight that came from typing, so Space still types.
         const P = {
-          tab: 0,
+          tab: visiblePopTabs()[0],
           hl: -1,
           qs: ["", "", "", ""],
           step: null,
@@ -7451,6 +7505,38 @@
           `<div class="pop-empty"><div>${msg}</div>${actions ? `<div class="pop-empty-act">${actions}</div>` : ""}</div>`
         const clearBtn = '<button type="button" class="gbtn" data-clear>Clear search</button>'
         const pop = $("#pop")
+        const tabVisibility = $("#pop-visibility")
+        $(".wts-tab-visibility", tabVisibility).innerHTML = TABS.map(
+          (name, index) => `<label>${name}<input type="checkbox" data-visible-tab="${index}" /></label>`,
+        ).join("")
+        const visibilityInputs = $$("[data-visible-tab]", tabVisibility)
+        function syncTabVisibility() {
+          const tabs = visiblePopTabs()
+          visibilityInputs.forEach((input, index) => {
+            input.checked = tabs.includes(index)
+            input.disabled = input.checked && tabs.length === 1
+          })
+        }
+        function openTabVisibility() {
+          syncTabVisibility()
+          tabVisibility.showModal()
+        }
+        tabVisibility.addEventListener("change", () => {
+          hiddenTabs = visibilityInputs.flatMap((input, index) => (input.checked ? [] : [index])).join("")
+          try {
+            localStorage.setItem(TAB_VISIBILITY_KEY, hiddenTabs)
+          } catch {
+            // The choice still applies while the demo is open.
+          }
+          const tabs = visiblePopTabs()
+          if (!tabs.includes(P.tab)) {
+            P.tab = tabs[0]
+            P.hl = -1
+          }
+          syncTabVisibility()
+          paintPop()
+        })
+        tabVisibility.addEventListener("close", () => $("[data-tab-visibility]", pop)?.focus({ preventScroll: true }))
         const activeList = () => {
           const out = []
           popM.folders.forEach((f, fi) => {
@@ -7497,7 +7583,13 @@
                 ? emptyHTML("No sessions", clearBtn)
                 : emptyHTML(
                     "Nothing running, waiting for you or unread",
-                    '<button type="button" class="gbtn" data-gotab="0">Show all sessions</button><button type="button" class="gbtn" data-gotab="2">New session</button>',
+                    [
+                      [0, "Show all sessions"],
+                      [2, "New session"],
+                    ]
+                      .filter(([tab]) => visiblePopTabs().includes(tab))
+                      .map(([tab, label]) => `<button type="button" class="gbtn" data-gotab="${tab}">${label}</button>`)
+                      .join(""),
                   )
             return l
               .map(
@@ -7557,7 +7649,7 @@
                 : ""
           const head = P.step
             ? `<div class="step-h"><button type="button" class="ibtn" data-back data-tip="Back to folders">${ic("chev-left")}</button>New session in ${esc(P.step)}</div>`
-            : `<div class="pop-tabs wts-tabs" role="tablist">${TABS.map((t, i) => `<button type="button" role="tab" aria-selected="${i === P.tab}" tabindex="${i === P.tab ? 0 : -1}" class="ptab wts-tab ${i === P.tab ? "on" : ""}" data-tab="${i}">${t}${count(i)}</button>`).join("")}</div>`
+            : `<div class="pop-tabs wts-tabs" role="tablist">${TABS.map((t, i) => (i === P.tab || visiblePopTabs().includes(i) ? `<button type="button" role="tab" aria-selected="${i === P.tab}" tabindex="${i === P.tab ? 0 : -1}" class="ptab wts-tab ${i === P.tab ? "on" : ""}" data-tab="${i}">${t}${count(i)}</button>` : "")).join("")}</div>`
           const foot = P.step
             ? `<label class="remember" data-tip="Uses what you pick from now on. Ask again in Loom's settings undoes it."><input type="checkbox" data-remember ${P.remember ? "checked" : ""} />Don't ask again in the pop-up</label>`
             : P.footer
@@ -7565,6 +7657,7 @@
               : ""
           pop.innerHTML = `<div class="pop-head">${head}
     <span class="ibtn kb" data-tip-html="${P.step ? "alias" : P.tab === 3 ? "prs" : "main"}" aria-label="Keyboard shortcuts">${ic("keyboard")}</span>
+    ${P.step ? "" : `<button type="button" class="ibtn" data-tab-visibility data-tip="Visible tabs · F6" aria-label="Visible tabs" aria-haspopup="dialog">${ic("eye")}</button>`}
     <button type="button" class="ibtn" data-close data-tip="Close" aria-label="Close">${ic("x")}</button></div>
     <div class="pop-s wts-search">${desktopPreview.searchField(ph, popQuery())}</div>
     <div class="pop-list" role="tabpanel">${popBody()}</div>${foot}`
@@ -7590,17 +7683,25 @@
         }
         // Each tab has its own search box, so switching tabs puts the caret in the new one.
         const popTab = (tab) => {
-          P.tab = (tab + 4) % 4
+          P.tab = tab
           P.hl = -1
           P.typed = false
           paintPop("input")
+        }
+        function cyclePopTab(direction) {
+          const tabs = visiblePopTabs()
+          const index = tabs.indexOf(P.tab)
+          const next =
+            index < 0 ? (direction === 1 ? 0 : tabs.length - 1) : (index + tabs.length + direction) % tabs.length
+          popTab(tabs[next])
         }
         function reopenSessions() {
           P.qs.fill("")
           P.step = null
           P.aq = ""
           P.remember = false
-          popTab(P.tab)
+          const tabs = visiblePopTabs()
+          popTab(tabs.includes(P.tab) ? P.tab : tabs[0])
         }
         function popActivate(row) {
           if (!row) return
@@ -7641,7 +7742,7 @@
           P.step = null
           P.aq = ""
           P.hl = -1
-          P.tab = 0
+          P.tab = visiblePopTabs()[0]
           const f = popM.folders.find((x) => x.name === folder)
           const spare = f.sessions.find((s) => s.title === "Untitled session")
           if (!spare) f.sessions.unshift({ title: "Untitled session", time: "now" })
@@ -7661,6 +7762,7 @@
         pop.addEventListener("click", (e) => {
           const q = (s) => e.target.closest(s)
           if (q("input, .remember")) return
+          if (q("[data-tab-visibility]")) return openTabVisibility()
           const t = q("[data-tab]")
           if (t) return popTab(+t.dataset.tab)
           const g = q("[data-gotab]")
@@ -7769,9 +7871,15 @@
           const inInput = e.target.matches("input")
           const rows = $$("[data-nav]", pop)
           const mod = isMac ? e.metaKey : e.ctrlKey
+          if (e.key === "F6" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !P.step) {
+            e.preventDefault()
+            if (!e.repeat) openTabVisibility()
+            return
+          }
           if (mod && !P.step && /^[1-4]$/.test(e.key)) {
             e.preventDefault()
-            return popTab(+e.key - 1, inInput)
+            if (visiblePopTabs().includes(+e.key - 1)) popTab(+e.key - 1)
+            return
           }
           if (mod && e.key === "." && P.hl >= 0 && rows[P.hl]) {
             e.preventDefault()
@@ -7788,7 +7896,7 @@
           }
           if (e.key === "Tab" && !P.step) {
             e.preventDefault()
-            return popTab(P.tab + (e.shiftKey ? -1 : 1), inInput)
+            return cyclePopTab(e.shiftKey ? -1 : 1)
           }
           if (e.key === "Tab" && P.step) {
             e.preventDefault()
@@ -7810,7 +7918,7 @@
             !(inInput && e.target.value)
           ) {
             e.preventDefault()
-            return popTab(P.tab + (e.key === "ArrowLeft" ? -1 : 1), inInput)
+            return cyclePopTab(e.key === "ArrowLeft" ? -1 : 1)
           }
           const moves = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8, Home: -Infinity, End: Infinity }
           if (e.key in moves && !(!isFinite(moves[e.key]) && inInput && e.target.value)) {
@@ -7838,6 +7946,7 @@
             return paintPop(inInput ? "input" : true)
           }
           if (e.key === "Enter" || (e.key === " " && P.hl >= 0 && !P.typed && !(inInput && e.target.value))) {
+            if (e.target.matches("[data-tab-visibility]")) return
             e.preventDefault()
             if (P.hl >= 0) popActivate(rows[P.hl])
             return
@@ -7947,7 +8056,7 @@
             title: "A PR number is a search term.",
             parts: ["keys", "pop"],
             split: true,
-            cue: `Press <kbd>Shift+Tab</kbd> in Desktop’s message box to open Sessions. <kbd>${keys("mod shift E")}</kbd> is the compatibility shortcut.`,
+            cue: `Press <kbd>Shift+Tab</kbd> in Desktop’s message box to open Sessions. Try the eye beside the keyboard icon (or <kbd>F6</kbd>) to hide a tab, then press <kbd>Tab</kbd> to cycle through the tabs you kept.`,
           },
           {
             id: "tour-review-flow",
@@ -7974,7 +8083,7 @@
             title: "Turn a ticket into a pull request.",
             parts: ["ticket-flow"],
             w: 1180,
-            cue: "",
+            cue: "With the default setting, Loom offers your model aliases when you start a session. If you haven’t added any, the session opens directly.",
           },
           {
             id: "tour-lines",
