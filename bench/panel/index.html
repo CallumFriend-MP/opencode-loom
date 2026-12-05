@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Changes panel bench</title>
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        height: 100%;
+        font: 13px system-ui;
+        background: #1b1b1f;
+        color: #ddd;
+      }
+      #root {
+        display: flex;
+        width: 1400px;
+        height: 900px;
+      }
+      #root > * {
+        flex: 1;
+        min-width: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

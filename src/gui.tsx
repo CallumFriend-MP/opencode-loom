@@ -1346,6 +1346,7 @@ export default Plugin.define({
       "changes.filesChanged.one": "1 file changed",
       "changes.filesChanged.other": "{{count}} files changed",
       "changes.filesFiltered": "{{shown}} of {{total}} files",
+      "changes.unlisted": "Showing {{shown}} of {{total}} changed files. File counts and line totals cover only these.",
       "changes.loading": "Loading…",
       "changes.none": "No changes",
       "changes.noneInMode": "No changes in this view.",

@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path"
 import type { BranchCommits, ChangedFile, Changes, CommitResult, DiffMode, FileDiff, GitResult } from "./rpc"
 
 const TIMEOUT_MS = 30_000
-const MAX_FILES = 5_000
+const MAX_FILES = 25_000
 // Untracked files bigger than this get no line count; full-context diffs bigger than this fall back to compact context.
 const MAX_COUNT_BYTES = 1024 * 1024
 const MAX_FULL_CONTEXT_BYTES = 2 * 1024 * 1024
@@ -14,7 +14,7 @@ const FULL_CONTEXT = "-U100000"
 const COMPACT_CONTEXT = "-U20"
 const BATCH = 200
 const COUNT_CONCURRENCY = 16
-const COUNT_CACHE_MAX = 2_000
+const COUNT_CACHE_MAX = MAX_FILES
 
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" }
 
@@ -65,6 +65,11 @@ const parseNumstat = (output: string) => {
 }
 
 const countCache = new Map<string, { mtimeMs: number; size: number; added: number; binary: boolean }>()
+const rememberCount = (path: string, entry: { mtimeMs: number; size: number; added: number; binary: boolean }) => {
+  countCache.delete(path)
+  if (countCache.size >= COUNT_CACHE_MAX) countCache.delete(countCache.keys().next().value!)
+  countCache.set(path, entry)
+}
 
 const countLines = async (path: string) => {
   const info = await stat(path).catch(() => undefined)
@@ -85,16 +90,14 @@ const countLines = async (path: string) => {
       const byte = buffer[i]
       if (byte === 0) {
         const result = { added: 0, binary: true }
-        if (countCache.size >= COUNT_CACHE_MAX) countCache.clear()
-        countCache.set(path, { mtimeMs: info.mtimeMs, size: info.size, ...result })
+        rememberCount(path, { mtimeMs: info.mtimeMs, size: info.size, ...result })
         return result
       }
       if (byte === 10) newlines++
     }
     const added = bytesRead === 0 ? 0 : newlines + (buffer[bytesRead - 1] === 10 ? 0 : 1)
     const result = { added, binary: false }
-    if (countCache.size >= COUNT_CACHE_MAX) countCache.clear()
-    countCache.set(path, { mtimeMs: info.mtimeMs, size: info.size, ...result })
+    rememberCount(path, { mtimeMs: info.mtimeMs, size: info.size, ...result })
     return result
   } finally {
     await handle.close()
@@ -114,7 +117,23 @@ const mapLimited = async <T, R>(items: readonly T[], limit: number, fn: (item: T
   return results
 }
 
-export async function listChanges(directory: string, signal?: AbortSignal): Promise<Changes> {
+// Two 32-bit FNV-1a variants and the length; a refresh is only skipped when all three match.
+const fingerprint = (text: string) => {
+  let a = 0x811c9dc5
+  let b = 0x01000193
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    a = Math.imul(a ^ code, 0x01000193)
+    b = Math.imul(b ^ code, 0x5bd1e995)
+  }
+  return `${text.length.toString(36)}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`
+}
+
+/**
+ * The working copy's changes. With `since`, the version the caller already has, an identical result comes back as
+ * `unchanged` with no files, which spares sending and applying thousands of entries on every poll.
+ */
+export async function listChanges(directory: string, signal?: AbortSignal, since?: string): Promise<Changes> {
   const [status, unstagedStat, stagedStat] = await Promise.all([
     git(directory, ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"], signal),
     git(directory, ["diff", "--numstat", "-z", "--no-ext-diff"], signal),
@@ -127,8 +146,10 @@ export async function listChanges(directory: string, signal?: AbortSignal): Prom
   let branch: string | undefined
   const files: ChangedFile[] = []
   const untrackedIndices: number[] = []
+  // Entries past MAX_FILES are only counted, so the panel can say how many it isn't listing.
+  let total = 0
   const parts = status.stdout.split("\0")
-  for (let index = 0; index < parts.length && files.length < MAX_FILES; index++) {
+  for (let index = 0; index < parts.length; index++) {
     const entry = parts[index]
     if (!entry) continue
     if (entry.startsWith("# branch.head ")) {
@@ -154,6 +175,7 @@ export async function listChanges(directory: string, signal?: AbortSignal): Prom
       path = entry.split(" ").slice(10).join(" ")
     } else continue
 
+    if (++total > MAX_FILES) continue
     const staged = kind === "u" ? "U" : xy[0] !== "." ? xy[0] : undefined
     const unstaged = kind === "?" ? "?" : kind === "u" ? "U" : xy[1] !== "." ? xy[1] : undefined
     const stagedCount = stagedCounts.get(path)
@@ -182,7 +204,11 @@ export async function listChanges(directory: string, signal?: AbortSignal): Prom
       if (info.binary) file.binary = true
     }
   }
-  return { ...(branch ? { branch } : {}), files, truncated: files.length >= MAX_FILES }
+  const result = { ...(branch ? { branch } : {}), files, total, truncated: total > files.length }
+  const version = fingerprint(JSON.stringify(result))
+  if (since === version)
+    return { ...(branch ? { branch } : {}), files: [], total, truncated: result.truncated, version, unchanged: true }
+  return { ...result, version }
 }
 
 const MAX_COMMITS = 100
@@ -292,7 +318,7 @@ export async function rangeFiles(
   from: string,
   to: string,
   signal?: AbortSignal,
-): Promise<ChangedFile[]> {
+): Promise<{ files: ChangedFile[]; total: number }> {
   if (!REVISION.test(from) || !REVISION.test(to)) throw new Error("Invalid revision")
   const [status, numstat] = await Promise.all([
     git(directory, ["diff", "--name-status", "-z", "--no-ext-diff", "-M", from, to], signal),
@@ -301,14 +327,16 @@ export async function rangeFiles(
   if (status.code !== 0) throw new Error(status.stderr.trim() || "git diff failed")
   const counts = parseNumstat(numstat.stdout)
   const files: ChangedFile[] = []
+  let total = 0
   const parts = status.stdout.split("\0")
-  for (let index = 0; index < parts.length && files.length < MAX_FILES; index++) {
+  for (let index = 0; index < parts.length; index++) {
     const letter = parts[index]?.[0]
     if (!letter) continue
     const renamed = letter === "R" || letter === "C"
     const oldPath = renamed ? parts[++index] : undefined
     const path = parts[++index]
     if (!path) continue
+    if (++total > MAX_FILES) continue
     const count = counts.get(path)
     files.push({
       path,
@@ -321,7 +349,7 @@ export async function rangeFiles(
       binary: !!count?.binary,
     })
   }
-  return files
+  return { files, total }
 }
 
 export async function fileDiff(

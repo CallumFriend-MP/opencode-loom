@@ -339,9 +339,9 @@ export default Plugin.define({
       },
 
       gitChanges: (input, context) => {
-        const { directory } = input as { directory: string }
+        const { directory, since } = input as { directory: string; since?: string }
         if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
-        return listChanges(directory, context.signal)
+        return listChanges(directory, context.signal, since)
       },
 
       gitCommits: (input, context) => {
@@ -353,7 +353,7 @@ export default Plugin.define({
       gitRangeFiles: async (input, context) => {
         const { directory, from, to } = input as { directory: string; from: string; to: string }
         if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
-        return { files: await rangeFiles(directory, from, to, context.signal) }
+        return rangeFiles(directory, from, to, context.signal)
       },
 
       gitFileDiff: (input, context) => {

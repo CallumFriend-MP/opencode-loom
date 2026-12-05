@@ -466,6 +466,22 @@
   background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 9%, transparent));
 }
 
+.wcp-unlisted {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  background: color-mix(in srgb, var(--v2-state-fg-warning, #e3a33b) 10%, transparent);
+  color: var(--v2-state-fg-warning, #e3a33b);
+  font-size: 12px;
+}
+
+.wcp-unlisted > span {
+  color: var(--v2-text-text-base, currentColor);
+}
+
 .wcp-body {
   display: flex;
   flex: 1;
@@ -485,8 +501,25 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  /* The panel anchors the view itself as off-screen sections settle (see the section anchoring in the panel). */
+  overflow-anchor: none;
   padding-bottom: 24px;
   scrollbar-gutter: stable;
+}
+
+.wcp-minimap-wrap {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.wcp-minimap-thumb {
+  position: absolute;
+  right: 0;
+  left: 0;
+  min-height: 14px;
+  background: rgba(155, 165, 185, 0.18);
+  pointer-events: none;
 }
 
 .wcp-minimap {
@@ -645,6 +678,8 @@ button.wcp-files-button:hover,
 }
 
 .wcp-files-group {
+  box-sizing: border-box;
+  height: 22px;
   padding: 6px 8px 2px;
   font-size: 10.5px;
   font-weight: 600;
@@ -1117,6 +1152,13 @@ button.wcp-files-button:hover,
   cursor: pointer;
 }
 
+/* The file list and Files menu position rows by a fixed height, separators included, whatever the host's box model. */
+.wcp-list .wcp-row,
+.wcp-files-list .wcp-row {
+  box-sizing: border-box;
+  height: 28px;
+}
+
 .wcp-guide {
   position: absolute;
   top: 0;
@@ -1327,7 +1369,10 @@ button.wcp-files-button:hover,
 
 /* Diff: one section per file; its header sticks to the top while the file scrolls past. */
 
-.wcp-file + .wcp-file {
+.wcp-file + .wcp-file,
+.wcp-file-spacer + .wcp-file,
+.wcp-list .wcp-file[data-sep],
+.wcp-files-list .wcp-file[data-sep] {
   border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
 }
 
@@ -1449,16 +1494,6 @@ button.wcp-files-button:hover,
 .wcp-vspacer {
   width: 100%;
   pointer-events: none;
-}
-
-.wcp-wrap-chunk {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 1320px;
-}
-
-.wcp-lines[data-cva] {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
 }
 
 .wcp-placeholder {

@@ -43,7 +43,19 @@ export type ChangedFile = {
   binary: boolean
 }
 
-export type Changes = { branch?: string; files: ChangedFile[]; truncated: boolean }
+/**
+ * `total` counts every changed file; past the listing limit, `files` holds only the first ones in `git status` order
+ * (tracked changes, then untracked files). `version` identifies the result; `unchanged` means it matches the version
+ * the caller passed, and `files` is then empty.
+ */
+export type Changes = {
+  branch?: string
+  files: ChangedFile[]
+  total: number
+  truncated: boolean
+  version?: string
+  unchanged?: boolean
+}
 
 /** "range" compares two commits, given as `from` and `to`. */
 export type DiffMode = "unstaged" | "staged" | "all" | "range"
@@ -459,15 +471,23 @@ export const Loom = Rpc.define({
       },
     },
     gitChanges: {
-      input: { type: "object", properties: { directory }, required: ["directory"], additionalProperties: false },
+      input: {
+        type: "object",
+        properties: { directory, since: { type: "string" } },
+        required: ["directory"],
+        additionalProperties: false,
+      },
       output: {
         type: "object",
         properties: {
           branch: { type: "string" },
+          total: { type: "number" },
           truncated: { type: "boolean" },
+          version: { type: "string" },
+          unchanged: { type: "boolean" },
           files: CHANGED_FILES,
         },
-        required: ["files", "truncated"],
+        required: ["files", "total", "truncated"],
         additionalProperties: false,
       },
     },
@@ -540,8 +560,8 @@ export const Loom = Rpc.define({
       },
       output: {
         type: "object",
-        properties: { files: CHANGED_FILES },
-        required: ["files"],
+        properties: { files: CHANGED_FILES, total: { type: "number" } },
+        required: ["files", "total"],
         additionalProperties: false,
       },
     },

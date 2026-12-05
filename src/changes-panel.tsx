@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
-import { createStore, reconcile } from "solid-js/store"
+import { createStore, reconcile, unwrap } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
 import {
@@ -35,6 +35,7 @@ import type {
 type Rpc = RpcClient<typeof Loom>
 
 const POLL_MS = 5_000
+const POLL_BACKOFF = 4
 const MIN_TREE_WIDTH = 200
 const MIN_DIFF_WIDTH = 320
 const NARROW_WIDTH = 640
@@ -70,6 +71,16 @@ const DIR_CACHE_MAX = 30
 const MAX_CONCURRENT_DIFFS = 4
 const SCROLL_HL_DEBOUNCE_MS = 40
 const FILE_HEAD_HEIGHT = 34
+// Approximate body heights for file sections that haven't been on screen yet.
+const GATE_HEIGHT = 60
+const EMPTY_BODY_HEIGHT = 50
+const BODY_PADDING = 14
+const SECTION_OVERSCAN_PX = 1200
+const MINIMAP_REDRAW_MS = 150
+const TREE_ROW_HEIGHT = 28
+const TREE_OVERSCAN_PX = 400
+const MENU_GROUP_HEIGHT = 22
+const MIN_VIEWPORT_PX = 600
 const STICKY_SCOPE_HEIGHT = 24
 const FLASH_MS = 900
 const REVEAL_PIN_MS = 3_000
@@ -112,6 +123,10 @@ const putLru = <V,>(map: Map<string, V>, key: string, value: V, max: number) => 
     if (oldest !== undefined) map.delete(oldest)
   }
 }
+
+// A store adopts and later mutates the objects it is given, so cached results go in as copies; otherwise switching
+// folders would rewrite another folder's cached files under its old version, which "unchanged" refreshes then keep.
+const storeCopy = (files: readonly ChangedFile[]) => files.map((file) => ({ ...file }))
 
 const getLru = <V,>(map: Map<string, V>, key: string): V | undefined => {
   const value = map.get(key)
@@ -161,6 +176,16 @@ const scheduleDiffFetch = (run: () => Promise<void>) => {
 
 type HunkMeta = { id: number; from: number; to: number }
 type MinimapMark = { ratio: number; kind: "a" | "d" | "b" | "m" }
+const MINIMAP_CODES = { a: 1, d: 2, b: 3, m: 4, addedFile: 5, deletedFile: 6 } as const
+const MINIMAP_COLORS = [
+  "",
+  "rgba(63, 185, 80, 0.85)",
+  "rgba(248, 81, 73, 0.85)",
+  "rgba(88, 166, 255, 0.9)",
+  "rgba(163, 113, 247, 0.85)",
+  "rgba(63, 185, 80, 0.45)",
+  "rgba(248, 81, 73, 0.45)",
+]
 
 type RenderRow =
   | { kind: "line"; index: number; hunkId?: number; hunkFirst?: HunkMeta; top: number; height: number }
@@ -184,6 +209,9 @@ type RenderRow =
     }
   | { kind: "gap"; block: Extract<Block, { kind: "gap" }>; hidden: number; top: number; height: number }
   | { kind: "selbar"; top: number; height: number }
+
+// A file's expanded gaps, valid while its patch and context settings (`key`) stay the same.
+type GapState = { key: string; patch: string; open: Record<number, { top: number; bottom: number } | "all"> }
 
 type HighlightCacheEntry = { lines: Map<number, string>; blended: Map<number, string> }
 const highlightCache = new Map<string, HighlightCacheEntry>()
@@ -223,6 +251,84 @@ const findRowStart = (items: readonly RenderRow[], y: number) => {
     else hi = mid
   }
   return lo
+}
+
+// The index of the section containing `y`, given each section's start offset and a final end offset.
+const sectionAt = (offsets: Float64Array, y: number) => {
+  let lo = 0
+  let hi = offsets.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (offsets[mid + 1] <= y) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+// The scroll offset and height of a scrolling element, updated at most once a frame.
+function createScrollViewport(element: () => HTMLElement | undefined) {
+  const [viewport, setViewport] = createSignal({ top: 0, height: 0 })
+  createEffect(() => {
+    const target = element()
+    if (!target) return
+    let frame = 0
+    const sync = () => {
+      frame = 0
+      const top = target.scrollTop
+      const height = target.clientHeight
+      setViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(sync)
+    }
+    sync()
+    target.addEventListener("scroll", schedule, { passive: true })
+    const observer = new ResizeObserver(schedule)
+    observer.observe(target)
+    onCleanup(() => {
+      cancelAnimationFrame(frame)
+      target.removeEventListener("scroll", schedule)
+      observer.disconnect()
+    })
+  })
+  return viewport
+}
+
+type ListWindow = { start: number; end: number; top: number; bottom: number }
+const sameWindow = (a: ListWindow, b: ListWindow) =>
+  a.start === b.start && a.end === b.end && a.top === b.top && a.bottom === b.bottom
+
+// The rows of a list (each with its `top`, sorted) that fall within the viewport plus `overscan` on either side, and
+// the space to leave above and below them.
+const listWindow = (
+  rows: readonly { top: number }[],
+  height: number,
+  viewport: { top: number; height: number },
+  overscan: number,
+): ListWindow => {
+  const from = viewport.top - overscan
+  const to = viewport.top + Math.max(viewport.height, MIN_VIEWPORT_PX) + overscan
+  let lo = 0
+  let hi = rows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if ((mid + 1 < rows.length ? rows[mid + 1].top : height) <= from) lo = mid + 1
+    else hi = mid
+  }
+  const start = lo
+  hi = rows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (rows[mid].top < to) lo = mid + 1
+    else hi = mid
+  }
+  const end = lo
+  return {
+    start,
+    end,
+    top: start < rows.length ? rows[start].top : height,
+    bottom: end < rows.length ? height - rows[end].top : 0,
+  }
 }
 
 const findRowEnd = (items: readonly RenderRow[], y: number) => {
@@ -316,11 +422,26 @@ const isTestFile = (name: string) =>
   /_spec\.rb$/.test(name) ||
   /(?:test|spec)\.(java|kt|swift)$/.test(name)
 
-const isTestPath = (path: string) => {
+// Path checks run for every listed file on each refresh and filter change, so results are kept per path.
+const PATH_CHECK_CACHE_MAX = 60_000
+const cachedCheck = (check: (path: string) => boolean) => {
+  const cache = new Map<string, boolean>()
+  return (path: string) => {
+    let result = cache.get(path)
+    if (result === undefined) {
+      if (cache.size >= PATH_CHECK_CACHE_MAX) cache.clear()
+      result = check(path)
+      cache.set(path, result)
+    }
+    return result
+  }
+}
+
+const isTestPath = cachedCheck((path) => {
   const lower = path.toLowerCase()
   const name = lower.split("/").pop() ?? lower
   return isTestFile(name) || /(^|\/)__tests__\//.test(lower)
-}
+})
 
 const LOCKFILES = new Set([
   "package-lock.json",
@@ -337,7 +458,7 @@ const LOCKFILES = new Set([
   "go.sum",
 ])
 
-const isGeneratedPath = (path: string) => {
+const isGeneratedPath = cachedCheck((path) => {
   const lower = path.toLowerCase()
   const name = lower.split("/").pop() ?? lower
   return (
@@ -350,7 +471,7 @@ const isGeneratedPath = (path: string) => {
     /\.map$/.test(name) ||
     /(^|\/)(dist|generated|__generated__)\//.test(lower)
   )
-}
+})
 
 const badgeOf = (path: string): FileBadge => {
   const name = (path.split("/").pop() ?? path).toLowerCase()
@@ -381,16 +502,32 @@ const dirOf = (path: string) => {
 
 type TreeNode = { name: string; path: string; dirs: TreeNode[]; files: ChangedFile[] }
 
+// The same order as localeCompare, without setting up a comparison for every pair.
+const collator = new Intl.Collator()
+
+// Searching lowercases every listed path on each keystroke, so each file's stays cached.
+const lowerPaths = new WeakMap<ChangedFile, string>()
+const lowerPath = (file: ChangedFile) => {
+  let lower = lowerPaths.get(file)
+  if (lower === undefined) {
+    lower = file.path.toLowerCase()
+    lowerPaths.set(file, lower)
+  }
+  return lower
+}
+
 function buildTree(files: readonly ChangedFile[]): TreeNode {
   const root: TreeNode = { name: "", path: "", dirs: [], files: [] }
+  const byPath = new Map<string, TreeNode>()
   for (const file of files) {
     const parts = file.path.split("/")
     let node = root
-    for (const part of parts.slice(0, -1)) {
-      const path = node.path ? `${node.path}/${part}` : part
-      let child = node.dirs.find((dir) => dir.name === part)
+    for (let i = 0; i < parts.length - 1; i++) {
+      const path = node.path ? `${node.path}/${parts[i]}` : parts[i]
+      let child = byPath.get(path)
       if (!child) {
-        child = { name: part, path, dirs: [], files: [] }
+        child = { name: parts[i], path, dirs: [], files: [] }
+        byPath.set(path, child)
         node.dirs.push(child)
       }
       node = child
@@ -404,22 +541,32 @@ function buildTree(files: readonly ChangedFile[]): TreeNode {
       const child = current.dirs[0]
       current = { name: `${current.name} / ${child.name}`, path: child.path, dirs: child.dirs, files: child.files }
     }
-    const sort = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
+    const sort = (a: { name: string }, b: { name: string }) => collator.compare(a.name, b.name)
     return {
       ...current,
       dirs: current.dirs.map(compress).sort(sort),
-      files: [...current.files].sort((a, b) => basename(a.path).localeCompare(basename(b.path))),
+      files: [...current.files].sort((a, b) => collator.compare(basename(a.path), basename(b.path))),
     }
   }
   return compress(root)
 }
 
-const filesUnder = (node: TreeNode): ChangedFile[] => [...node.files, ...node.dirs.flatMap(filesUnder)]
+// Tree nodes don't change once built, so each folder's file list is collected once.
+const filesUnderCache = new WeakMap<TreeNode, ChangedFile[]>()
+const filesUnder = (node: TreeNode): ChangedFile[] => {
+  let files = filesUnderCache.get(node)
+  if (!files) {
+    files = [...node.files, ...node.dirs.flatMap(filesUnder)]
+    filesUnderCache.set(node, files)
+  }
+  return files
+}
 
-const pathsOf = (node: TreeNode) =>
-  filesUnder(node)
-    .map((file) => file.path)
-    .join("\n")
+const samePaths = (a: TreeNode, b: TreeNode) => {
+  const left = filesUnder(a)
+  const right = filesUnder(b)
+  return left.length === right.length && left.every((file, index) => file.path === right[index].path)
+}
 
 type StageState = "none" | "partial" | "all"
 const stageStateOf = (files: readonly ChangedFile[]): StageState => {
@@ -449,6 +596,19 @@ const statusOf = (file: ChangedFile, mode: DiffMode) => {
         ? file.unstaged
         : (file.unstaged ?? file.staged)
   return letter === "?" ? "A" : (letter ?? "M")
+}
+
+// Deleted files and lockfiles rarely need line-by-line review, so they start as a one-line summary.
+const minimizedOf = (file: ChangedFile, mode: DiffMode): "deleted" | "lockfile" | undefined => {
+  if (statusOf(file, mode) === "D") return "deleted"
+  if (LOCKFILES.has(basename(file.path).toLowerCase())) return "lockfile"
+  return undefined
+}
+
+const isLargeDiff = (file: ChangedFile, mode: DiffMode) => {
+  const { added, deleted } = countsIn(file, mode)
+  const total = added + deleted
+  return total > LARGE_DIFF_LINES || (isGeneratedPath(file.path) && total > LARGE_GENERATED_LINES)
 }
 
 function Checkbox(props: {
@@ -610,7 +770,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     )
     const mode = (): DiffMode => (commitView() ? "range" : workMode())
     const [commits, setCommits] = createSignal<BranchCommits>()
-    const [rangeFiles, setRangeFiles] = createStore<{ key?: string; files: ChangedFile[] }>({ files: [] })
+    const [rangeFiles, setRangeFiles] = createStore<{ key?: string; files: ChangedFile[]; total: number }>({
+      files: [],
+      total: 0,
+    })
     // The commits a commit view compares; undefined until the commit list has loaded.
     const range = createMemo(
       () => {
@@ -623,16 +786,32 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       { equals: (a, b) => a?.from === b?.from && a?.to === b?.to },
     )
     // Refreshes are reconciled by path, so unchanged files keep their rows and loaded diffs instead of re-rendering.
-    const [changes, setChanges] = createStore<{ loaded: boolean; branch?: string; files: ChangedFile[] }>({
+    const [changes, setChanges] = createStore<{
+      loaded: boolean
+      branch?: string
+      files: ChangedFile[]
+      total: number
+    }>({
       loaded: false,
       files: [],
+      total: 0,
     })
+    // Bumped whenever the listed files are replaced or updated. Computations over the whole list depend on it and read
+    // the files untracked, rather than subscribing to every field of tens of thousands of files; rows on screen still
+    // track their own file.
+    const [filesVersion, setFilesVersion] = createSignal(0)
+    const bumpFiles = () => setFilesVersion((v) => v + 1)
     const [error, setError] = createSignal<string>()
     const [selected, setSelected] = createSignal<string>()
     type LineSelection = { path: string; anchor: number; focus: number; lines: readonly DiffLine[] }
     const [lineSelection, setLineSelection] = createSignal<LineSelection>()
     const [draggingPath, setDraggingPath] = createSignal<string>()
     const [commentOpen, setCommentOpen] = createSignal(false)
+    const [draft, setDraft] = createStore<{ text: string; to: "agent" | "pr" }>({ text: "", to: "agent" })
+    createEffect(() => {
+      if (!commentOpen()) setDraft("text", "")
+    })
+    const gapStates = new Map<string, GapState>()
     const stopDrag = () => {
       setDraggingPath(undefined)
     }
@@ -719,7 +898,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (value) commitDrafts.set(props.directory, value)
       else commitDrafts.delete(props.directory)
     }
-    const stagedCount = createMemo(() => changes.files.filter((file) => !!file.staged).length)
+    const stagedCount = createMemo(() => {
+      void filesVersion()
+      return untrack(() => changes.files.filter((file) => !!file.staged).length)
+    })
     const canCommit = () => stagedCount() > 0 && commitMsg().trim().length > 0 && !committing() && !busy()
     const isMac = ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
     const modEnter = isMac ? "⌘↵" : "Ctrl+Enter"
@@ -807,21 +989,58 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     }
 
     let generation = 0
-    const load = async () => {
+    const fetchChanges = async () => {
       const rpc = deps.rpc()
       if (!rpc) return
       const current = ++generation
+      const directory = props.directory
+      // The panel shows the cached result for this folder, so the server can answer "unchanged" against its version.
+      const shown = untrack(() => changes.loaded) ? getLru(changesCache, directory) : undefined
       try {
-        const result = (await rpc.gitChanges({ directory: props.directory })) as Changes
+        const result = (await rpc.gitChanges({
+          directory,
+          ...(shown?.version ? { since: shown.version } : {}),
+        })) as Changes
         if (current !== generation) return
-        putLru(changesCache, props.directory, result, DIR_CACHE_MAX)
-        setChanges("files", reconcile(result.files, { key: "path" }))
-        setChanges({ loaded: true, branch: result.branch })
+        if (result.unchanged && shown) {
+          setError(undefined)
+          return
+        }
+        putLru(changesCache, directory, result, DIR_CACHE_MAX)
+        // Matching tens of thousands of entries against an empty list only costs time.
+        batch(() => {
+          const files = storeCopy(result.files)
+          setChanges("files", changes.files.length ? reconcile(files, { key: "path" }) : files)
+          setChanges({ loaded: true, branch: result.branch, total: result.total })
+          bumpFiles()
+        })
         setError(undefined)
       } catch (cause) {
         if (current === generation) setError(cause instanceof Error ? cause.message : String(cause))
       }
       if (commitView()) void loadCommits()
+    }
+    // One refresh runs at a time: a status of a very large change can take seconds, and overlapping ones only slow
+    // each other down. Requests meanwhile share a single follow-up, which resolves once it has the newer state.
+    let running: Promise<void> | undefined
+    let rerun: Promise<void> | undefined
+    let lastLoadMs = 0
+    const startLoad = () => {
+      const started = performance.now()
+      const task: Promise<void> = fetchChanges().finally(() => {
+        lastLoadMs = performance.now() - started
+        if (running === task) running = undefined
+      })
+      running = task
+      return task
+    }
+    const load = (): Promise<void> => {
+      if (!running) return startLoad()
+      rerun ??= running.then(() => {
+        rerun = undefined
+        return load()
+      })
+      return rerun
     }
 
     let commitsGeneration = 0
@@ -867,8 +1086,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         .gitRangeFiles({ directory: props.directory, ...target })
         .then((result) => {
           if (cancelled) return
-          setRangeFiles("files", reconcile((result as { files: ChangedFile[] }).files, { key: "path" }))
-          setRangeFiles("key", key)
+          const range = result as { files: ChangedFile[]; total: number }
+          batch(() => {
+            setRangeFiles("files", reconcile(range.files, { key: "path" }))
+            setRangeFiles({ key, total: range.total })
+            bumpFiles()
+          })
         })
         .catch((cause: unknown) => !cancelled && setError(cause instanceof Error ? cause.message : String(cause)))
     })
@@ -882,28 +1105,46 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const directory = props.directory
       const cachedChanges = getLru(changesCache, directory)
       if (cachedChanges) {
-        setChanges("files", reconcile(cachedChanges.files, { key: "path" }))
-        setChanges({ loaded: true, branch: cachedChanges.branch })
+        setChanges("files", reconcile(storeCopy(cachedChanges.files), { key: "path" }))
+        setChanges({ loaded: true, branch: cachedChanges.branch, total: cachedChanges.total })
+        bumpFiles()
       } else {
-        setChanges({ loaded: false, branch: undefined, files: [] })
+        setChanges({ loaded: false, branch: undefined, files: [], total: 0 })
+        bumpFiles()
       }
       setCommits(getLru(commitsCache, commitsKey(directory, untrack(commitBase))))
-      // This effect also re-runs when the RPC client or commit base changes (load and loadCommits read them); only a
-      // real folder change drops the commit view, so the one restored for this session survives startup.
+      // This effect also re-runs when the RPC client or commit base changes (startLoad and loadCommits read them); only
+      // a real folder change drops the commit view, so the one restored for this session survives startup.
       if (directoryShown !== undefined && directoryShown !== directory) setCommitView(undefined)
       directoryShown = directory
       setSelected(undefined)
       setCommitMsg(commitDrafts.get(directory) ?? "")
       minimapMarks.clear()
       setMinimapVer((v) => v + 1)
+      gapStates.clear()
+      setForcedFiles(reconcile({}))
       savedScrollTop = 0
-      void load()
+      // A refresh still running for the previous folder would only delay this one; its result is discarded anyway.
+      void startLoad()
       void loadCommits()
     })
-    const poll = setInterval(() => {
-      if (!document.hidden && visible()) void load()
-    }, POLL_MS)
-    onCleanup(() => clearInterval(poll))
+    // Polls stay at least POLL_BACKOFF refresh durations apart, so slow repositories aren't kept busy refreshing.
+    let pollTimer: ReturnType<typeof setTimeout> | undefined
+    let polling = true
+    const schedulePoll = () => {
+      pollTimer = setTimeout(
+        async () => {
+          if (!document.hidden && visible()) await load()
+          if (polling) schedulePoll()
+        },
+        Math.max(POLL_MS, lastLoadMs * POLL_BACKOFF),
+      )
+    }
+    schedulePoll()
+    onCleanup(() => {
+      polling = false
+      clearTimeout(pollTimer)
+    })
     createEffect(() => {
       const rpc = deps.rpc()
       if (!rpc) return
@@ -920,48 +1161,83 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const resetFilters = () => setFilters({ deleted: true, tests: true, generated: true })
 
     const files = () => (commitView() ? rangeFiles.files : changes.files)
+    // Changed files past the server's listing limit, which the panel can't show.
+    const unlisted = () => {
+      const source = commitView() ? rangeFiles : changes
+      return Math.max(0, source.total - source.files.length)
+    }
     const modeFiles = createMemo(() => {
+      void filesVersion()
       const currentMode = mode()
-      return files().filter((file) => inMode(file, currentMode))
+      const list = files()
+      return untrack(() => list.filter((file) => inMode(file, currentMode)))
     })
     const filterCounts = createMemo(() => {
       const currentMode = mode()
-      let deleted = 0
-      let tests = 0
-      let generated = 0
-      for (const file of modeFiles()) {
-        if (statusOf(file, currentMode) === "D") deleted++
-        if (isTestPath(file.path)) tests++
-        if (isGeneratedPath(file.path)) generated++
-      }
-      return { deleted, tests, generated }
+      const list = modeFiles()
+      return untrack(() => {
+        let deleted = 0
+        let tests = 0
+        let generated = 0
+        for (const file of list) {
+          if (statusOf(file, currentMode) === "D") deleted++
+          if (isTestPath(file.path)) tests++
+          if (isGeneratedPath(file.path)) generated++
+        }
+        return { deleted, tests, generated }
+      })
     })
     const visibleFiles = createMemo(() => {
       const currentMode = mode()
       const needle = query().trim().toLowerCase()
-      return modeFiles().filter((file) => {
-        if (!filters.deleted && statusOf(file, currentMode) === "D") return false
-        if (!filters.tests && isTestPath(file.path)) return false
-        if (!filters.generated && isGeneratedPath(file.path)) return false
-        return !needle || file.path.toLowerCase().includes(needle)
-      })
+      const { deleted, tests, generated } = filters
+      const list = modeFiles()
+      if (deleted && tests && generated && !needle) return list
+      return untrack(() =>
+        list.filter((file) => {
+          if (!deleted && statusOf(file, currentMode) === "D") return false
+          if (!tests && isTestPath(file.path)) return false
+          if (!generated && isGeneratedPath(file.path)) return false
+          return !needle || lowerPath(file).includes(needle)
+        }),
+      )
     })
     // Rebuilt only when the set of listed paths changes; counts and staging update in place.
-    const tree = createMemo(() => buildTree(visibleFiles()), undefined, {
-      equals: (previous, next) => pathsOf(previous) === pathsOf(next),
-    })
-    const totals = (target: WorkMode) =>
-      changes.files
-        .filter((file) => inMode(file, target))
-        .reduce(
-          (sum, file) => {
+    const tree = createMemo(
+      () => {
+        const list = visibleFiles()
+        return untrack(() => buildTree(list))
+      },
+      undefined,
+      { equals: samePaths },
+    )
+    // Each working-copy mode's line totals, worked out in one pass.
+    const modeTotals = createMemo(() => {
+      void filesVersion()
+      return untrack(() => {
+        const sums = Object.fromEntries(MODES.map((target) => [target, { added: 0, deleted: 0 }])) as Record<
+          WorkMode,
+          { added: number; deleted: number }
+        >
+        for (const file of changes.files) {
+          for (const target of MODES) {
+            if (!inMode(file, target)) continue
             const counts = countsIn(file, target)
-            return { added: sum.added + counts.added, deleted: sum.deleted + counts.deleted }
-          },
-          { added: 0, deleted: 0 },
-        )
+            sums[target].added += counts.added
+            sums[target].deleted += counts.deleted
+          }
+        }
+        return sums
+      })
+    })
+    const totals = (target: WorkMode) => modeTotals()[target]
 
     const listed = createMemo(() => filesUnder(tree()))
+    // Paths never change for a file, so they are read once without subscribing to each.
+    const listedPaths = createMemo(() => {
+      const list = listed()
+      return untrack(() => list.map((file) => file.path))
+    })
     const [collapsedFiles, setCollapsedFiles] = createStore<Record<string, boolean>>({})
     const [showAllLines, setShowAllLines] = createSignal(false)
     const contextStep = () => {
@@ -996,13 +1272,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         ? ctx.t("changes.splitPaused")
         : ctx.t(deps.prefs.layout() === "split" ? "changes.unified" : "changes.split")
 
-    const allCollapsed = () => listed().length > 0 && listed().every((file) => collapsedFiles[file.path])
+    const allCollapsed = () => listedPaths().length > 0 && listedPaths().every((path) => collapsedFiles[path])
     const toggleAll = () => {
       const collapse = !allCollapsed()
-      setCollapsedFiles(Object.fromEntries(listed().map((file) => [file.path, collapse])))
+      setCollapsedFiles(Object.fromEntries(listedPaths().map((path) => [path, collapse])))
     }
     const [scroller, setScroller] = createSignal<HTMLElement>()
     const [scrollViewport, setScrollViewport] = createSignal({ top: 0, height: 0 })
+    const [scrollHeight, setScrollHeight] = createSignal(0)
     let savedScrollTop = 0
     // Share one rAF-coalesced scroll + resize listener across all virtualized diffs in the panel.
     createEffect(() => {
@@ -1015,6 +1292,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         const top = root.scrollTop
         savedScrollTop = top
         setScrollViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
+        setScrollHeight(root.scrollHeight)
       }
       const schedule = () => {
         if (raf) return
@@ -1124,7 +1402,174 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         setScrollViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
       })
     })
+    // Only the file sections near the viewport are mounted; spacers stand in for the rest, sized from each section's
+    // last measured height, or an estimate until it has been on screen, so a change to thousands of files keeps a
+    // small DOM.
     const sections = new Map<string, HTMLElement>()
+    const sectionHeights = new Map<string, number>()
+    const [heightsVersion, setHeightsVersion] = createSignal(0)
+    createEffect(
+      on(
+        [
+          mode,
+          layout,
+          () => deps.prefs.wrap(),
+          () => deps.prefs.ignoreWhitespace(),
+          contextLines,
+          showAllLines,
+          () => props.directory,
+        ],
+        () => {
+          // Mounted sections keep theirs: a section whose size doesn't change gets no new measurement.
+          for (const path of [...sectionHeights.keys()]) if (!sections.has(path)) sectionHeights.delete(path)
+          for (const path of [...minimapMarks.keys()]) if (!sections.has(path)) minimapMarks.delete(path)
+          setHeightsVersion((v) => v + 1)
+          setMinimapVer((v) => v + 1)
+        },
+        { defer: true },
+      ),
+    )
+    const sectionObserver = new ResizeObserver((entries) => {
+      let changed = false
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement
+        const path = element.dataset.path
+        if (!path || !element.isConnected || unwrap(collapsedFiles)[path]) continue
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight
+        if (sectionHeights.get(path) === height) continue
+        sectionHeights.set(path, height)
+        changed = true
+      }
+      if (changed) setHeightsVersion((v) => v + 1)
+    })
+    onCleanup(() => sectionObserver.disconnect())
+    const bindSection = (path: string, element: HTMLElement) => {
+      sections.set(path, element)
+      sectionObserver.observe(element)
+      onCleanup(() => {
+        sectionObserver.unobserve(element)
+        if (sections.get(path) === element) sections.delete(path)
+      })
+    }
+    const [forcedFiles, setForcedFiles] = createStore<Record<string, boolean>>({})
+    const estimateHeight = (
+      file: ChangedFile,
+      index: number,
+      state: { collapsed: boolean; forced: boolean; mode: DiffMode; context: number },
+    ) => {
+      const head = FILE_HEAD_HEIGHT + 1 + (index === 0 ? 0 : 1)
+      if (state.collapsed) return head
+      if (!state.forced && (minimizedOf(file, state.mode) || isLargeDiff(file, state.mode))) return head + GATE_HEIGHT
+      const { added, deleted } = countsIn(file, state.mode)
+      const changed = added + deleted
+      if (changed === 0) return head + EMPTY_BODY_HEIGHT
+      if (statusOf(file, state.mode) === "A") return head + changed * LINE_HEIGHT + BODY_PADDING
+      const hunks = Math.min(50, Math.ceil(changed / 6))
+      const rows = changed + 2 * state.context * hunks
+      return head + rows * LINE_HEIGHT + (hunks - 1) * GAP_HEIGHT + BODY_PADDING
+    }
+    // Estimates only change with the files and settings; a section measuring itself only redoes the sums below.
+    const sectionEstimates = createMemo(() => {
+      void filesVersion()
+      const files = listed()
+      const currentMode = mode()
+      const context = contextLines()
+      // Only the collapsed and forced flags are tracked per file; the files' own fields come with filesVersion.
+      const paths = listedPaths()
+      const collapsed = new Uint8Array(files.length)
+      const forced = new Uint8Array(files.length)
+      for (let i = 0; i < files.length; i++) {
+        collapsed[i] = collapsedFiles[paths[i]] ? 1 : 0
+        forced[i] = forcedFiles[paths[i]] ? 1 : 0
+      }
+      return untrack(() => {
+        const estimates = new Float64Array(files.length)
+        // The minimap's mark for a file whose diff hasn't been on screen: a faint tick in its larger change's colour.
+        const tints = new Uint8Array(files.length)
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i]
+          estimates[i] = estimateHeight(file, i, {
+            collapsed: !!collapsed[i],
+            forced: !!forced[i],
+            mode: currentMode,
+            context,
+          })
+          const { added, deleted } = countsIn(file, currentMode)
+          tints[i] = !added && !deleted ? 0 : added >= deleted ? MINIMAP_CODES.addedFile : MINIMAP_CODES.deletedFile
+        }
+        return { files, estimates, collapsed, tints }
+      })
+    })
+    // Where each listed file's section starts; offsets[files.length] is where the last one ends.
+    const sectionModel = createMemo(() => {
+      void heightsVersion()
+      const { files, estimates, collapsed } = sectionEstimates()
+      const offsets = new Float64Array(files.length + 1)
+      for (let i = 0; i < files.length; i++) {
+        const measured = collapsed[i] ? undefined : sectionHeights.get(files[i].path)
+        offsets[i + 1] = offsets[i] + (measured ?? estimates[i])
+      }
+      return { files, offsets }
+    })
+    const sectionWindow = createMemo(
+      () => {
+        const { files, offsets } = sectionModel()
+        const vp = scrollViewport()
+        const from = vp.top - SECTION_OVERSCAN_PX
+        const to = vp.top + Math.max(vp.height, MIN_VIEWPORT_PX) + SECTION_OVERSCAN_PX
+        const start = Math.min(files.length, sectionAt(offsets, from))
+        const end = Math.min(files.length, sectionAt(offsets, to) + 1)
+        return { start, end, top: offsets[start], bottom: offsets[files.length] - offsets[end] }
+      },
+      undefined,
+      {
+        equals: (a, b) => a.start === b.start && a.end === b.end && a.top === b.top && a.bottom === b.bottom,
+      },
+    )
+    // Keeps what's on screen still when sections settle at their measured height: the first section that starts inside
+    // the view (or, when one section fills it, the section at its top) keeps its offset from the view's top. The
+    // browser's own scroll anchoring is off for the diff column; it picks a row as its anchor, and loses it whenever
+    // that row is re-rendered in the same frame.
+    let anchorModel: { files: ChangedFile[]; offsets: Float64Array } | undefined
+    createEffect(() => {
+      const model = sectionModel()
+      const previous = anchorModel
+      anchorModel = model
+      const root = untrack(scroller)
+      if (!root || !previous || previous.files.length === 0) return
+      const top = root.scrollTop
+      if (top <= 0) return
+      let index = Math.min(previous.files.length - 1, sectionAt(previous.offsets, top))
+      const bottom = top + root.clientHeight
+      if (previous.offsets[index] < top && index + 1 < previous.files.length && previous.offsets[index + 1] < bottom)
+        index++
+      const path = previous.files[index].path
+      const next = model.files === previous.files ? index : model.files.findIndex((file) => file.path === path)
+      if (next === -1) return
+      const target = model.offsets[next] + (top - previous.offsets[index])
+      if (Math.abs(top - target) >= 1) root.scrollTop = target
+    })
+    const windowFiles = createMemo(() => {
+      const { start, end } = sectionWindow()
+      return sectionModel().files.slice(start, end)
+    })
+    // A section's body height in its estimate, which its placeholder takes while the diff loads.
+    const bodyEstimate = (file: ChangedFile) =>
+      untrack(() =>
+        estimateHeight(file, 1, {
+          collapsed: false,
+          forced: !!forcedFiles[file.path],
+          mode: mode(),
+          context: contextLines(),
+        }),
+      ) -
+      (FILE_HEAD_HEIGHT + 2)
+    const sectionOffset = (path: string) => {
+      const { files, offsets } = sectionModel()
+      const index = files.findIndex((file) => file.path === path)
+      return index === -1 ? undefined : offsets[index]
+    }
+
     const minimapMarks = new Map<string, MinimapMark[]>()
     const [minimapVer, setMinimapVer] = createSignal(0)
     const [minimapCanvas, setMinimapCanvas] = createSignal<HTMLCanvasElement>()
@@ -1141,14 +1586,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
       root.scrollTop = Math.max(0, ratio * root.scrollHeight - root.clientHeight / 2)
     }
-    createEffect(() => {
-      const canvas = minimapCanvas()
-      const root = scroller()
-      const files = listed()
-      const vp = scrollViewport()
-      void minimapVer()
-      void layout()
-      if (!canvas || !root || files.length === 0) return
+    const drawMinimap = (canvas: HTMLCanvasElement, root: HTMLElement) => {
+      const { files, offsets } = sectionModel()
       const rect = canvas.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -1161,51 +1600,83 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const g = canvas.getContext("2d")
       if (!g) return
       g.clearRect(0, 0, w, h)
-      const totalH = Math.max(root.scrollHeight, vp.height, 1)
-      const colors: Record<MinimapMark["kind"], string> = {
-        a: "rgba(63, 185, 80, 0.85)",
-        d: "rgba(248, 81, 73, 0.85)",
-        b: "rgba(88, 166, 255, 0.9)",
-        m: "rgba(163, 113, 247, 0.85)",
-      }
+      const totalH = Math.max(root.scrollHeight, 1)
+      setScrollHeight(root.scrollHeight)
       const tickH = Math.max(2 * dpr, Math.round(2 * dpr))
       const padX = Math.round(2 * dpr)
       const barW = Math.max(2 * dpr, w - padX * 2)
-      for (const file of files) {
-        const el = sections.get(file.path)
-        if (!el) continue
-        const secTop = el.offsetTop
-        const secH = el.offsetHeight
-        if (secH <= 0) continue
-        const marks = minimapMarks.get(file.path)
+      // Thousands of files share a few hundred pixel rows, so each row keeps only the last mark that lands on it and
+      // the canvas is filled once per run of equal rows.
+      const pixels = new Uint8Array(h)
+      const paint = (offset: number, code: number) => {
+        const y = Math.round((offset / totalH) * (h - tickH))
+        pixels.fill(code, Math.max(0, y), Math.min(h, y + tickH))
+      }
+      const { tints } = sectionEstimates()
+      const collapsed = unwrap(collapsedFiles)
+      for (let i = 0; i < files.length; i++) {
+        const secTop = offsets[i]
+        const secH = offsets[i + 1] - secTop
+        const marks = collapsed[files[i].path] ? undefined : minimapMarks.get(files[i].path)
         if (marks && marks.length > 0) {
-          for (const mark of marks) {
-            const y = Math.round(((secTop + mark.ratio * secH) / totalH) * (h - tickH))
-            g.fillStyle = colors[mark.kind]
-            g.fillRect(padX, y, barW, tickH)
-          }
-        } else {
-          const c = countsIn(file, mode())
-          if (c.added || c.deleted) {
-            const y = Math.round((secTop / totalH) * (h - tickH))
-            g.fillStyle = c.added >= c.deleted ? "rgba(63, 185, 80, 0.45)" : "rgba(248, 81, 73, 0.45)"
-            g.fillRect(padX, y, barW, tickH)
-          }
+          for (const mark of marks) paint(secTop + mark.ratio * secH, MINIMAP_CODES[mark.kind])
+        } else if (tints[i]) paint(secTop, tints[i])
+      }
+      for (let y = 0; y < h;) {
+        const code = pixels[y]
+        let end = y + 1
+        while (end < h && pixels[end] === code) end++
+        if (code) {
+          g.fillStyle = MINIMAP_COLORS[code]
+          g.fillRect(padX, y, barW, end - y)
         }
+        y = end
       }
-      // Subtle translucent viewport thumb showing current scroll position along the file list.
-      if (totalH > vp.height && vp.height > 0) {
-        const thumbTop = Math.round((vp.top / totalH) * h)
-        const thumbH = Math.max(14 * dpr, Math.round((vp.height / totalH) * h))
-        g.fillStyle = "rgba(155, 165, 185, 0.18)"
-        g.fillRect(0, thumbTop, w, thumbH)
-      }
+    }
+    // Marks redraw when the files, their heights or their changes do, at most every MINIMAP_REDRAW_MS since sections
+    // settle continuously while scrolling; scrolling itself only moves the thumb, a separate element.
+    let minimapTimer: ReturnType<typeof setTimeout> | undefined
+    let minimapFrame = 0
+    onCleanup(() => {
+      clearTimeout(minimapTimer)
+      cancelAnimationFrame(minimapFrame)
     })
+    const scheduleMinimap = () => {
+      if (minimapTimer !== undefined) return
+      minimapTimer = setTimeout(() => {
+        minimapFrame = requestAnimationFrame(() => {
+          minimapTimer = undefined
+          untrack(() => {
+            const canvas = minimapCanvas()
+            const root = scroller()
+            if (canvas && root) drawMinimap(canvas, root)
+          })
+        })
+      }, MINIMAP_REDRAW_MS)
+    }
+    createEffect(() => {
+      const canvas = minimapCanvas()
+      const root = scroller()
+      void sectionModel()
+      void minimapVer()
+      void layout()
+      if (!canvas || !root) return
+      scheduleMinimap()
+      const observer = new ResizeObserver(scheduleMinimap)
+      observer.observe(canvas)
+      onCleanup(() => observer.disconnect())
+    })
+    const minimapThumb = () => {
+      const total = scrollHeight()
+      const vp = scrollViewport()
+      if (total <= vp.height || vp.height <= 0) return undefined
+      return { top: `${(vp.top / total) * 100}%`, height: `${(vp.height / total) * 100}%` }
+    }
 
     // Picking a file in the tree scrolls its diff into view, expanding it first when it was collapsed.
-    // Diffs load lazily and grow from a short placeholder as they near the viewport, so a single scroll lands on
-    // whatever file ends up at the old offset. The target stays pinned to the top until layout settles or the
-    // person scrolls themselves.
+    // Diffs load lazily and sections off screen are only estimated, so a single scroll lands on whatever file ends up
+    // at the old offset. The target stays pinned to the top until layout settles or the person scrolls themselves;
+    // until its section is mounted, its estimated offset brings it into the window.
     let stopPinning: (() => void) | undefined
     onCleanup(() => stopPinning?.())
     const reveal = (path: string) => {
@@ -1213,9 +1684,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       setCollapsedFiles(path, false)
       stopPinning?.()
       queueMicrotask(() => {
-        const section = sections.get(path)
         const container = scroller()
-        if (!section || !container) return
+        if (!container || sectionOffset(path) === undefined) return
         let frame = 0
         const deadline = performance.now() + REVEAL_PIN_MS
         const stop = () => {
@@ -1224,9 +1694,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           if (stopPinning === stop) stopPinning = undefined
         }
         const pin = () => {
-          if (!section.isConnected || performance.now() > deadline) return stop()
+          const section = sections.get(path)
+          const offset = section?.isConnected ? section.offsetTop : sectionOffset(path)
+          if (offset === undefined || performance.now() > deadline) return stop()
           const max = container.scrollHeight - container.clientHeight
-          const top = Math.min(section.offsetTop, max)
+          const top = Math.min(offset, max)
           if (Math.abs(container.scrollTop - top) > 1) container.scrollTop = top
           frame = requestAnimationFrame(pin)
         }
@@ -1352,9 +1824,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const viewedCount = createMemo(() => {
       if (!viewedTarget()) return undefined
       const map = viewed()
-      const known = listed().filter((file) => map[file.path] !== undefined)
+      const known = listedPaths().filter((path) => map[path] !== undefined)
       if (known.length === 0) return undefined
-      return { viewed: known.filter((file) => map[file.path] === "VIEWED").length, total: known.length }
+      return { viewed: known.filter((path) => map[path] === "VIEWED").length, total: known.length }
     })
 
     let lastCommitsSeq = 0
@@ -1887,103 +2359,125 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       </Show>
     )
 
-    function TreeRows(rowProps: { node: TreeNode; depth: number }) {
+    // The tree as a flat list of fixed-height rows, so only those near the list's viewport are mounted. Consecutive file
+    // rows are separated by a border inside the row.
+    type TreeRow =
+      | { kind: "dir"; node: TreeNode; depth: number; top: number }
+      | { kind: "file"; file: ChangedFile; depth: number; top: number; sep: boolean }
+    const treeRows = createMemo(() => {
+      const rows: TreeRow[] = []
+      let top = 0
+      let afterFile = false
+      const walk = (node: TreeNode, depth: number) => {
+        for (const dir of node.dirs) {
+          rows.push({ kind: "dir", node: dir, depth, top })
+          top += TREE_ROW_HEIGHT
+          afterFile = false
+          if (!folded[dir.path]) walk(dir, depth + 1)
+        }
+        for (const file of node.files) {
+          rows.push({ kind: "file", file, depth, top, sep: afterFile })
+          top += TREE_ROW_HEIGHT
+          afterFile = true
+        }
+      }
+      walk(tree(), 0)
+      return { rows, height: top }
+    })
+    const [treeList, setTreeList] = createSignal<HTMLElement>()
+    const treeViewport = createScrollViewport(treeList)
+    const treeWindow = createMemo(
+      () => listWindow(treeRows().rows, treeRows().height, treeViewport(), TREE_OVERSCAN_PX),
+      undefined,
+      { equals: sameWindow },
+    )
+    const visibleTreeRows = createMemo(() => {
+      const { start, end } = treeWindow()
+      return treeRows().rows.slice(start, end)
+    })
+
+    const DirRow = (rowProps: { node: TreeNode; depth: number }) => {
+      const dir = rowProps.node
+      const group = () => filesUnder(dir)
       return (
-        <>
-          <For each={rowProps.node.dirs}>
-            {(dir) => {
-              const group = () => filesUnder(dir)
-              return (
-                <>
-                  <div
-                    class="wcp-row wcp-dir"
-                    style={{ "padding-left": `${8 + rowProps.depth * 12}px` }}
-                    onClick={() => setFolded(dir.path, !folded[dir.path])}
-                  >
-                    <Guides depth={rowProps.depth} />
-                    <ui.Icon
-                      name={folded[dir.path] ? "chevron-right" : "chevron-down"}
-                      size="small"
-                      class="wcp-chevron"
-                    />
-                    <Show when={!commitView()}>
-                      <Checkbox state={stageStateOf(group())} label={dir.path} onToggle={() => toggle(group())} />
-                    </Show>
-                    <span class="wcp-name">{dir.name}</span>
-                    <span class="wcp-spacer" />
-                    <Show when={canRevert(group())}>
-                      <span class="wcp-row-revert" onClick={(event) => event.stopPropagation()}>
-                        <ui.Tooltip value={ctx.t("changes.revertFolder")}>
-                          <ui.IconButton
-                            icon="arrow-undo-down"
-                            size="small"
-                            variant="ghost-muted"
-                            label={ctx.t("changes.revertFolder")}
-                            onClick={() => void revert(group())}
-                          />
-                        </ui.Tooltip>
-                      </span>
-                    </Show>
-                  </div>
-                  <Show when={!folded[dir.path]}>
-                    <TreeRows node={dir} depth={rowProps.depth + 1} />
-                  </Show>
-                </>
-              )
-            }}
-          </For>
-          <For each={rowProps.node.files}>
-            {(file) => {
-              const badge = badgeOf(file.path)
-              const counts = () => countsIn(file, mode())
-              return (
-                <div
-                  class="wcp-row wcp-file"
-                  classList={{
-                    "wcp-selected": selected() === file.path,
-                    "wcp-file-viewed": viewedState(file.path) === "VIEWED",
-                  }}
-                  style={{ "padding-left": `${8 + rowProps.depth * 12 + 14}px` }}
-                  title={file.path}
-                  onClick={() => reveal(file.path)}
-                >
-                  <Guides depth={rowProps.depth} />
-                  <Show when={!commitView()}>
-                    <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
-                  </Show>
-                  <ViewedBox path={file.path} />
-                  <span class="wcp-badge" style={{ color: badge.color }}>
-                    {badge.label}
-                  </span>
-                  <span class="wcp-name">{basename(file.path)}</span>
-                  <span class="wcp-spacer" />
-                  <span class="wcp-meta">
-                    <Show when={counts().added}>
-                      <span class="wcp-added">+{counts().added}</span>
-                    </Show>
-                    <Show when={counts().deleted}>
-                      <span class="wcp-deleted">−{counts().deleted}</span>
-                    </Show>
-                    <span class="wcp-status" data-status={statusOf(file, mode())} />
-                  </span>
-                  <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
-                    <span class="wcp-row-revert" onClick={(event) => event.stopPropagation()}>
-                      <ui.Tooltip value={ctx.t("changes.revert")}>
-                        <ui.IconButton
-                          icon="arrow-undo-down"
-                          size="small"
-                          variant="ghost-muted"
-                          label={ctx.t("changes.revert")}
-                          onClick={() => void revert([file])}
-                        />
-                      </ui.Tooltip>
-                    </span>
-                  </Show>
-                </div>
-              )
-            }}
-          </For>
-        </>
+        <div
+          class="wcp-row wcp-dir"
+          style={{ "padding-left": `${8 + rowProps.depth * 12}px` }}
+          onClick={() => setFolded(dir.path, !folded[dir.path])}
+        >
+          <Guides depth={rowProps.depth} />
+          <ui.Icon name={folded[dir.path] ? "chevron-right" : "chevron-down"} size="small" class="wcp-chevron" />
+          <Show when={!commitView()}>
+            <Checkbox state={stageStateOf(group())} label={dir.path} onToggle={() => toggle(group())} />
+          </Show>
+          <span class="wcp-name">{dir.name}</span>
+          <span class="wcp-spacer" />
+          <Show when={canRevert(group())}>
+            <span class="wcp-row-revert" onClick={(event) => event.stopPropagation()}>
+              <ui.Tooltip value={ctx.t("changes.revertFolder")}>
+                <ui.IconButton
+                  icon="arrow-undo-down"
+                  size="small"
+                  variant="ghost-muted"
+                  label={ctx.t("changes.revertFolder")}
+                  onClick={() => void revert(group())}
+                />
+              </ui.Tooltip>
+            </span>
+          </Show>
+        </div>
+      )
+    }
+
+    const FileRow = (rowProps: { file: ChangedFile; depth: number; sep: boolean }) => {
+      const file = rowProps.file
+      const badge = badgeOf(file.path)
+      const counts = () => countsIn(file, mode())
+      return (
+        <div
+          class="wcp-row wcp-file"
+          classList={{
+            "wcp-selected": selected() === file.path,
+            "wcp-file-viewed": viewedState(file.path) === "VIEWED",
+          }}
+          data-sep={rowProps.sep ? "" : undefined}
+          style={{ "padding-left": `${8 + rowProps.depth * 12 + 14}px` }}
+          title={file.path}
+          onClick={() => reveal(file.path)}
+        >
+          <Guides depth={rowProps.depth} />
+          <Show when={!commitView()}>
+            <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
+          </Show>
+          <ViewedBox path={file.path} />
+          <span class="wcp-badge" style={{ color: badge.color }}>
+            {badge.label}
+          </span>
+          <span class="wcp-name">{basename(file.path)}</span>
+          <span class="wcp-spacer" />
+          <span class="wcp-meta">
+            <Show when={counts().added}>
+              <span class="wcp-added">+{counts().added}</span>
+            </Show>
+            <Show when={counts().deleted}>
+              <span class="wcp-deleted">−{counts().deleted}</span>
+            </Show>
+            <span class="wcp-status" data-status={statusOf(file, mode())} />
+          </span>
+          <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
+            <span class="wcp-row-revert" onClick={(event) => event.stopPropagation()}>
+              <ui.Tooltip value={ctx.t("changes.revert")}>
+                <ui.IconButton
+                  icon="arrow-undo-down"
+                  size="small"
+                  variant="ghost-muted"
+                  label={ctx.t("changes.revert")}
+                  onClick={() => void revert([file])}
+                />
+              </ui.Tooltip>
+            </span>
+          </Show>
+        </div>
       )
     }
 
@@ -2014,15 +2508,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     // file, with staging checkboxes. The label shows the file count and, on a PR, how many files are marked viewed.
     const FilesControl = () => {
       const isViewed = (path: string) => viewedState(path) === "VIEWED"
-      // On a PR, files still to review come first, and Hide viewed drops the rest.
-      const shown = () => {
+      // On a PR, files still to review come first, and Hide viewed drops the rest. Only worked out while the menu is open.
+      const shown = createMemo(() => {
+        if (!filesOpen()) return []
         const needle = filesQuery().trim().toLowerCase()
-        const matches = listed().filter((file) => !needle || file.path.toLowerCase().includes(needle))
+        const matches = listed().filter((file) => !needle || lowerPath(file).includes(needle))
         if (!viewedCount()) return matches
         const pending = matches.filter((file) => !isViewed(file.path))
         return hideViewed() ? pending : [...pending, ...matches.filter((file) => isViewed(file.path))]
-      }
-      const firstViewed = () => (viewedCount() ? shown().findIndex((file) => isViewed(file.path)) : -1)
+      })
+      const firstViewed = createMemo(() => (viewedCount() ? shown().findIndex((file) => isViewed(file.path)) : -1))
       const pendingCount = () => (firstViewed() === -1 ? shown().length : firstViewed())
       const label = () => {
         const files = ctx.plural("changes.filesChanged", listed().length)
@@ -2037,8 +2532,51 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
       // Like the other searchable lists, the first match stays highlighted as the search changes, so Enter jumps to it.
       const [highlight, setHighlight] = createSignal(0)
-      let list: HTMLDivElement | undefined
+      const [list, setList] = createSignal<HTMLDivElement>()
       createEffect(on([filesQuery, filesOpen, hideViewed], () => setHighlight(0)))
+      // Rows with their offsets, so only those in view are mounted; a group heading precedes the files to review and
+      // the viewed ones on a PR.
+      type MenuItem =
+        | { kind: "pending" | "viewed"; top: number }
+        | { kind: "file"; file: ChangedFile; index: number; top: number; sep: boolean }
+      const menuItems = createMemo(() => {
+        const files = shown()
+        const first = firstViewed()
+        const grouped = !!viewedCount()
+        const items: MenuItem[] = []
+        let top = 0
+        let afterFile = false
+        files.forEach((file, index) => {
+          const heading = grouped && index === 0 && first !== 0 ? "pending" : index === first ? "viewed" : undefined
+          if (heading) {
+            items.push({ kind: heading, top })
+            top += MENU_GROUP_HEIGHT
+            afterFile = false
+          }
+          items.push({ kind: "file", file, index, top, sep: afterFile })
+          top += TREE_ROW_HEIGHT
+          afterFile = true
+        })
+        return { items, height: top }
+      })
+      const menuViewport = createScrollViewport(list)
+      const menuWindow = createMemo(
+        () => listWindow(menuItems().items, menuItems().height, menuViewport(), TREE_OVERSCAN_PX),
+        undefined,
+        { equals: sameWindow },
+      )
+      const visibleMenuItems = createMemo(() => {
+        const { start, end } = menuWindow()
+        return menuItems().items.slice(start, end)
+      })
+      const scrollMenuTo = (index: number) => {
+        const element = list()
+        const item = menuItems().items.find((entry) => entry.kind === "file" && entry.index === index)
+        if (!element || !item) return
+        if (item.top < element.scrollTop) element.scrollTop = item.top
+        else if (item.top + TREE_ROW_HEIGHT > element.scrollTop + element.clientHeight)
+          element.scrollTop = item.top + TREE_ROW_HEIGHT - element.clientHeight
+      }
       const jump = (path: string) => {
         reveal(path)
         setFilesOpen(false)
@@ -2058,7 +2596,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         event.preventDefault()
         const next = (Math.min(highlight(), count - 1) + step + count) % count
         setHighlight(next)
-        list?.querySelectorAll(".wcp-file")[next]?.scrollIntoView({ block: "nearest" })
+        scrollMenuTo(next)
       }
       const hasFiles = () => listed().length > 0
       return (
@@ -2130,33 +2668,35 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     </label>
                   </Show>
                 </div>
-                <div class="wcp-files-list" ref={list}>
+                <div class="wcp-files-list" ref={setList}>
                   <Show when={shown().length === 0 && hideViewed() && !filesQuery().trim()}>
                     <div class="wcp-menu-note">{ctx.t("changes.allViewed")}</div>
                   </Show>
-                  <For each={shown()}>
-                    {(file, index) => {
-                      const badge = badgeOf(file.path)
-                      const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ""
-                      return (
-                        <>
-                          <Show when={viewedCount() && index() === 0 && pendingCount() > 0}>
-                            <div class="wcp-files-group">{ctx.t("changes.toReview", { count: pendingCount() })}</div>
-                          </Show>
-                          <Show when={index() === firstViewed()}>
+                  <div style={{ "padding-top": `${menuWindow().top}px`, "padding-bottom": `${menuWindow().bottom}px` }}>
+                    <For each={visibleMenuItems()}>
+                      {(item) => {
+                        if (item.kind !== "file")
+                          return (
                             <div class="wcp-files-group">
-                              {ctx.t("changes.viewedGroup", { count: shown().length - pendingCount() })}
+                              {item.kind === "pending"
+                                ? ctx.t("changes.toReview", { count: pendingCount() })
+                                : ctx.t("changes.viewedGroup", { count: shown().length - pendingCount() })}
                             </div>
-                          </Show>
+                          )
+                        const file = item.file
+                        const badge = badgeOf(file.path)
+                        const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ""
+                        return (
                           <div
                             class="wcp-row wcp-file"
                             classList={{
                               "wcp-selected": selected() === file.path,
                               "wcp-file-viewed": isViewed(file.path),
                             }}
-                            data-highlight={Math.min(highlight(), shown().length - 1) === index() ? "" : undefined}
+                            data-sep={item.sep ? "" : undefined}
+                            data-highlight={Math.min(highlight(), shown().length - 1) === item.index ? "" : undefined}
                             title={file.path}
-                            onPointerMove={() => setHighlight(index())}
+                            onPointerMove={() => setHighlight(item.index)}
                             onClick={() => jump(file.path)}
                           >
                             <Show when={!commitView()}>
@@ -2175,10 +2715,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                             <span class="wcp-spacer" />
                             <span class="wcp-status" data-status={statusOf(file, mode())} />
                           </div>
-                        </>
-                      )
-                    }}
-                  </For>
+                        )
+                      }}
+                    </For>
+                  </div>
                 </div>
               </div>
             </Show>
@@ -2789,6 +3329,17 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             when={files().length > 0}
             fallback={<div class="wcp-empty wcp-empty-state">{ctx.t("changes.none")}</div>}
           >
+            <Show when={unlisted() > 0}>
+              <div class="wcp-unlisted" role="status">
+                <ui.Icon name="warning" size="small" />
+                <span>
+                  {ctx.t("changes.unlisted", {
+                    shown: files().length.toLocaleString(),
+                    total: (files().length + unlisted()).toLocaleString(),
+                  })}
+                </span>
+              </div>
+            </Show>
             <div class="wcp-body">
               <div class="wcp-diff-wrap">
                 <section class="wcp-diff" ref={setScroller}>
@@ -2812,13 +3363,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                       </div>
                     }
                   >
-                    <For each={listed()}>
+                    <Show when={sectionWindow().top > 0}>
+                      <div class="wcp-file-spacer" style={{ height: `${sectionWindow().top}px` }} aria-hidden="true" />
+                    </Show>
+                    <For each={windowFiles()}>
                       {(file) => {
                         const counts = () => countsIn(file, mode())
                         const badge = badgeOf(file.path)
                         const fileSelection = createMemo(() => selectionFor(file.path))
                         return (
-                          <div class="wcp-file" ref={(element) => sections.set(file.path, element)}>
+                          <div
+                            class="wcp-file"
+                            data-path={file.path}
+                            ref={(element) => bindSection(file.path, element)}
+                          >
                             <div
                               class="wcp-file-head"
                               classList={{
@@ -2977,29 +3535,50 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                   void applyPartialPatch(file, patch, target, toastTitle, undoTarget)
                                 }
                                 onMarks={(marks) => updateMinimapMarks(file.path, marks)}
+                                forced={!!forcedFiles[file.path]}
+                                onForce={() => setForcedFiles(file.path, true)}
+                                draft={draft}
+                                setDraft={setDraft}
+                                savedGaps={{
+                                  get: () => gapStates.get(file.path),
+                                  set: (state) => gapStates.set(file.path, state),
+                                }}
+                                estimatedHeight={bodyEstimate(file)}
                               />
                             </Show>
                           </div>
                         )
                       }}
                     </For>
+                    <Show when={sectionWindow().bottom > 0}>
+                      <div
+                        class="wcp-file-spacer"
+                        style={{ height: `${sectionWindow().bottom}px` }}
+                        aria-hidden="true"
+                      />
+                    </Show>
                   </Show>
                 </section>
                 <Show when={listed().length > 0}>
-                  <canvas
-                    ref={setMinimapCanvas}
-                    class="wcp-minimap"
-                    aria-label={ctx.t("changes.minimap")}
-                    onPointerDown={(event) => {
-                      if (event.button !== 0) return
-                      event.currentTarget.setPointerCapture(event.pointerId)
-                      scrollFromMinimap(event.clientY)
-                    }}
-                    onPointerMove={(event) => {
-                      if ((event.buttons & 1) === 0) return
-                      scrollFromMinimap(event.clientY)
-                    }}
-                  />
+                  <div class="wcp-minimap-wrap">
+                    <canvas
+                      ref={setMinimapCanvas}
+                      class="wcp-minimap"
+                      aria-label={ctx.t("changes.minimap")}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return
+                        event.currentTarget.setPointerCapture(event.pointerId)
+                        scrollFromMinimap(event.clientY)
+                      }}
+                      onPointerMove={(event) => {
+                        if ((event.buttons & 1) === 0) return
+                        scrollFromMinimap(event.clientY)
+                      }}
+                    />
+                    <Show when={minimapThumb()}>
+                      {(thumb) => <div class="wcp-minimap-thumb" style={thumb()} aria-hidden="true" />}
+                    </Show>
+                  </div>
                 </Show>
               </div>
               <aside
@@ -3094,8 +3673,18 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     </span>
                   </Show>
                 </div>
-                <div class="wcp-list">
-                  <TreeRows node={tree()} depth={0} />
+                <div class="wcp-list" ref={setTreeList}>
+                  <div style={{ "padding-top": `${treeWindow().top}px`, "padding-bottom": `${treeWindow().bottom}px` }}>
+                    <For each={visibleTreeRows()}>
+                      {(row) =>
+                        row.kind === "dir" ? (
+                          <DirRow node={row.node} depth={row.depth} />
+                        ) : (
+                          <FileRow file={row.file} depth={row.depth} sep={row.sep} />
+                        )
+                      }
+                    </For>
+                  </div>
                 </div>
                 <Show when={!commitView()}>
                   <CommitBox />
@@ -3148,9 +3737,42 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       undoTarget?: "stage" | "unstage",
     ) => void
     onMarks: (marks: MinimapMark[]) => void
+    /** Whether the person chose to show this diff although it starts as a summary. */
+    forced: boolean
+    onForce: () => void
+    /** The line comment being written; one at a time across the panel, so it survives the section unmounting. */
+    draft: { text: string; to: "agent" | "pr" }
+    setDraft: (draft: Partial<{ text: string; to: "agent" | "pr" }>) => void
+    /** Expanded gaps, kept by the panel while the section is unmounted. */
+    savedGaps: { get: () => GapState | undefined; set: (state: GapState) => void }
+    /**
+     * The body height the panel assumes until the diff has rendered. Placeholders take it, so measuring a section that
+     * is still loading confirms the estimate instead of shrinking it and pulling many more sections into view.
+     */
+    estimatedHeight: number
   }): JSX.Element {
-    const [near, setNear] = createSignal(false)
-    const [forced, setForced] = createSignal(false)
+    const counts = () => countsIn(props.file, props.mode)
+    const cacheKey = () =>
+      [
+        props.directory,
+        props.file.path,
+        props.mode,
+        props.ignoreWhitespace ? "w" : "",
+        counts().added,
+        counts().deleted,
+        props.file.staged ?? "",
+        props.file.unstaged ?? "",
+        props.range?.from ?? "",
+        props.range?.to ?? "",
+      ].join("\n")
+    // A diff already fetched shows straight away, so a section scrolled back into the window keeps its height.
+    const [near, setNear] = createSignal(untrack(() => diffCache.has(cacheKey())))
+    const forced = () => props.forced
+    const placeholderStyle = (): JSX.CSSProperties => ({
+      "box-sizing": "border-box",
+      height: `${props.estimatedHeight}px`,
+      "min-height": "0",
+    })
     let placeholder: HTMLDivElement | undefined
     createEffect(() => {
       if (near() || !placeholder) return
@@ -3166,22 +3788,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     })
     const [diff, setDiff] = createSignal<FileDiff>()
     const [failed, setFailed] = createSignal<string>()
-    const [open, setOpen] = createStore<Record<number, { top: number; bottom: number } | "all">>({})
+    const [open, setOpen] = createStore<GapState["open"]>({})
 
-    const counts = () => countsIn(props.file, props.mode)
-    // Deleted files and lockfiles rarely need line-by-line review, so they start as a one-line summary.
-    const minimized = (): "deleted" | "lockfile" | undefined => {
-      if (statusOf(props.file, props.mode) === "D") return "deleted"
-      if (LOCKFILES.has(basename(props.file.path).toLowerCase())) return "lockfile"
-      return undefined
-    }
-    const gated = () => {
-      if (forced()) return false
-      if (minimized()) return true
-      const { added, deleted } = counts()
-      const total = added + deleted
-      return total > LARGE_DIFF_LINES || (isGeneratedPath(props.file.path) && total > LARGE_GENERATED_LINES)
-    }
+    const minimized = () => minimizedOf(props.file, props.mode)
+    const gated = () => !forced() && (!!minimized() || isLargeDiff(props.file, props.mode))
     const gateLabel = () => {
       const { added, deleted } = counts()
       const kind = minimized()
@@ -3192,21 +3802,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     // Reloads when the file, the mode, whitespace setting or its line counts change, so edits on disk show up without a click.
     createEffect(() => {
-      const currentCounts = counts()
       const range = props.range
-      const cacheKey = [
-        props.directory,
-        props.file.path,
-        props.mode,
-        props.ignoreWhitespace ? "w" : "",
-        currentCounts.added,
-        currentCounts.deleted,
-        props.file.staged ?? "",
-        props.file.unstaged ?? "",
-        range?.from ?? "",
-        range?.to ?? "",
-      ].join("\n")
-      const cached = getLru(diffCache, cacheKey)
+      const key = cacheKey()
+      const cached = getLru(diffCache, key)
       if (cached) {
         setDiff((prev) =>
           prev && prev.patch === cached.patch && prev.binary === cached.binary && prev.tooLarge === cached.tooLarge
@@ -3232,7 +3830,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           })
           if (cancelled) return
           const next = result as FileDiff
-          putLru(diffCache, cacheKey, next, DIFF_CACHE_MAX)
+          putLru(diffCache, key, next, DIFF_CACHE_MAX)
           setDiff((prev) =>
             prev && prev.patch === next.patch && prev.binary === next.binary && prev.tooLarge === next.tooLarge
               ? prev
@@ -3274,13 +3872,33 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return false
     })
 
+    // A changed patch resets expanded gaps and the line selection, whose indices no longer match; the same patch shown
+    // again after the section was unmounted gets its gaps back.
+    const shownKey = () => `${props.contextLines}\n${props.showAllLines}\n${diff()?.patch ?? ""}`
+    let restore = untrack(() => props.savedGaps.get())
     createEffect(() => {
       void blocks()
-      setOpen(reconcile({}))
-      props.onResetSelect()
+      if (!diff()) return
+      untrack(() => {
+        const saved = restore
+        restore = undefined
+        if (saved && saved.key === shownKey()) setOpen(reconcile({ ...saved.open }))
+        else {
+          setOpen(reconcile({}))
+          if (!saved || saved.patch !== diff()?.patch) props.onResetSelect()
+        }
+      })
     })
-    createEffect(() => {
-      if (!props.showAllLines) setOpen(reconcile({}))
+    createEffect(
+      on(
+        () => props.showAllLines,
+        (all) => !all && setOpen(reconcile({})),
+        { defer: true },
+      ),
+    )
+    onCleanup(() => {
+      const current = diff()
+      if (current) props.savedGaps.set({ key: shownKey(), patch: current.patch, open: { ...unwrap(open) } })
     })
 
     // Partial staging only applies to modified tracked files without `-w` (whitespace-ignored patches don't match real file bytes).
@@ -3422,8 +4040,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return { items, totalHeight: y }
     })
 
-    // Report downsampled change positions to the panel's canvas minimap rail.
-    onCleanup(() => props.onMarks([]))
+    // Report downsampled change positions to the panel's canvas minimap rail; they stay while the section is unmounted.
     createEffect(() => {
       const { items, totalHeight } = rows()
       const all = lines()
@@ -3528,10 +4145,114 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const wrapChunks = createMemo(() => {
       const items = rows().items
-      const chunks: RenderRow[][] = []
-      for (let i = 0; i < items.length; i += WRAP_CHUNK_SIZE) chunks.push(items.slice(i, i + WRAP_CHUNK_SIZE))
+      const chunks: { index: number; rows: RenderRow[]; natural: number }[] = []
+      for (let i = 0; i < items.length; i += WRAP_CHUNK_SIZE) {
+        const chunk = items.slice(i, i + WRAP_CHUNK_SIZE)
+        chunks.push({ index: chunks.length, rows: chunk, natural: chunk.reduce((sum, row) => sum + row.height, 0) })
+      }
       return chunks
     })
+    // Wrapped rows vary in height, so a long wrapped diff mounts only the chunks near the viewport. The rest are spacers
+    // sized from each chunk's measured height, or its unwrapped height grown as much as the measured chunks grew.
+    const chunkHeights = new Map<number, number>()
+    const [chunkVersion, setChunkVersion] = createSignal(0)
+    createEffect(
+      on(
+        wrapChunks,
+        () => {
+          chunkHeights.clear()
+          setChunkVersion((v) => v + 1)
+        },
+        { defer: true },
+      ),
+    )
+    const chunkObserver = new ResizeObserver((entries) => {
+      let changed = false
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement
+        if (!element.isConnected) continue
+        const index = Number(element.dataset.chunk)
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight
+        if (chunkHeights.get(index) === height) continue
+        chunkHeights.set(index, height)
+        changed = true
+      }
+      if (changed) setChunkVersion((v) => v + 1)
+    })
+    onCleanup(() => chunkObserver.disconnect())
+    const bindChunk = (element: HTMLElement) => {
+      chunkObserver.observe(element)
+      onCleanup(() => chunkObserver.unobserve(element))
+    }
+    const chunkOffsets = createMemo(() => {
+      void chunkVersion()
+      const chunks = wrapChunks()
+      let measured = 0
+      let natural = 0
+      for (const [index, height] of chunkHeights) {
+        if (index >= chunks.length) continue
+        measured += height
+        natural += chunks[index].natural
+      }
+      const growth = natural > 0 ? measured / natural : 1
+      const offsets = new Float64Array(chunks.length + 1)
+      for (let i = 0; i < chunks.length; i++) {
+        offsets[i + 1] = offsets[i] + (chunkHeights.get(i) ?? chunks[i].natural * growth)
+      }
+      return offsets
+    })
+    const chunkWindow = createMemo(
+      (): ListWindow => {
+        if (!wrapChunked()) return { start: 0, end: 0, top: 0, bottom: 0 }
+        const offsets = chunkOffsets()
+        const count = offsets.length - 1
+        const total = offsets[count]
+        const root = props.root
+        const body = bodyEl()
+        const vp = props.viewport()
+        if (!root || !body || vp.height === 0) {
+          const end = Math.min(count, 2)
+          return { start: 0, end, top: 0, bottom: total - offsets[end] }
+        }
+        const relTop =
+          body.offsetParent === root
+            ? body.offsetTop - vp.top
+            : body.getBoundingClientRect().top - root.getBoundingClientRect().top
+        const from = -relTop - OVERSCAN_PX
+        const to = -relTop + vp.height + OVERSCAN_PX
+        if (to <= 0) return { start: 0, end: 0, top: 0, bottom: total }
+        const start = Math.min(count, sectionAt(offsets, from))
+        const end = Math.min(count, sectionAt(offsets, to) + 1)
+        return { start, end, top: offsets[start], bottom: total - offsets[end] }
+      },
+      undefined,
+      { equals: sameWindow },
+    )
+    // Within a wrapped diff, the chunk at the top of the view keeps its place when chunks above it settle at their
+    // measured height (see the section anchoring in the panel, which handles whole sections).
+    let anchorChunks: Float64Array | undefined
+    createEffect(() => {
+      const offsets = chunkOffsets()
+      const previous = anchorChunks
+      anchorChunks = offsets
+      if (!previous || previous.length !== offsets.length || !untrack(wrapChunked)) return
+      const root = props.root
+      const container = untrack(linesEl)
+      if (!root || !container) return
+      const y = root.getBoundingClientRect().top - container.getBoundingClientRect().top
+      if (y <= 0 || y >= previous[previous.length - 1]) return
+      const index = sectionAt(previous, y)
+      const shift = offsets[index] - previous[index]
+      if (Math.abs(shift) >= 1) root.scrollTop += shift
+    })
+    const visibleChunks = createMemo(() => {
+      const { start, end } = chunkWindow()
+      return wrapChunks().slice(start, end)
+    })
+    // The rows in the DOM, whichever way the diff is windowed.
+    const mountedRows = createMemo(() =>
+      wrapChunked() ? visibleChunks().flatMap((chunk) => chunk.rows) : visibleRows(),
+    )
 
     // Highlight asynchronously off the initial paint frame; big files only highlight the visible line window on demand.
     const [highlighted, setHighlighted] = createStore<Record<number, string>>({})
@@ -3564,7 +4285,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const path = props.file.path
       const language = languageOf(path)
       const all = lines()
-      const visible = visibleRows()
+      const visible = mountedRows()
       if (!patch || !language || all.length === 0 || visible.length === 0 || skipHl()) return
       const cache = getHighlightCache(patchKey(path, patch))
       const ranges: [number, number][] = []
@@ -3645,7 +4366,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     // Apply gutter selection directly to mounted DOM rows so dragging never triggers per-line reactive fan-out.
     createEffect(() => {
       const sel = props.selection()
-      void visibleRows()
+      void mountedRows()
       void props.layout
       void props.wrap
       const container = linesEl()
@@ -3708,6 +4429,31 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     }
 
+    // Unwrapped rows have fixed heights, so the line under a point comes from the row list without a hit test, which
+    // would force layout of the whole panel.
+    const rowIndexAt = (clientY: number, container: HTMLElement) => {
+      const { items } = rows()
+      const row = items[findRowStart(items, clientY - container.getBoundingClientRect().top)]
+      if (!row) return undefined
+      if (row.kind === "line") return row.index
+      if (row.kind === "blended") return row.addIndex
+      if (row.kind === "split") return (row.left ?? row.right)?.index
+      return undefined
+    }
+    // Wrapped rows vary in height, so they are hit tested. Both halves are probed: in split view one side of a row can
+    // be an empty cell without a line index.
+    const probedIndex = (rootRect: DOMRect, clientY: number, container: HTMLElement) => {
+      for (const ratio of [0.25, 0.75]) {
+        const row = document
+          .elementFromPoint(rootRect.left + rootRect.width * ratio, clientY)
+          ?.closest<HTMLElement>("[data-idx]")
+        if (!row || !container.contains(row)) continue
+        const index = Number(row.dataset.idx)
+        return Number.isNaN(index) ? undefined : index
+      }
+      return undefined
+    }
+
     // Pins the enclosing declarations under the file header once their own lines have scrolled out of view.
     const stickyScope = createMemo(
       (): readonly ScopeRef[] | undefined => {
@@ -3720,18 +4466,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         const probeY = rootRect.top + FILE_HEAD_HEIGHT + STICKY_SCOPE_HEIGHT + 2
         const bodyRect = body.getBoundingClientRect()
         if (bodyRect.top >= rootRect.top + FILE_HEAD_HEIGHT || bodyRect.bottom <= probeY + LINE_HEIGHT) return undefined
-        // Probe both halves: in split view one side of a row can be an empty cell without a line index.
-        let row: HTMLElement | null | undefined
-        for (const ratio of [0.25, 0.75]) {
-          row = document
-            .elementFromPoint(rootRect.left + rootRect.width * ratio, probeY)
-            ?.closest<HTMLElement>("[data-idx]")
-          if (row && container.contains(row)) break
-          row = undefined
-        }
-        if (!row) return undefined
-        const index = Number(row.dataset.idx)
-        if (Number.isNaN(index)) return undefined
+        const index = props.wrap ? probedIndex(rootRect, probeY, container) : rowIndexAt(probeY, container)
+        if (index === undefined) return undefined
         const chain = (scopes()[index] ?? []).filter((scope) => scope.index < index)
         return chain.length > 0 ? chain : undefined
       },
@@ -3745,13 +4481,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         .replace(/\(.*$/, "()")
 
     const [hoveredHunk, setHoveredHunk] = createSignal(-1)
-    const [commentDraft, setCommentDraft] = createSignal("")
+    const commentDraft = () => props.draft.text
     // Whom the open composer writes to: the session's agent, or GitHub as a PR review comment.
-    const [composeFor, setComposeFor] = createSignal<"agent" | "pr">("agent")
+    const composeFor = () => props.draft.to
     const [posting, setPosting] = createSignal(false)
-    createEffect(() => {
-      if (!props.commentOpen()) setCommentDraft("")
-    })
 
     const onLinesPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || !(event.target instanceof Element)) return
@@ -3915,7 +4648,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         }
       }
       const openComposer = (target: "agent" | "pr") => {
-        setComposeFor(target)
+        props.setDraft({ to: target })
         props.setCommentOpen(true)
       }
       return (
@@ -4021,7 +4754,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 value={commentDraft()}
                 disabled={posting()}
                 placeholder={toPr() ? ctx.t("changes.prCommentPlaceholder") : ctx.t("changes.commentPlaceholder")}
-                onInput={(event) => setCommentDraft(event.currentTarget.value)}
+                onInput={(event) => props.setDraft({ text: event.currentTarget.value })}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.preventDefault()
@@ -4230,20 +4963,27 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           }}
         </Show>
         <div class="wcp-file-body" ref={setBodyEl}>
-          <Show when={near()} fallback={<div ref={placeholder} class="wcp-placeholder" />}>
+          <Show when={near()} fallback={<div ref={placeholder} class="wcp-placeholder" style={placeholderStyle()} />}>
             <Show
               when={!gated()}
               fallback={
                 <div class="wcp-empty wcp-empty-inline">
                   <span>{gateLabel()}</span>
-                  <button type="button" class="wcp-empty-action" onClick={() => setForced(true)}>
+                  <button type="button" class="wcp-empty-action" onClick={() => props.onForce()}>
                     {ctx.t("changes.showDiff")}
                   </button>
                 </div>
               }
             >
               <Show when={!failed()} fallback={<div class="wcp-empty">{failed()}</div>}>
-                <Show when={diff()} fallback={<div class="wcp-placeholder wcp-empty">{ctx.t("changes.loading")}</div>}>
+                <Show
+                  when={diff()}
+                  fallback={
+                    <div class="wcp-placeholder wcp-empty" style={placeholderStyle()}>
+                      {ctx.t("changes.loading")}
+                    </div>
+                  }
+                >
                   {(value) => (
                     <Show
                       when={!value().binary && !value().tooLarge}
@@ -4272,7 +5012,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                           style={gutterStyle()}
                           data-wrap={props.wrap ? "" : undefined}
                           data-split={props.layout === "split" ? "" : undefined}
-                          data-cva={!virtualized() && !wrapChunked() && rows().items.length > 20 ? "" : undefined}
                           onPointerDown={onLinesPointerDown}
                           onPointerMove={onLinesPointerMove}
                           onPointerLeave={() => setHoveredHunk(-1)}
@@ -4280,13 +5019,29 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                           <Show
                             when={!wrapChunked()}
                             fallback={
-                              <For each={wrapChunks()}>
-                                {(chunk) => (
-                                  <div class="wcp-wrap-chunk">
-                                    <For each={chunk}>{(row) => renderRow(row)}</For>
-                                  </div>
-                                )}
-                              </For>
+                              <>
+                                <Show when={chunkWindow().top > 0}>
+                                  <div
+                                    class="wcp-vspacer"
+                                    style={{ height: `${chunkWindow().top}px` }}
+                                    aria-hidden="true"
+                                  />
+                                </Show>
+                                <For each={visibleChunks()}>
+                                  {(chunk) => (
+                                    <div class="wcp-wrap-chunk" data-chunk={chunk.index} ref={bindChunk}>
+                                      <For each={chunk.rows}>{(row) => renderRow(row)}</For>
+                                    </div>
+                                  )}
+                                </For>
+                                <Show when={chunkWindow().bottom > 0}>
+                                  <div
+                                    class="wcp-vspacer"
+                                    style={{ height: `${chunkWindow().bottom}px` }}
+                                    aria-hidden="true"
+                                  />
+                                </Show>
+                              </>
                             }
                           >
                             <Show when={topSpacer() > 0}>
