@@ -4281,7 +4281,10 @@ export default Plugin.define({
                           role="radio"
                           aria-checked={idleAfterDays() === days}
                           class="wts-filter-age-chip"
-                          onClick={() => ctx.stores.idleAfter.set({ days })}
+                          onClick={() => {
+                            ctx.stores.idleAfter.set({ days })
+                            ctx.stores.idleSessions.set({ hide: true })
+                          }}
                         >
                           {ctx.t(`filter.idleAfter.${days}`)}
                         </button>

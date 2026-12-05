@@ -5676,7 +5676,10 @@
             const { sfReset, sfAge, sfIdle, sfIdleFolders } = option.dataset
             if (sfReset !== undefined)
               Object.assign(filter, { only: null, hideIdle: false, hideIdleFolders: false, idleAfter: 0 })
-            if (sfAge !== undefined) filter.idleAfter = Number(sfAge)
+            if (sfAge !== undefined) {
+              filter.idleAfter = Number(sfAge)
+              filter.hideIdle = true
+            }
             if (sfIdle !== undefined) filter.hideIdle = !filter.hideIdle
             if (sfIdleFolders !== undefined) filter.hideIdleFolders = !filter.hideIdleFolders
             const attr = option.getAttributeNames().find((name) => name.startsWith("data-sf-"))
@@ -7925,7 +7928,7 @@
             chapter: "Session status",
             title: "The exclamation mark survives the fold.",
             w: 1080,
-            cue: "",
+            cue: "Open the sidebar filter and pick any <strong>Idle after</strong> option to turn on <strong>Hide idle sessions</strong>.",
             split: true,
             parts: ["status-sidebar", "legend"],
           },
