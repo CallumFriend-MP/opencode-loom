@@ -255,6 +255,8 @@ export type PullRequestDetails = {
     review: string
     mergeable: string
     mergeState: string
+    /** Commits on the base branch that the PR's head lacks; absent when GitHub couldn't compare them. */
+    behindBy?: number
     /** The `gh` user opened this PR, so GitHub won't let them approve it. */
     viewerIsAuthor: boolean
     /** The `gh` user may update this PR's branch from its base on GitHub. */
