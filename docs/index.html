@@ -5467,7 +5467,7 @@
             const st = collapsed ? rollup(f) : ""
             const git = c.counts && chips(f)
             const dot =
-              c.counts && f.baseBehind
+              c.counts && f.baseBehind && !(f.branch === "main" && f.down)
                 ? `<button type="button" class="wts-git-item wts-base-dot" style="background:transparent;color:inherit" data-act="merge" aria-label="Merge ${demoBase(f)}" data-tip="${f.baseBehind} behind ${demoBase(f)} · Merge ${demoBase(f)}"><span></span></button>`
                 : ""
             const meta = `${c.branch || c.counts ? prIcon(f) : ""}${c.branch && f.branch ? `<span class="wts-branch-line"><span class="br wts-branch" data-mq="mid">${esc(f.branch)}</span>${dot}</span>` : dot}${git ? `<span class="counts wts-git">${git}</span>` : ""}`
@@ -8714,7 +8714,7 @@
             chapter: "Session status",
             title: "The exclamation mark survives the fold.",
             w: 1080,
-            cue: "Open the funnel beside Search and pick <strong>2w</strong> to hide sessions that have been idle for two weeks. Click <strong>↑1</strong> beside <strong>fix/fx-rounding</strong> to try Fix in new session after a rejected push. The branch dot lets you stash local edits, merge main and reapply, with a backup kept. On main itself the dot compares against origin/main.",
+            cue: "Open the funnel beside Search and pick <strong>2w</strong> to hide sessions that have been idle for two weeks. Click <strong>↑1</strong> beside <strong>fix/fx-rounding</strong> to try Fix in new session after a rejected push. The branch dot lets you stash local edits, merge main and reapply, with a backup kept. On main itself, the ↓ count already shows what origin/main has, so no dot appears.",
             split: true,
             parts: ["status-sidebar", "legend"],
           },

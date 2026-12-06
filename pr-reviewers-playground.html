@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Loom — PR reviewers row</title>
+<style>
+:root {
+  --page: #0e0e11; --card: #1c1c1f; --card2: #242428; --fg: #e7e7ec;
+  --mut: rgba(231,231,236,.62); --faint: rgba(231,231,236,.42);
+  --bd: rgba(255,255,255,.09); --bds: rgba(255,255,255,.17);
+  --blue: #3b6fd1; --blue2: #4f94f4; --add: #3fb950; --del: #f85149;
+  --panel-bg: #161618; --panel-fg: #e7e7ec; --pop-bg: #26262b;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+}
+body.light { --panel-bg: #fcfcfc; --panel-fg: #1f1f24; --pop-bg: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 20px 24px 80px; background: var(--page); color: var(--fg); font: 13px var(--sans); }
+.top, .bar, .grid { max-width: 1560px; margin-left: auto; margin-right: auto; }
+.top { margin-bottom: 12px; }
+.top h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.top p { margin: 5px 0 0; color: var(--mut); font-size: 12.5px; line-height: 1.5; max-width: 1000px; }
+.top p b { color: var(--fg); font-weight: 600; }
+.bar { position: sticky; top: 0; z-index: 10; margin-bottom: 14px; padding: 8px 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px solid var(--bd); border-radius: 10px; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(8px); }
+.bar label { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--mut); }
+.bar select { height: 26px; border: 1px solid var(--bd); border-radius: 6px; background: var(--card2); color: var(--fg); font: inherit; font-size: 12px; padding: 0 6px; }
+.sp { flex: 1; }
+.btn { height: 26px; padding: 0 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--card2); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.btn.pri { background: var(--blue); border-color: transparent; color: #fff; font-weight: 500; }
+.grid { display: flex; flex-direction: column; gap: 14px; }
+.card { border: 1px solid var(--bd); border-radius: 10px; background: var(--card); }
+.head { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--bd); background: color-mix(in srgb, var(--card2) 55%, var(--card)); border-radius: 10px 10px 0 0; }
+.id { min-width: 26px; height: 22px; padding: 0 6px; border-radius: 6px; display: grid; place-items: center; font-weight: 600; font-size: 11.5px; color: #fff; background: #6d4fc4; }
+.id.all { background: #2f7a45; }
+.head h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.desc { padding: 10px 14px 0; color: var(--mut); line-height: 1.5; font-size: 12.5px; max-width: 1100px; }
+.desc b { color: var(--fg); font-weight: 600; }
+.opts { display: grid; gap: 12px; padding: 12px 14px 14px; grid-template-columns: repeat(auto-fill, minmax(calc(var(--pw) + 20px), 1fr)); align-items: start; }
+.opt { border: 1px solid var(--bd); border-radius: 9px; padding: 9px; cursor: pointer; background: #121214; min-width: 0; }
+.opt:hover { border-color: var(--bds); }
+.opt.on { border-color: var(--blue2); box-shadow: 0 0 0 1px var(--blue2) inset; }
+.opt-h { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; margin-bottom: 4px; flex-wrap: wrap; }
+.opt-h input { margin: 0; accent-color: var(--blue2); }
+.opt-h .tag { font-size: 10.5px; font-weight: 500; color: var(--faint); }
+.opt-n { font-size: 11.5px; color: var(--mut); line-height: 1.45; margin-bottom: 8px; }
+.try { font-size: 11px; color: var(--faint); margin-top: 6px; }
+
+/* ---------- PR header mock ---------- */
+.pv { width: 100%; max-width: var(--pw); border: 1px solid var(--bds); border-radius: 8px; background: var(--panel-bg); color: var(--panel-fg); font-size: 13px; }
+.prh { padding: 10px 14px 12px; }
+.repo { font-size: 11px; color: color-mix(in srgb, currentColor 62%, transparent); }
+.repo b { color: var(--panel-fg); font-family: var(--mono); }
+.title { margin-top: 4px; font-weight: 600; font-size: 13.5px; display: flex; gap: 7px; }
+.title i { color: var(--add); font-style: normal; }
+.meta { margin-top: 5px; padding-left: 21px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: color-mix(in srgb, currentColor 65%, transparent); }
+.meta .br { font-family: var(--mono); font-size: 11px; }
+.meta .a { color: var(--add); font-family: var(--mono); font-size: 11px; } .meta .d { color: var(--del); font-family: var(--mono); font-size: 11px; }
+.meta b { color: var(--panel-fg); font-weight: 500; }
+.meta .st { color: var(--del); font-weight: 500; }
+.pill { padding: 0 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 999px; line-height: 18px; }
+
+.revs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rev { position: relative; display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+.rev .nm { white-space: nowrap; }
+.glyph { font-weight: 600; line-height: 1; }
+.glyph[data-s="approved"] { color: var(--add); } .glyph[data-s="changes"] { color: var(--del); } .glyph[data-s="pending"] { opacity: .55; }
+
+.av { position: relative; flex-shrink: 0; width: 16px; height: 16px; border-radius: 50%; background: hsl(var(--h) 40% 46%) center / cover; color: #fff; font-size: 8px; font-weight: 600; display: grid; place-items: center; }
+.av.team { border-radius: 4px; }
+.av.big { width: 32px; height: 32px; font-size: 12px; }
+.av.big.team { border-radius: 7px; }
+.rev:has(.badge) { gap: 7px; }
+.badge { position: absolute; right: -4px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%; display: grid; place-items: center; font-size: 7px; font-weight: 800; color: #fff; box-shadow: 0 0 0 1.5px var(--panel-bg); }
+.badge[data-s="approved"] { background: var(--add); } .badge[data-s="changes"] { background: var(--del); }
+.badge[data-s="pending"] { background: #8b8b93; }
+.ring[data-s="approved"] { box-shadow: 0 0 0 1.5px var(--panel-bg), 0 0 0 3px var(--add); }
+.ring[data-s="changes"] { box-shadow: 0 0 0 1.5px var(--panel-bg), 0 0 0 3px var(--del); }
+.ring[data-s="pending"] { box-shadow: 0 0 0 1.5px var(--panel-bg), 0 0 0 3px color-mix(in srgb, currentColor 30%, transparent); }
+.av.dim { opacity: .55; filter: grayscale(.6); }
+
+.stack { display: inline-flex; align-items: center; }
+.stack .av:not(.ring) { box-shadow: 0 0 0 1.5px var(--panel-bg); }
+.stack .rev + .rev { margin-left: 2px; }
+
+.grp { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.grp .lbl { font-size: 11px; color: color-mix(in srgb, currentColor 70%, transparent); }
+.grp .lbl[data-s="approved"] { color: var(--add); } .grp .lbl[data-s="changes"] { color: var(--del); }
+.grp + .grp::before { content: ""; width: 1px; height: 12px; background: color-mix(in srgb, currentColor 18%, transparent); margin-right: 2px; }
+
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 2px; border-radius: 999px; background: color-mix(in srgb, currentColor 7%, transparent); }
+.chip[data-s="approved"] { background: color-mix(in srgb, var(--add) 14%, transparent); }
+.chip[data-s="changes"] { background: color-mix(in srgb, var(--del) 14%, transparent); }
+
+.ticon { width: 12px; height: 12px; opacity: .7; flex-shrink: 0; }
+
+/* hover */
+.pop { position: absolute; left: -8px; top: calc(100% + 6px); z-index: 5; width: 240px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--panel-fg) 16%, transparent); border-radius: 8px; background: var(--pop-bg); color: var(--panel-fg); box-shadow: 0 8px 24px rgba(0,0,0,.35); font-size: 12px; line-height: 1.4; display: none; cursor: auto; white-space: normal; }
+.rev:hover .pop, .rev.pinned .pop { display: block; }
+.pop .row { display: flex; gap: 10px; align-items: center; }
+.pop .who b { display: block; font-weight: 600; font-size: 12.5px; }
+.pop .who span { color: color-mix(in srgb, currentColor 60%, transparent); font-family: var(--mono); font-size: 11px; }
+.pop .state { margin-top: 8px; display: flex; gap: 6px; align-items: center; }
+.pop .state .glyph { width: 12px; text-align: center; }
+.pop .note { margin-top: 4px; color: color-mix(in srgb, currentColor 60%, transparent); font-size: 11.5px; }
+.pop .members { margin-top: 8px; display: flex; gap: 3px; align-items: center; }
+.pop .members span { font-size: 11px; color: color-mix(in srgb, currentColor 60%, transparent); margin-left: 4px; }
+.pop .links { margin-top: 8px; display: flex; gap: 10px; font-size: 11.5px; }
+.pop .links a { color: var(--blue2); text-decoration: none; }
+.tip { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% + 6px); z-index: 5; padding: 4px 8px; border-radius: 6px; background: #000; color: #fff; font-size: 11px; white-space: nowrap; display: none; }
+body.light .tip { background: #24292f; }
+.rev:hover .tip, .rev.pinned .tip { display: block; }
+.native { position: absolute; left: 8px; top: calc(100% + 14px); z-index: 5; padding: 2px 5px; border: 1px solid #888; background: #f4f4f4; color: #111; font-size: 11px; white-space: nowrap; display: none; }
+.rev:hover .native, .rev.pinned .native { display: block; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>PR reviewers row</h1>
+  <p>The PR header lists reviewers as plain names after a small glyph: <b>✓</b> approved, <b>×</b> changes requested, and a faint <b>·</b> for everyone still to review. People and teams look the same, the faint dot barely reads as a status, and the only detail is the browser's own tooltip. Card 1 changes the row, card 2 what you see on hover, card 3 how teams are told apart from people. <b>Hover a reviewer in any preview</b> to see its hover style. Samples are made up; the pictures stand in for GitHub profile pictures.</p>
+</div>
+<div class="bar">
+  <label>Panel width <select id="width"><option value="380">380px · narrow dock</option><option value="460" selected>460px · docked</option><option value="620">620px · wide</option></select></label>
+  <label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+  <label>Reviewers <select id="count"><option value="4" selected>4 (2 people, 2 teams)</option><option value="7">7 (busy PR)</option><option value="2">2</option></select></label>
+  <span class="sp"></span>
+  <button class="btn" id="rec">Select all recommended</button>
+  <button class="btn pri" id="copy">Copy choices</button>
+</div>
+<div class="grid" id="cards"></div>
+
+<script>
+// Stand-ins for profile pictures: a soft gradient with a head-and-shoulders shape, distinct per person.
+const photo = (a, b) => `url('data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="32" height="32" fill="url(#g)"/><circle cx="16" cy="13" r="6" fill="rgba(255,255,255,.75)"/><path d="M5 32c1-7 6-10 11-10s10 3 11 10z" fill="rgba(255,255,255,.75)"/></svg>`)}')`
+const ALL = [
+  { login: "ana-zhu", name: "Ana Zhu", s: "approved", pic: photo("#c27b4a", "#6b3b2a"), h: 24, when: "2h" },
+  { login: "imo-ortiz", name: "Imo Ortiz", s: "changes", pic: photo("#4a7bc2", "#2a3b6b"), h: 214, when: "40m" },
+  { team: 1, login: "acme/payments", name: "Payments & Finance", s: "pending", h: 150, members: 6 },
+  { team: 1, login: "acme/tech-leads", name: "Tech Leads", s: "pending", h: 280, members: 4 },
+  { login: "sam-reyes", name: "Sam Reyes", s: "pending", pic: photo("#5aa36b", "#2d5a37"), h: 120 },
+  { login: "lee-ops", name: "", s: "approved", h: 330, when: "1d" },
+  { login: "review-bot", name: "", bot: 1, s: "changes", h: 265, when: "3h" },
+]
+const reviewers = () => {
+  const n = +document.getElementById("count").value
+  return n === 2 ? [ALL[0], ALL[2]] : ALL.slice(0, n)
+}
+const STATE = { approved: "Approved", changes: "Changes requested", pending: "Review requested" }
+const GLYPH = { approved: "✓", changes: "×", pending: "·" }
+const initials = (r) => (r.team ? r.name : r.login).split(/[-_ /&]+/).filter(Boolean).map((p) => p[0]).join("").slice(-2).toUpperCase()
+const teamIcon = `<svg class="ticon" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="5" r="2.3"/><circle cx="11" cy="5.5" r="1.9"/><path d="M1.5 13c.3-2.6 1.9-4 4-4s3.7 1.4 4 4zM9.6 9.3c.4-.2.9-.3 1.4-.3 1.8 0 3.1 1.2 3.4 3.4h-3.6c-.2-1.2-.6-2.3-1.2-3.1z"/></svg>`
+
+function avatar(r, o, extra = "") {
+  const team = r.team && o.team !== "same"
+  const style = `--h:${r.h};${r.pic ? `background-image:${r.pic};` : ""}`
+  const label = r.pic ? "" : r.team && o.team === "icon" ? "" : initials(r)
+  const inner = r.team && o.team === "icon" ? teamIcon.replace('class="ticon"', 'class="ticon" style="opacity:1;width:10px;height:10px"') : label
+  return `<span class="av ${team ? "team" : ""} ${extra}" style="${style}">${inner}</span>`
+}
+function bigAvatar(r, o) {
+  const team = r.team && o.team !== "same"
+  const style = `--h:${r.h};${r.pic ? `background-image:${r.pic};` : ""}`
+  return `<span class="av big ${team ? "team" : ""}" style="${style}">${r.pic ? "" : initials(r)}</span>`
+}
+function hover(r, o) {
+  const status = r.team ? `${STATE[r.s]} from the team` : r.s === "pending" ? STATE.pending : `${STATE[r.s]} · ${r.when} ago`
+  if (o.hov === "native") return `<span class="native">${STATE[r.s]}</span>`
+  if (o.hov === "tip") return `<span class="tip">${r.name ? `${r.name} (@${r.login})` : `@${r.login}`} · ${status}</span>`
+  const members = r.team ? `<div class="members">${["#c27b4a", "#4a7bc2", "#5aa36b", "#a35a9b"].map((c, i) => `<span class="av" style="--h:${i * 80};background-image:${photo(c, "#333")};margin-left:0"></span>`).join("")}<span>${r.members} members</span></div>` : ""
+  return `<span class="pop"><div class="row">${bigAvatar(r, o)}<div class="who"><b>${r.name || r.login}</b><span>${r.team ? r.login : "@" + r.login}${r.bot ? " · bot" : ""}</span></div></div>
+    <div class="state"><span class="glyph" data-s="${r.s}">${GLYPH[r.s]}</span>${status}</div>${members}
+    <div class="links"><a>${r.team ? "Open team on GitHub ↗" : "Open profile on GitHub ↗"}</a></div></span>`
+}
+function revRow(o) {
+  const rs = reviewers()
+  const item = (r, body) => `<span class="rev">${body}${hover(r, o)}</span>`
+  if (o.row === "current") {
+    return `<span class="revs">${rs.map((r) => item(r, `${o.team !== "same" && r.team ? (o.team === "icon" ? teamIcon : avatar(r, o)) : ""}<span class="glyph" data-s="${r.s}">${GLYPH[r.s]}</span><span class="nm">${r.team ? r.name : r.login}</span>`)).join("")}</span>`
+  }
+  if (o.row === "faces") {
+    return `<span class="revs">${rs.map((r) => item(r, `${faceAvatar(r, o)}<span class="nm">${r.team ? r.name : r.login}</span>`)).join("")}</span>`
+  }
+  if (o.row === "stack") {
+    return `<span class="stack">${rs.map((r) => item(r, ringAvatar(r, o))).join("")}</span><span style="font-size:11px;margin-left:6px">${summary(rs)}</span>`
+  }
+  if (o.row === "groups") {
+    const by = (s) => rs.filter((r) => r.s === s)
+    const g = (s, label) => (by(s).length ? `<span class="grp"><span class="lbl" data-s="${s}">${label}</span>${by(s).map((r) => item(r, `${avatar(r, o)}<span class="nm">${r.team ? r.name : r.login}</span>`)).join("")}</span>` : "")
+    return `<span class="revs">${g("changes", "Changes")}${g("approved", "Approved")}${g("pending", "Waiting on")}</span>`
+  }
+  if (o.row === "chips") {
+    return `<span class="revs" style="gap:5px">${rs.map((r) => item(r, `<span class="chip" data-s="${r.s}">${avatar(r, o)}<span class="nm">${r.team ? r.name : r.login}</span></span>`)).join("")}</span>`
+  }
+}
+function ringAvatar(r, o) {
+  return avatar(r, o, "ring").replace('class="av', `data-s="${r.s}" class="av`)
+}
+const summary = (rs) => {
+  const c = (s) => rs.filter((r) => r.s === s).length
+  return [c("changes") && `<span style="color:var(--del)">${c("changes")} requested changes</span>`, c("approved") && `<span style="color:var(--add)">${c("approved")} approved</span>`, c("pending") && `${c("pending")} waiting`].filter(Boolean).join(" · ")
+}
+function faceAvatar(r, o) {
+  const a = avatar(r, o)
+  const badge = `<span class="badge" data-s="${r.s}">${r.s === "approved" ? "✓" : r.s === "changes" ? "×" : ""}</span>`
+  return a.replace(/<\/span>$/, `${badge}</span>`)
+}
+
+function panel(o) {
+  const row = revRow(o)
+  return `<div class="pv"><div class="prh">
+    <div class="repo">acme/checkout-api <b>#481</b></div>
+    <div class="title"><i>⑂</i>feat(refunds): support partial refunds</div>
+    <div class="meta"><span class="br">feat/partial-refunds → main</span><span class="a">+212</span><span class="d">−48</span></div>
+    <div class="meta"><b>@author</b><span>2m</span><span class="st">Changes requested</span><span class="pill">Merge</span></div>
+    <div class="meta">${row}</div>
+  </div></div>`
+}
+
+const CARDS = [
+  {
+    id: "R", key: "row", title: "The reviewers row",
+    desc: "Today: a glyph and a name per reviewer. Approved and changes requested are clear; <b>everyone still to review gets a faint dot</b> that's easy to miss, and nothing says who's a person and who's a team.",
+    opts: [
+      { k: "A", v: "current", label: "Glyph + name (current)" },
+      { k: "B", v: "faces", rec: 1, label: "Picture + name, status badge on the picture", note: "A 16px profile picture before each name, the same pictures as in comments. A green ✓ or red × badge sits on its corner; still-to-review gets a grey dot. Names stay readable at a glance." },
+      { k: "C", v: "chips", label: "Picture + name in a tinted chip", note: "Green chip for approved, red for changes requested, neutral for waiting. Clearest status; more colour in the header." },
+      { k: "D", v: "groups", label: "Grouped by status", note: "“Changes · Approved · Waiting on” with pictures and names under each. Reads like a sentence; longest row." },
+      { k: "E", v: "stack", label: "Overlapping pictures + counts", note: "Faces only with a coloured ring for status, then “1 requested changes · 1 approved · 2 waiting”. Most compact; names only on hover." },
+    ],
+  },
+  {
+    id: "H", key: "hov", title: "On hover",
+    desc: "Today the browser's own tooltip shows just the status (“Approved”). It's slow to appear, ignores the app theme and says nothing about who the reviewer is.",
+    opts: [
+      { k: "A", v: "native", label: "Browser tooltip with the status (current)" },
+      { k: "B", v: "tip", label: "App tooltip: name, @login and status", note: "One line in the app's tooltip style: “Ana Zhu (@ana-zhu) · Approved · 2h ago”." },
+      { k: "C", v: "card", rec: 1, label: "Hover card", note: "A larger picture, full name and @login, the status with when it happened, members for a team, and a link to the profile on GitHub. Needs the reviewer's name, and team members if shown, from GitHub." },
+    ],
+  },
+  {
+    id: "T", key: "team", title: "Teams vs people",
+    desc: "Teams like <b>Payments &amp; Finance</b> sit in the same list as people with nothing to tell them apart.",
+    opts: [
+      { k: "A", v: "same", label: "No difference (current)" },
+      { k: "B", v: "square", rec: 1, label: "Rounded-square picture for teams", note: "GitHub's own convention: people are round, teams and orgs are rounded squares, using the team's picture." },
+      { k: "C", v: "icon", label: "Team icon", note: "A small people icon instead of a picture. Works without a team picture, but reads less like the rest of the row." },
+    ],
+  },
+]
+
+const state = Object.fromEntries(CARDS.map((c) => [c.id, c.opts[0].k]))
+const opt = (card, k) => card.opts.find((o) => o.k === k)
+const picksOf = (st) => Object.fromEntries(CARDS.map((c) => [c.key, opt(c, st[c.id]).v]))
+
+function render() {
+  const cards = CARDS.map((c) => `<section class="card"><div class="head"><span class="id">${c.id}</span><h3>${c.title}</h3></div><div class="desc">${c.desc}</div>
+    <div class="opts">${c.opts.map((o) => `<div class="opt ${state[c.id] === o.k ? "on" : ""}" data-card="${c.id}" data-k="${o.k}"><div class="opt-h"><input type="radio" ${state[c.id] === o.k ? "checked" : ""} />${o.k}. ${o.label}${o.rec ? ' <span class="tag">· Recommended</span>' : ""}</div>${o.note ? `<div class="opt-n">${o.note}</div>` : ""}${panel(picksOf({ ...state, [c.id]: o.k }))}<div class="try">Hover a reviewer</div></div>`).join("")}</div></section>`).join("")
+  const current = Object.fromEntries(CARDS.map((c) => [c.id, c.opts[0].k]))
+  const changed = CARDS.filter((c) => state[c.id] !== current[c.id])
+  const summary = changed.length ? changed.map((c) => `${c.id}: ${opt(c, state[c.id]).label}`).join(" · ") : "Nothing picked yet, so this matches today's panel. Click an option above, or Select all recommended."
+  const all = `<section class="card"><div class="head"><span class="id all">∑</span><h3>Today's header next to your picks</h3></div><div class="opts"><div class="opt" style="cursor:default"><div class="opt-h">Current</div>${panel(picksOf(current))}</div><div class="opt on" style="cursor:default"><div class="opt-h">With your picks</div><div class="opt-n">${summary}</div>${panel(picksOf(state))}</div></div></section>`
+  document.getElementById("cards").innerHTML = cards + all
+}
+const applyWidth = () => document.documentElement.style.setProperty("--pw", `${document.getElementById("width").value}px`)
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".pop")) return
+  const o = e.target.closest(".opt[data-card]")
+  if (!o) return
+  state[o.dataset.card] = o.dataset.k
+  render()
+})
+document.getElementById("width").onchange = applyWidth
+document.getElementById("count").onchange = render
+document.getElementById("theme").onchange = (e) => document.body.classList.toggle("light", e.target.value === "light")
+document.getElementById("rec").onclick = () => {
+  for (const c of CARDS) state[c.id] = (c.opts.find((o) => o.rec) ?? c.opts[0]).k
+  render()
+}
+document.getElementById("copy").onclick = async (e) => {
+  const text = "PR reviewers row choices:\n" + CARDS.map((c) => { const o = opt(c, state[c.id]); return `${c.id} ${c.title}: ${o.k}. ${o.label}` }).join("\n")
+  try { await navigator.clipboard.writeText(text) } catch { const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove() }
+  e.target.textContent = "Copied ✓"
+  setTimeout(() => (e.target.textContent = "Copy choices"), 1400)
+}
+applyWidth()
+render()
+</script>
+</body>
+</html>

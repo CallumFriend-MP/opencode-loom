@@ -4759,7 +4759,10 @@ export default Plugin.define({
     const BaseDot = (props: { directory: string; onPick?: () => void }) => {
       const behind = () => {
         const state = baseState(props.directory)
-        return state?.count ? state : undefined
+        if (!state?.count) return
+        // On the base branch itself, the ↓ count already shows the commits on origin.
+        if (state.branch === state.base && gitStates()[props.directory]?.behind) return
+        return state
       }
       return (
         <Show when={stores.gitLine.value.shown && behind()}>

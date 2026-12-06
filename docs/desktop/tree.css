@@ -848,26 +848,13 @@
   margin-top: 0;
 }
 
-/* Without git counts on the second line, center + and the status marker vertically and clear the branch line too. */
-.wts-flat .wts-worktree-row:not(:has(.wts-git)) .wts-actions,
-.wts-flat .wts-worktree-row:not(:has(.wts-git)) .wts-folder-status {
-  top: 50%;
-  transform: translateY(-50%);
-}
-
 .wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)) .wts-stack > :first-child,
 .wts-flat .wts-worktree-row:hover .wts-stack > :first-child,
-.wts-flat .wts-worktree-row:focus-within .wts-stack > :first-child,
-.wts-flat .wts-worktree-row:not(:has(.wts-git)):has(.wts-folder-status:not(:empty)) .wts-meta,
-.wts-flat .wts-worktree-row:not(:has(.wts-git)):hover .wts-meta,
-.wts-flat .wts-worktree-row:not(:has(.wts-git)):focus-within .wts-meta {
+.wts-flat .wts-worktree-row:focus-within .wts-stack > :first-child {
   margin-right: 20px;
 }
 
-.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)):is(:hover, :focus-within) .wts-stack > :first-child,
-.wts-flat
-  .wts-worktree-row:not(:has(.wts-git)):has(.wts-folder-status:not(:empty)):is(:hover, :focus-within)
-  .wts-meta {
+.wts-flat .wts-worktree-row:has(.wts-folder-status:not(:empty)):is(:hover, :focus-within) .wts-stack > :first-child {
   margin-right: 40px;
 }
 
@@ -1007,6 +994,11 @@
 .wts-base-dot {
   flex: none;
   min-height: 14px;
+}
+
+/* Clears the branch name: the hover border would otherwise touch it. */
+.wts-git-item.wts-base-dot {
+  margin-left: -2px;
 }
 
 .wts-base-dot > span {
