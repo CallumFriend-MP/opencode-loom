@@ -84,6 +84,11 @@ dialog.host-dialog:not([open]) {
 [data-component="dialog-v2"][data-fit] > dialog.host-dialog[data-slot="dialog-container"] {
   height: fit-content;
 }
+/* A flex child with a zero basis collapses an intrinsically sized native dialog in WebKit. */
+[data-component="dialog-v2"][data-fit] > .host-dialog > [data-slot="dialog-content"] {
+  flex: none;
+  max-height: inherit;
+}
 .app [data-slot="dialog-title"] {
   font-family: var(--sans);
   max-width: none;

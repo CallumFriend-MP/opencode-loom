@@ -359,9 +359,9 @@ body > .wrap:has(> .nav) {
   display: none;
 }
 .changes-panel .dl[data-moved] {
-  background: color-mix(in oklab, #a371f7 10%, var(--bg));
+  background-color: color-mix(in oklab, #a371f7 10%, var(--bg));
 }
-.changes-panel .dl[data-moved] .ln {
+.changes-panel .dl[data-moved]:not(.lsel) .ln {
   box-shadow: inset 2.5px 0 0 #a371f7;
   color: #bc9bed;
 }

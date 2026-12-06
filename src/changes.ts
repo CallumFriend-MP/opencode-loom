@@ -53,6 +53,73 @@ const fail = (output: Output, fallback: string): GitResult => ({
   output: output.stderr.trim() || output.stdout.trim() || fallback,
 })
 
+// Non-fast-forward merges can clobber ignored files even with --no-overwrite-ignore. Check the
+// merged tree rather than just the base tip so directory renames are included.
+export async function checkMergeCheckout(directory: string, target: string): Promise<GitResult> {
+  const preview = await git(directory, ["merge-tree", "--write-tree", "--no-messages", "HEAD", target])
+  const tree = preview.stdout.split("\n", 1)[0]
+  // Exit 1 still yields a tree: Git can write conflict files before stopping.
+  if (![0, 1].includes(preview.code) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree))
+    return fail(preview, "Couldn't check the proposed merge tree.")
+  const added = await git(directory, [
+    "diff-tree",
+    "-r",
+    "-z",
+    "--no-renames",
+    "--name-only",
+    "--diff-filter=AT",
+    "HEAD",
+    tree,
+  ])
+  if (added.code !== 0) return fail(added, "Couldn't check incoming paths.")
+  if (added.stdout.includes("\uFFFD"))
+    return { ok: false, output: "error: Couldn't safely decode incoming file names." }
+  const candidates = new Set<string>()
+  const directories = new Set<string>()
+  try {
+    for (const path of added.stdout.split("\0").filter(Boolean)) {
+      let prefix = ""
+      for (const part of path.split("/")) {
+        prefix = prefix ? `${prefix}/${part}` : part
+        if (directories.has(prefix) && prefix !== path) continue
+        const entry = await lstat(join(directory, prefix)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error
+        })
+        if (!entry) break
+        if (!entry.isDirectory() || prefix === path) {
+          candidates.add(prefix)
+          break
+        }
+        directories.add(prefix)
+      }
+    }
+  } catch (error) {
+    return { ok: false, output: `error: Couldn't inspect incoming paths: ${error}` }
+  }
+  const paths = [...candidates]
+  for (let i = 0; i < paths.length; i += BATCH) {
+    const ignored = await git(directory, [
+      "--literal-pathspecs",
+      "ls-files",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--directory",
+      "--no-empty-directory",
+      "-z",
+      "--",
+      ...paths.slice(i, i + BATCH),
+    ])
+    if (ignored.code !== 0) return fail(ignored, "Couldn't check for ignored files.")
+    if (ignored.stdout)
+      return {
+        ok: false,
+        output: `error: Merge would overwrite ignored local files:\n${ignored.stdout.split("\0").filter(Boolean).join("\n")}`,
+      }
+  }
+  return { ok: true, output: "" }
+}
+
 const checkPaths = (paths: string[]) =>
   paths.every((path) => path.length > 0 && !isAbsolute(path) && !path.split("/").includes(".."))
 

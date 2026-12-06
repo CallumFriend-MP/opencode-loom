@@ -15,6 +15,8 @@ import {
 import { createStore, reconcile, unwrap } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
+import { commitHookFailed, plainGitOutput } from "./git-recovery"
+import type { PolishField } from "./polish"
 import {
   blendedPairsOf,
   type Block,
@@ -739,6 +741,7 @@ function Checkbox(props: {
 export type CommitPlace = "list" | "dock"
 
 export type ChangesPanelDeps = {
+  PolishField: PolishField
   rpc: () => Rpc | undefined
   switchBranch: (directory: string) => void
   /** Rechecks the sidebar's git numbers for a folder. Stages, reverts and commits report themselves. */
@@ -812,6 +815,8 @@ export type ChangesPanelDeps = {
   pullRequest?: (directory: string) => BranchPullRequest | undefined
   /** Called after Commit & Push pushed. */
   pushed?: () => void
+  fixPush: (directory: string, branch: string | undefined, output: string) => void
+  fixCommitHook: (input: { directory: string; branch?: string; message: string; output: string }) => void
 }
 
 export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
@@ -1016,6 +1021,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [folded, setFolded] = createStore<Record<string, boolean>>({})
     const [busy, setBusy] = createSignal(false)
     const [commitMsg, setCommitMsg] = createSignal("")
+    const [polishingCommit, setPolishingCommit] = createSignal<CommitPlace>()
     const [drafting, setDrafting] = createSignal(false)
     const [committing, setCommitting] = createSignal<false | "commit" | "push">(false)
     let commitInputRef: HTMLTextAreaElement | undefined
@@ -1029,13 +1035,19 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       void filesVersion()
       return untrack(() => changes.files.filter((file) => !!file.staged).length)
     })
-    const canCommit = () => stagedCount() > 0 && commitMsg().trim().length > 0 && !committing() && !busy()
+    const unstagedFiles = createMemo(() => {
+      void filesVersion()
+      return untrack(() => changes.files.filter((file) => file.unstaged))
+    })
+    const canCommit = () =>
+      stagedCount() > 0 && commitMsg().trim().length > 0 && !committing() && !busy() && !polishingCommit()
     const isMac = isMacPlatform(ctx.desktop?.os)
     const enterKeys = submitKeys(isMac)
     const shiftEnterKeys = submitKeys(isMac, true)
     const modEnter = keysLabel(enterKeys, isMac)
     const modShiftEnter = keysLabel(shiftEnterKeys, isMac)
     const commitDisabledReason = () => {
+      if (polishingCommit()) return ctx.t("polish.pending")
       if (stagedCount() === 0) return ctx.t("changes.commit.needStage")
       if (!commitMsg().trim()) return ctx.t("changes.commit.needMessage")
       return undefined
@@ -1043,7 +1055,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const draftCommitMessage = async () => {
       const rpc = deps.rpc()
-      if (!rpc || drafting() || committing()) return
+      if (!rpc || drafting() || committing() || polishingCommit()) return
       setDrafting(true)
       try {
         const instructions = deps.commitInstructions()
@@ -1078,10 +1090,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const submitCommit = async (push: boolean) => {
       const rpc = deps.rpc()
       const message = commitMsg().trim()
-      if (!rpc || !message || stagedCount() === 0 || committing() || busy()) return
+      if (!rpc || !canCommit()) return
+      const directory = props.directory
+      const branch = changes.branch
       setCommitting(push ? "push" : "commit")
       try {
-        const res = (await rpc.gitCommit({ directory: props.directory, message, push })) as CommitResult
+        const res = (await rpc.gitCommit({ directory, message, push })) as CommitResult
         if (res.committed) {
           updateCommitMsg("")
           await load()
@@ -1096,13 +1110,22 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           ctx.toast.show({
             variant: "error",
             title: ctx.t("changes.commit.pushFailed"),
-            description: res.output,
+            description: plainGitOutput(res.output),
+            actions: [{ label: ctx.t("git.fixInSession"), run: () => deps.fixPush(directory, branch, res.output) }],
           })
         } else {
           ctx.toast.show({
             variant: "error",
             title: ctx.t("changes.commit.failed"),
-            description: res.output,
+            description: plainGitOutput(res.output),
+            actions: commitHookFailed(res.output)
+              ? [
+                  {
+                    label: ctx.t("git.fixInSession"),
+                    run: () => deps.fixCommitHook({ directory, branch, message, output: res.output }),
+                  },
+                ]
+              : undefined,
           })
         }
       } catch (cause) {
@@ -1435,6 +1458,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       onCleanup(() => observer.disconnect())
     }
     const treeShown = () => deps.fileList.shown() && !narrow()
+    // The docked commit box floats over the diffs, which pad their end by its height so the last lines scroll clear.
+    const [dockHeight, setDockHeight] = createSignal(0)
+    const observeDock = (element: HTMLElement) => {
+      const observer = new ResizeObserver(() => setDockHeight(element.offsetHeight))
+      observer.observe(element)
+      onCleanup(() => {
+        observer.disconnect()
+        setDockHeight(0)
+      })
+    }
     const filesToggleLabel = () => (deps.fileList.shown() ? "changes.hideFiles" : "changes.showFiles")
     const splitTooltip = () =>
       splitPaused()
@@ -2079,7 +2112,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       }
     })
 
+    // Git writes go one at a time, and the panel stays busy until the refreshed status is in, so nothing acts on rows
+    // the last write made stale.
+    const mutating = () => busy() || !!committing()
     const run = async (action: () => Promise<GitResult> | undefined) => {
+      if (mutating()) return
       setBusy(true)
       try {
         const result = await action()
@@ -2088,14 +2125,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       } catch (cause) {
         ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: String(cause) })
       } finally {
-        setBusy(false)
         await load()
+        setBusy(false)
       }
     }
 
     const toggle = (group: readonly ChangedFile[]) => {
       const rpc = deps.rpc()
-      if (!rpc || group.length === 0 || readOnly()) return
+      if (!rpc || group.length === 0 || readOnly() || mutating()) return
       const paths = group.map((file) => file.path)
       dropDiffCache(props.directory, paths)
       void run(() =>
@@ -2112,7 +2149,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const revert = async (group: readonly ChangedFile[]) => {
       const rpc = deps.rpc()
       const targets = group.filter((file) => file.unstaged)
-      if (!rpc || targets.length === 0) return
+      if (!rpc || targets.length === 0 || mutating()) return
       const untracked = targets.filter((file) => file.unstaged === "?").map((file) => file.path)
       const tracked = targets.filter((file) => file.unstaged !== "?").map((file) => file.path)
       const ok = await ctx.dialogs.confirm({
@@ -2124,7 +2161,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         confirm: ctx.t("changes.revert"),
         danger: true,
       })
-      if (!ok) return
+      if (!ok || mutating()) return
       dropDiffCache(props.directory, [...tracked, ...untracked])
       void run(() => rpc.gitRevert({ directory: props.directory, tracked, untracked }) as Promise<GitResult>)
     }
@@ -2289,6 +2326,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (event.target instanceof Element && event.target.closest("[data-owns-escape]")) return
         setMenuOpen(false)
         setFilterOpen(false)
         setMoreOpen(false)
@@ -2553,7 +2591,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       undoTarget?: "stage" | "unstage",
     ) => {
       const rpc = deps.rpc()
-      if (!rpc) return
+      if (!rpc || mutating()) return
       if (target === "discard") {
         const ok = await ctx.dialogs.confirm({
           title: toastTitle ?? ctx.t("changes.discardHunkTitle", { file: basename(file.path) }),
@@ -2561,7 +2599,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           confirm: ctx.t("changes.revert"),
           danger: true,
         })
-        if (!ok) return
+        if (!ok || mutating()) return
       }
       setBusy(true)
       let ok = false
@@ -2575,8 +2613,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       } catch (cause) {
         ctx.toast.show({ variant: "error", title: ctx.t("changes.failed"), description: String(cause) })
       } finally {
-        setBusy(false)
+        // The diff on screen refetches after this, so its selection would name lines the patch already moved.
+        if (ok) clearLineSelection(file.path)
         await load()
+        setBusy(false)
       }
       if (ok && target !== "discard" && toastTitle) {
         ctx.toast.show({
@@ -2989,7 +3029,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     }
 
+    const CommitStatus = () => (
+      <span class="wcp-commit-status" data-ready={stagedCount() > 0 ? "" : undefined}>
+        {stagedCount() > 0 ? ctx.plural("changes.commit.staged", stagedCount()) : ctx.t("changes.commit.nothingStaged")}
+      </span>
+    )
+
     // One commit box, shown in the file list or, when that is hidden, docked under the diffs at full width.
+    // Both states open with the same "arrow, Commit, status" row so the toggle stays put.
     const CommitBox = (boxProps: { place: CommitPlace }) => (
       <Show
         when={deps.prefs.commitOpen(boxProps.place)}
@@ -3000,15 +3047,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             aria-label={ctx.t("changes.commit.expand")}
             onClick={() => deps.prefs.setCommitOpen(boxProps.place, true)}
           >
-            <span class="wcp-commit-expand">
-              <span>{ctx.t("changes.commit.commit")}</span>
+            <span class="wcp-commit-title">
               <ui.Icon name="chevron-down" size="small" class="wcp-flip" />
+              <span>{ctx.t("changes.commit.commit")}</span>
             </span>
-            <Show when={stagedCount() > 0}>
-              <span class="wcp-commit-status" data-ready="">
-                {ctx.plural("changes.commit.staged", stagedCount())}
-              </span>
-            </Show>
+            <CommitStatus />
           </button>
         }
       >
@@ -3017,23 +3060,30 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             <ui.Tooltip value={ctx.t("changes.commit.collapse")}>
               <button
                 type="button"
-                class="wcp-commit-toggle"
+                class="wcp-commit-title wcp-commit-toggle"
                 aria-label={ctx.t("changes.commit.collapse")}
                 onClick={() => deps.prefs.setCommitOpen(boxProps.place, false)}
               >
                 <ui.Icon name="chevron-down" size="small" />
+                <span>{ctx.t("changes.commit.commit")}</span>
               </button>
             </ui.Tooltip>
-            <Show when={stagedCount() > 0}>
-              <span class="wcp-commit-status" data-ready="">
-                {ctx.plural("changes.commit.staged", stagedCount())}
-              </span>
+            <CommitStatus />
+            <Show when={unstagedFiles().length > 0}>
+              <button
+                type="button"
+                class="wcp-commit-link"
+                disabled={busy() || !!committing()}
+                onClick={() => toggle(unstagedFiles())}
+              >
+                {ctx.t("changes.commit.stageAll")}
+              </button>
             </Show>
             <ui.Tooltip value={ctx.t("changes.commit.draftHint")}>
               <button
                 type="button"
                 class="wcp-commit-draft"
-                disabled={drafting() || !!committing() || changes.files.length === 0}
+                disabled={drafting() || !!committing() || !!polishingCommit() || changes.files.length === 0}
                 aria-busy={drafting()}
                 onClick={() => void draftCommitMessage()}
               >
@@ -3048,32 +3098,30 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 <span>{ctx.t(drafting() ? "changes.commit.drafting" : "changes.commit.draft")}</span>
               </button>
             </ui.Tooltip>
-            <Show when={stagedCount() === 0 && changes.files.length > 0}>
-              <button
-                type="button"
-                class="wcp-commit-link"
-                disabled={busy() || !!committing()}
-                onClick={() => toggle(changes.files)}
-              >
-                {ctx.t("changes.commit.stageAll")}
-              </button>
-            </Show>
           </div>
-          <textarea
-            ref={commitInputRef}
-            class="wcp-commit-input"
-            rows={3}
+          <deps.PolishField
+            kind="commit"
+            onBusyChange={(busy) => setPolishingCommit(busy ? boxProps.place : undefined)}
+            target={props.directory}
             value={commitMsg()}
-            placeholder={ctx.t("changes.commit.placeholder")}
-            disabled={!!committing()}
-            onInput={(event) => updateCommitMsg(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault()
-                void submitCommit(event.shiftKey)
-              }
-            }}
-          />
+            disabled={!!committing() || drafting() || (!!polishingCommit() && polishingCommit() !== boxProps.place)}
+          >
+            <textarea
+              ref={commitInputRef}
+              class="wcp-commit-input"
+              rows={3}
+              value={commitMsg()}
+              placeholder={ctx.t("changes.commit.placeholder")}
+              disabled={!!committing()}
+              onInput={(event) => updateCommitMsg(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault()
+                  void submitCommit(event.shiftKey)
+                }
+              }}
+            />
+          </deps.PolishField>
           <div class="wcp-commit-actions">
             <ui.Tooltip value={commitDisabledReason() ?? `${ctx.t("changes.commit.commit")} (${modEnter})`}>
               <span class="wcp-commit-btn-wrap">
@@ -3633,7 +3681,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               </div>
             </Show>
             <div class="wcp-body">
-              <div class="wcp-diff-wrap">
+              <div class="wcp-diff-wrap" style={{ "--wcp-dock-h": `${dockHeight()}px` }}>
                 <section
                   class="wcp-diff"
                   ref={setScroller}
@@ -3942,6 +3990,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 onApplyPatch={(patch, target, toastTitle, undoTarget) =>
                                   void applyPartialPatch(file, patch, target, toastTitle, undoTarget)
                                 }
+                                busy={mutating}
                                 onMarks={(marks) => updateMinimapMarks(file.path, marks)}
                                 forced={!!forcedFiles[file.path]}
                                 onForce={() => setForcedFiles(file.path, true)}
@@ -3987,6 +4036,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     <Show when={minimapThumb()}>
                       {(thumb) => <div class="wcp-minimap-thumb" style={thumb()} aria-hidden="true" />}
                     </Show>
+                  </div>
+                </Show>
+                <Show when={!treeShown() && !readOnly()}>
+                  <div class="wcp-commit-dock" ref={observeDock}>
+                    <CommitBox place="dock" />
                   </div>
                 </Show>
               </div>
@@ -4100,11 +4154,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 </Show>
               </aside>
             </div>
-            <Show when={!treeShown() && !readOnly()}>
-              <div class="wcp-commit-dock">
-                <CommitBox place="dock" />
-              </div>
-            </Show>
           </Show>
         </Show>
       </div>
@@ -4529,6 +4578,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       toastTitle?: string,
       undoTarget?: "stage" | "unstage",
     ) => void
+    /** A git write is running; patch actions wait for it. */
+    busy: () => boolean
     onMarks: (marks: MinimapMark[]) => void
     /** Whether the person chose to show this diff although it starts as a summary. */
     forced: boolean
@@ -4791,16 +4842,18 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (current) props.savedGaps.set({ key: shownKey(), patch: current.patch, open: { ...unwrap(open) } })
     })
 
-    // Partial staging only applies to modified tracked files without `-w` (whitespace-ignored patches don't match real file bytes).
-    const partialCaps = createMemo((): { stage?: "stage" | "unstage"; discard: boolean } => {
+    // Partial staging applies to modified tracked files, and unstaging also to newly added ones, without `-w`
+    // (whitespace-ignored patches don't match real file bytes).
+    const partialCaps = createMemo((): { stage?: "stage" | "unstage"; discard: boolean; newFile?: boolean } => {
       if (props.mode === "range" || props.mode === "turn" || props.ignoreWhitespace) return { discard: false }
+      const unstageable = props.file.staged === "M" || props.file.staged === "A"
+      const unstage = { stage: "unstage", discard: false, newFile: props.file.staged === "A" } as const
       if (props.mode === "unstaged") {
         return props.file.unstaged === "M" ? { stage: "stage", discard: true } : { discard: false }
       }
-      if (props.mode === "staged")
-        return props.file.staged === "M" ? { stage: "unstage", discard: false } : { discard: false }
+      if (props.mode === "staged") return unstageable ? unstage : { discard: false }
       if (!props.file.staged && props.file.unstaged === "M") return { stage: "stage", discard: true }
-      if (props.file.staged === "M" && !props.file.unstaged) return { stage: "unstage", discard: false }
+      if (unstageable && !props.file.unstaged) return unstage
       return { discard: false }
     })
 
@@ -5375,6 +5428,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     // Whom the open composer writes to: the session's agent, or GitHub as a PR review comment.
     const composeFor = () => props.draft.to
     const [posting, setPosting] = createSignal(false)
+    const [polishingComment, setPolishingComment] = createSignal(false)
 
     const onLinesPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || !(event.target instanceof Element)) return
@@ -5412,7 +5466,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       rangeLabel?: string,
     ) => {
       const direction = target === "stage" ? "forward" : "reverse"
-      const patch = buildPartialPatch(props.file.path, lines(), indices, direction)
+      // Unstaging every line of a new file would leave it staged but empty; its own diff, which creates the file,
+      // reverses to removing it from the index instead, and its undo adds it back as it was.
+      const wholeNewFile =
+        target === "unstage" &&
+        partialCaps().newFile &&
+        lines().every((line, index) => line.kind === "context" || indices.has(index))
+      const patch = wholeNewFile ? diff()?.patch : buildPartialPatch(props.file.path, lines(), indices, direction)
       if (!patch) return
       const file = basename(props.file.path)
       if (target === "discard") {
@@ -5473,6 +5533,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   type="button"
                   class="wcp-hunk-btn wcp-hunk-stage"
                   aria-label={ctx.t(target() === "stage" ? "changes.stageHunk" : "changes.unstageHunk")}
+                  disabled={props.busy()}
                   onClick={() => runHunkAction(indices(), target())}
                 >
                   {stageIconSvg(target() === "unstage")}
@@ -5486,6 +5547,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 type="button"
                 class="wcp-hunk-btn wcp-hunk-discard"
                 aria-label={ctx.t("changes.discardHunk")}
+                disabled={props.busy()}
                 onClick={() => runHunkAction(indices(), "discard")}
               >
                 {discardIconSvg()}
@@ -5527,7 +5589,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const toPr = () => composeFor() === "pr"
       const submitComment = async () => {
         const text = commentDraft().trim()
-        if (!text) return
+        if (!text || polishingComment()) return
         if (!toPr()) return props.onComment(text)
         if (!prPosition || posting()) return
         setPosting(true)
@@ -5604,6 +5666,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                           type="button"
                           class="wcp-sel-btn wcp-sel-icon wcp-hunk-stage"
                           aria-label={ctx.t(target() === "stage" ? "changes.stageLines" : "changes.unstageLines")}
+                          disabled={props.busy()}
                           onClick={() => runHunkAction(changedIndices, target(), rangeLabel)}
                         >
                           {stageIconSvg(target() === "unstage")}
@@ -5617,6 +5680,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                         type="button"
                         class="wcp-sel-btn wcp-sel-icon wcp-hunk-discard"
                         aria-label={ctx.t("changes.discardLines")}
+                        disabled={props.busy()}
                         onClick={() => runHunkAction(changedIndices, "discard", rangeLabel)}
                       >
                         {discardIconSvg()}
@@ -5637,25 +5701,33 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   <span class="wcp-inline-head-note">{ctx.t("changes.prVisible")}</span>
                 </div>
               </Show>
-              <textarea
-                ref={(el) => queueMicrotask(() => el.focus())}
-                class="wcp-inline-input"
-                rows={2}
+              <deps.PolishField
+                enabled={toPr()}
                 value={commentDraft()}
+                target={props.file.path}
                 disabled={posting()}
-                placeholder={toPr() ? ctx.t("changes.prCommentPlaceholder") : ctx.t("changes.commentPlaceholder")}
-                onInput={(event) => props.setDraft({ text: event.currentTarget.value })}
-                onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                    event.preventDefault()
-                    void submitComment()
-                  } else if (event.key === "Escape") {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    props.setCommentOpen(false)
-                  }
-                }}
-              />
+                onBusyChange={setPolishingComment}
+              >
+                <textarea
+                  ref={(el) => queueMicrotask(() => el.focus())}
+                  class="wcp-inline-input"
+                  rows={2}
+                  value={commentDraft()}
+                  disabled={posting()}
+                  placeholder={toPr() ? ctx.t("changes.prCommentPlaceholder") : ctx.t("changes.commentPlaceholder")}
+                  onInput={(event) => props.setDraft({ text: event.currentTarget.value })}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                      event.preventDefault()
+                      void submitComment()
+                    } else if (event.key === "Escape") {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      props.setCommentOpen(false)
+                    }
+                  }}
+                />
+              </deps.PolishField>
               <div class="wcp-inline-actions">
                 <span class="wcp-spacer" />
                 <button type="button" class="wcp-sel-btn" onClick={() => props.setCommentOpen(false)}>
@@ -5664,7 +5736,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 <button
                   type="button"
                   class="wcp-sel-btn wcp-sel-primary"
-                  disabled={!commentDraft().trim() || (toPr() ? !prPosition || posting() : !props.canChat())}
+                  disabled={
+                    polishingComment() ||
+                    !commentDraft().trim() ||
+                    (toPr() ? !prPosition || posting() : !props.canChat())
+                  }
                   aria-busy={toPr() && posting()}
                   onClick={() => void submitComment()}
                 >

@@ -116,7 +116,8 @@ window.mountReviewDemos = function ({ ic, esc, demoTool, reduced, syncOpenButton
     let created = 0
     let progress
     function openPicker() {
-      if (!result.hidden || checkingOut) return
+      if (checkingOut) return
+      if (!result.hidden) reset()
       desktopPreview.picker(checkout, {
         title: "Review PR in web-app",
         repo: pr.repo,
@@ -221,7 +222,10 @@ window.mountReviewDemos = function ({ ic, esc, demoTool, reduced, syncOpenButton
         },
       ])
     }
-    session.replay.addEventListener("click", reset)
+    session.replay.addEventListener("click", () => {
+      reset()
+      openPicker()
+    })
     reset()
     return { openPicker, chooseFolder }
   }
@@ -285,5 +289,6 @@ window.mountReviewDemos = function ({ ic, esc, demoTool, reduced, syncOpenButton
   }
   ci.replay.addEventListener("click", resetCI)
   resetCI()
+  selectDemo(choices[0].dataset.reviewDemo)
   return { selectDemo, startCheckout: checkout.chooseFolder, showAuthorReview: (key) => authorReviews[key].open() }
 }

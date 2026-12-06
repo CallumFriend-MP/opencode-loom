@@ -16,6 +16,9 @@ export const EDITABLE_PROMPTS = [
   { key: "changes.explainPrompt", group: "changes", vars: [] },
   { key: "changes.explainLinesPrompt", group: "changes", vars: [] },
   { key: "changes.commitDraftPrompt", group: "changes", vars: [] },
+  { key: "changes.commit.fixPushPrompt", group: "changes", vars: ["branch"] },
+  { key: "changes.commit.fixHookPrompt", group: "changes", vars: ["branch"] },
+  { key: "text.polishPrompt", group: "changes", vars: [] },
   { key: "pr.askOnePrompt", group: "pr", vars: [] },
   { key: "pr.askAllPrompt", group: "pr", vars: ["count"] },
   { key: "pr.fixOnePrompt", group: "pr", vars: ["branch"] },
@@ -26,6 +29,7 @@ export const EDITABLE_PROMPTS = [
   { key: "pr.fixConflictsPrompt", group: "pr", vars: ["branch", "base"] },
   { key: "pr.mergeBasePrompt", group: "pr", vars: ["branch", "base"] },
   { key: "git.fixPullPrompt", group: "git", vars: ["branch"] },
+  { key: "git.fixMergePrompt", group: "git", vars: ["branch", "base"] },
 ] as const
 
 export type PromptKey = (typeof EDITABLE_PROMPTS)[number]["key"]

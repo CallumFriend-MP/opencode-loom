@@ -156,8 +156,7 @@ function mountJourneys({ renderTree, reviewPickerRow, commitBoxHTML }) {
     stage: () =>
       frame(`<div class="fh"><span class="tw">${icon("chev-down")}</span><span class="ft ts">TS</span><span class="path">src/refunds/api.ts</span></div>
       <div class="dl d"><span class="ln">21</span><code>console.log(refund)</code><span class="wcp-hunk-actions" data-visible><span class="cp-hbtn st">${icon("plus")}</span><span class="cp-hbtn dc">${icon("undo")}</span></span></div>`),
-    commit: () =>
-      frame(commitBoxHTML({ staged: 1, message: "Cap partial refunds at the merchant limit", hasChanges: true })),
+    commit: () => frame(commitBoxHTML({ staged: 1, message: "Cap partial refunds at the merchant limit" })),
     draft: () =>
       tree({
         ...ticketFolder,

@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Behind base · sidebar playground</title>
+    <link rel="stylesheet" href="desktop/tree.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #151517;
+        --panel: #1b1b1e;
+        --line: #2a2a2e;
+        --text: #ededed;
+        --amber: #d29922;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0e0e10;
+        color: var(--text);
+        font:
+          13px/1.4 -apple-system,
+          BlinkMacSystemFont,
+          "Inter",
+          system-ui,
+          sans-serif;
+        display: grid;
+        grid-template-columns: 300px 1fr;
+        min-height: 100vh;
+      }
+      svg.ic {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.1;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      svg.wts-git-icon {
+        width: 12px;
+        height: 12px;
+      }
+
+      /* Controls */
+      aside {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        overflow: auto;
+        padding: 18px 16px 40px;
+        border-right: 1px solid var(--line);
+        background: var(--panel);
+      }
+      aside h1 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+      aside p.lead {
+        margin: 0 0 16px;
+        opacity: 0.6;
+        font-size: 12px;
+      }
+      fieldset {
+        margin: 0 0 14px;
+        padding: 0;
+        border: 0;
+      }
+      legend {
+        margin-bottom: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        opacity: 0.55;
+      }
+      label.opt {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        padding: 4px 6px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      label.opt:hover {
+        background: #ffffff0a;
+      }
+      label.opt small {
+        display: block;
+        opacity: 0.55;
+        font-size: 11px;
+      }
+      input[type="range"] {
+        width: 100%;
+      }
+      .range-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        opacity: 0.8;
+      }
+
+      /* Stage */
+      main {
+        padding: 22px 26px 80px;
+      }
+      main h2 {
+        margin: 0 0 4px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      main .hint {
+        margin: 0 0 18px;
+        opacity: 0.55;
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(calc(var(--w) + 30px), 1fr));
+        gap: 18px;
+        align-items: start;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--panel);
+        overflow: hidden;
+      }
+      .card header {
+        padding: 9px 12px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      .card header b {
+        display: block;
+        font-size: 12px;
+      }
+      .card header span {
+        display: block;
+        font-size: 11px;
+        opacity: 0.55;
+      }
+      .sidebar {
+        width: var(--w);
+        margin: 0 auto;
+        padding: 8px 6px 10px;
+        background: var(--bg);
+      }
+      .full {
+        margin-top: 34px;
+      }
+      .full .sidebar {
+        margin: 0;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .split {
+        display: flex;
+        gap: 26px;
+        align-items: flex-start;
+        flex-wrap: wrap;
+      }
+      .notes {
+        flex: 1;
+        min-width: 260px;
+        max-width: 520px;
+        font-size: 12px;
+        line-height: 1.55;
+        opacity: 0.8;
+      }
+      .notes code {
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: #ffffff12;
+        font-size: 11px;
+      }
+
+      /* Candidate indicator styles */
+      .wts-git-base {
+        opacity: var(--base-opacity, 0.7);
+      }
+      .wts-git-base.stale {
+        color: var(--amber);
+        opacity: 1;
+      }
+      .wts-base-chip {
+        gap: 3px;
+      }
+      .wts-base-chip .name {
+        max-width: 64px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .wts-branch {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .branch-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .wts-stale-dot {
+        flex: none;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: currentColor;
+        opacity: 0.75;
+        box-shadow: 0 0 0 1.5px var(--bg);
+      }
+      .wts-stale-dot.stale {
+        background: var(--amber);
+        opacity: 1;
+      }
+      .menu-hint {
+        margin-left: auto;
+        padding-left: 18px;
+        opacity: 0.45;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .wts-menu-item[aria-disabled="true"] {
+        opacity: 0.4;
+      }
+
+      /* Tooltip + toast + dialog mocks */
+      #tip {
+        position: fixed;
+        z-index: 2000;
+        max-width: 260px;
+        padding: 5px 8px;
+        border-radius: 6px;
+        background: #2b2b30;
+        box-shadow: 0 4px 14px #0008;
+        font-size: 12px;
+        pointer-events: none;
+        white-space: pre-line;
+      }
+      #toasts {
+        position: fixed;
+        right: 18px;
+        bottom: 18px;
+        z-index: 3000;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 340px;
+      }
+      .toast {
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #202024;
+        box-shadow: 0 8px 24px #0009;
+      }
+      .toast .t {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-weight: 600;
+      }
+      .toast .d {
+        margin-top: 2px;
+        opacity: 0.6;
+        font-size: 12px;
+      }
+      .toast .a {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .toast.ok .t svg {
+        color: #3fb950;
+      }
+      .toast.err .t svg {
+        color: #f85149;
+      }
+      button.btn {
+        padding: 4px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #ffffff0d;
+        color: inherit;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      button.btn:hover {
+        background: #ffffff18;
+      }
+      button.btn.primary {
+        border-color: transparent;
+        background: #ededed;
+        color: #111;
+      }
+      dialog {
+        width: 420px;
+        padding: 0;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: #1d1d21;
+        color: inherit;
+        box-shadow: 0 20px 60px #000a;
+      }
+      dialog::backdrop {
+        background: #0008;
+      }
+      dialog .body {
+        padding: 18px 18px 6px;
+      }
+      dialog h3 {
+        margin: 0 0 6px;
+        font-size: 14px;
+      }
+      dialog p {
+        margin: 0;
+        opacity: 0.7;
+        font-size: 12.5px;
+      }
+      dialog .foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 14px 18px 16px;
+      }
+      .outcome-row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="folder" viewBox="0 0 16 16"><path d="M1.5 13.5V2.5H5.5L8.5 5.5H14.5V13.5H1.5Z" /></symbol>
+      <symbol id="folder-open" viewBox="0 0 16 16"><path d="M1.5 13.5v-11h4l3 3h5v2m-12 6 2-6H15l-2 6z" /></symbol>
+      <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
+      <symbol id="arrow-up" viewBox="0 0 16 16"><path d="M8 12.5V3.5M11.5 7 8 3.5 4.5 7" /></symbol>
+      <symbol id="changes" viewBox="0 0 16 16"><path d="M8 3v10M3.7 5.5l8.6 5m-8.6 0 8.6-5" /></symbol>
+      <symbol id="pr" viewBox="0 0 16 16">
+        <circle cx="4.5" cy="3.5" r="1.75" />
+        <circle cx="4.5" cy="12.5" r="1.75" />
+        <circle cx="11.5" cy="12.5" r="1.75" />
+        <path d="M4.5 5.25v5.5m7 0V5.5c0-1.1-.9-2-2-2H8m1.5-1.5L8 3.5 9.5 5" />
+      </symbol>
+      <symbol id="pr-merged" viewBox="0 0 16 16" stroke-width="1.3">
+        <circle cx="4.5" cy="3.5" r="1.75" />
+        <circle cx="4.5" cy="12.5" r="1.75" />
+        <circle cx="11.5" cy="10.5" r="1.75" />
+        <path d="M4.5 5.25V10.75M4.5 5.25C4.5 8 7 10.5 9.75 10.5" />
+      </symbol>
+      <symbol id="circle-check" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.5" />
+        <path d="m5.3 8.2 1.8 1.8 3.6-3.8" />
+      </symbol>
+      <symbol id="circle-x" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.5" />
+        <path d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4" />
+      </symbol>
+    </svg>
+
+    <aside>
+      <h1>Behind base</h1>
+      <p class="lead">
+        How a folder whose branch has fallen behind its base (PR target, else origin's default) could show it, and the
+        one-click merge. Right-click any folder for the menu; click a badge to run the merge.
+      </p>
+
+      <fieldset>
+        <legend>Row indicator</legend>
+        <label class="opt"
+          ><input type="radio" name="style" value="icon" /><span
+            >Merge icon + count<small>A fourth git-line item, after changes</small></span
+          ></label
+        >
+        <label class="opt"
+          ><input type="radio" name="style" value="icon-first" /><span
+            >Merge icon + count, first<small>Leads the git line, before ↓ pull</small></span
+          ></label
+        >
+        <label class="opt"
+          ><input type="radio" name="style" value="chip" /><span
+            >Base name chip<small>“main ↓12” — names the base, wider</small></span
+          ></label
+        >
+        <label class="opt"
+          ><input type="radio" name="style" value="dot" checked /><span
+            >Dot after branch name<small>Hover the branch for the count; right-click to merge</small></span
+          ></label
+        >
+        <label class="opt"
+          ><input type="radio" name="style" value="none" /><span
+            >Menu only<small>Nothing in the row</small></span
+          ></label
+        >
+      </fieldset>
+
+      <fieldset>
+        <legend>Emphasis</legend>
+        <div class="range-row"><span>Badge opacity</span><span id="opv">0.70</span></div>
+        <input type="range" id="opacity" min="0.35" max="1" step="0.05" value="0.7" />
+        <div class="range-row" style="margin-top: 8px">
+          <span>Show from (commits behind)</span><span id="minv">1</span>
+        </div>
+        <input type="range" id="min" min="1" max="50" step="1" value="1" />
+        <div class="range-row" style="margin-top: 8px">
+          <span>Amber when ≥ (stale)</span><span id="stalev">50</span>
+        </div>
+        <input type="range" id="stale" min="5" max="300" step="5" value="50" />
+        <label class="opt"><input type="checkbox" id="cap" checked /><span>Cap count at 99+</span></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Menu item label</legend>
+        <label class="opt"><input type="radio" name="label" value="merge" checked /><span>Merge main</span></label>
+        <label class="opt"
+          ><input type="radio" name="label" value="merge-origin" /><span>Merge origin/main</span></label
+        >
+        <label class="opt"><input type="radio" name="label" value="update" /><span>Update from main</span></label>
+        <label class="opt"><input type="checkbox" id="menuCount" checked /><span>Count at the item's end</span></label>
+        <label class="opt"
+          ><input type="checkbox" id="menuAlways" checked /><span
+            >Keep item when up to date<small>Disabled instead of hidden</small></span
+          ></label
+        >
+      </fieldset>
+
+      <fieldset>
+        <legend>Sidebar</legend>
+        <label class="opt"><input type="checkbox" id="branchLine" checked /><span>Branch line shown</span></label>
+        <label class="opt"><input type="checkbox" id="gitLine" checked /><span>Git counts shown</span></label>
+        <label class="opt"
+          ><input type="checkbox" id="hideMerged" checked /><span>Hide when the PR is merged</span></label
+        >
+        <label class="opt"
+          ><input type="checkbox" id="confirmDirty" checked /><span
+            >Confirm when there are uncommitted changes</span
+          ></label
+        >
+        <div class="range-row" style="margin-top: 6px"><span>Width</span><span id="wv">260px</span></div>
+        <input type="range" id="width" min="190" max="360" step="5" value="260" />
+      </fieldset>
+
+      <fieldset>
+        <legend>Merge outcome</legend>
+        <div class="outcome-row">
+          <label class="opt"><input type="radio" name="outcome" value="ok" checked />Clean</label>
+          <label class="opt"><input type="radio" name="outcome" value="conflict" />Conflicts</label>
+          <label class="opt"><input type="radio" name="outcome" value="reapply" />Stash reapply conflict</label>
+        </div>
+      </fieldset>
+    </aside>
+
+    <main>
+      <h2>Permutations</h2>
+      <p class="hint">
+        Each card is one folder in the left sidebar. Hover counts for tooltips, right-click a folder for its menu.
+      </p>
+      <div class="grid" id="grid"></div>
+
+      <div class="full">
+        <h2>In context</h2>
+        <p class="hint">A realistic sidebar mixing the cases above.</p>
+        <div class="split">
+          <div class="sidebar" id="full"></div>
+          <div class="notes">
+            <p>
+              <b>Base</b> is resolved like Switch branch: the open PR's target, else the base Review PR recorded, else
+              <code>origin/HEAD</code>, else main/master. The count is
+              <code>git rev-list --count HEAD..origin/&lt;base&gt;</code> — against origin, since the local base is
+              usually stale too. Background fetch keeps it current.
+            </p>
+            <p><b>Hidden</b> when detached, the PR is merged, or the count is below the threshold.</p>
+            <p>
+              <b>Action</b> runs <code>git merge --no-edit origin/&lt;base&gt;</code> through the same dialog as Pull.
+              Conflicts leave the merge in progress and offer “Fix in new session”.
+            </p>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <div id="tip" hidden></div>
+    <div id="toasts"></div>
+    <div id="menuHost"></div>
+    <dialog id="dlg">
+      <div class="body">
+        <h3 id="dlgTitle"></h3>
+        <p id="dlgDesc"></p>
+        <pre id="dlgOutput" class="wts-git-log" hidden></pre>
+      </div>
+      <div class="foot">
+        <button class="btn" value="cancel" id="dlgCancel">Cancel</button>
+        <button class="btn primary" value="ok" id="dlgOk">Merge</button>
+      </div>
+    </dialog>
+
+    <script>
+      const CASES = [
+        {
+          key: "clean",
+          title: "Behind base only",
+          sub: "Feature branch, nothing local",
+          name: "checkout-flow",
+          branch: "feat/checkout-flow",
+          base: "main",
+          baseBehind: 12,
+          sessions: ["Wire up payment step", "Fix address form"],
+        },
+        {
+          key: "busy",
+          title: "Everything at once",
+          sub: "Behind base + pull + push + edits",
+          name: "search-api",
+          branch: "feat/search-api",
+          base: "main",
+          baseBehind: 7,
+          behind: 2,
+          ahead: 3,
+          changes: 5,
+          sessions: ["Add cursor pagination"],
+        },
+        {
+          key: "pr",
+          title: "Open PR into develop",
+          sub: "Base is the PR's target, not main",
+          name: "billing",
+          branch: "fix/invoice-rounding",
+          base: "develop",
+          baseBehind: 4,
+          pr: "open",
+          readiness: "ready",
+          sessions: ["Round per line item"],
+        },
+        {
+          key: "stale",
+          title: "Very stale",
+          sub: "Hundreds of commits behind",
+          name: "legacy-export",
+          branch: "spike/csv-export",
+          base: "main",
+          baseBehind: 248,
+          ahead: 1,
+          sessions: ["Try streaming writer"],
+        },
+        {
+          key: "uptodate",
+          title: "Up to date",
+          sub: "Nothing on base it lacks",
+          name: "onboarding",
+          branch: "feat/onboarding-tour",
+          base: "main",
+          baseBehind: 0,
+          ahead: 2,
+          sessions: ["Tour copy pass"],
+        },
+        {
+          key: "onbase",
+          title: "On the base branch",
+          sub: "Local main is behind origin/main",
+          name: "app",
+          branch: "main",
+          base: "main",
+          onBase: true,
+          baseBehind: 9,
+          behind: 9,
+          sessions: ["Release notes"],
+        },
+        {
+          key: "merged",
+          title: "PR already merged",
+          sub: "Updating is pointless",
+          name: "dark-mode",
+          branch: "feat/dark-mode",
+          base: "main",
+          baseBehind: 31,
+          pr: "merged",
+          sessions: ["Polish contrast"],
+        },
+        {
+          key: "detached",
+          title: "Detached HEAD",
+          sub: "No branch to update",
+          name: "bisect",
+          branch: null,
+          base: "main",
+          detached: true,
+          sessions: [],
+        },
+        {
+          key: "long",
+          title: "Long branch name",
+          sub: "Truncation at narrow widths",
+          name: "notifications-service",
+          branch: "feature/notifications-digest-batching-v2",
+          base: "main",
+          baseBehind: 18,
+          behind: 1,
+          changes: 2,
+          pr: "draft",
+          sessions: ["Batch digest emails"],
+        },
+      ]
+      const FULL = ["clean", "pr", "onbase", "busy", "stale", "merged", "uptodate"]
+
+      const $ = (s) => document.querySelector(s)
+      const esc = (v) =>
+        String(v).replace(
+          /[&<>"']/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+        )
+      const ic = (name, cls = "ic") => `<svg class="${cls}"><use href="#${name}"/></svg>`
+      const opt = () => ({
+        style: document.querySelector('input[name="style"]:checked').value,
+        label: document.querySelector('input[name="label"]:checked').value,
+        outcome: document.querySelector('input[name="outcome"]:checked').value,
+        min: +$("#min").value,
+        stale: +$("#stale").value,
+        cap: $("#cap").checked,
+        menuCount: $("#menuCount").checked,
+        menuAlways: $("#menuAlways").checked,
+        branchLine: $("#branchLine").checked,
+        gitLine: $("#gitLine").checked,
+        hideMerged: $("#hideMerged").checked,
+        confirmDirty: $("#confirmDirty").checked,
+      })
+
+      const state = Object.fromEntries(CASES.map((c) => [c.key, structuredClone(c)]))
+
+      // How many base commits to surface, or 0 when the indicator shouldn't show at all.
+      const baseCount = (f, o) => {
+        if (f.detached || !f.baseBehind) return 0
+        if (o.hideMerged && f.pr === "merged") return 0
+        return f.baseBehind >= o.min ? f.baseBehind : 0
+      }
+      const fmt = (n, o) => (o.cap && n > 99 ? "99+" : String(n))
+      const baseTip = (f) =>
+        `${f.baseBehind} new commits on ${f.base} (as of the last fetch)\nClick to merge origin/${f.base} into this branch`
+
+      const gitItem = (inner, tip, act, cls = "") =>
+        `<span class="wts-git-item ${cls}" role="button" tabindex="0" data-tip="${esc(tip)}" data-act="${act}">${inner}</span>`
+
+      function folder(f, o) {
+        const n = baseCount(f, o)
+        const stale = n >= o.stale
+        const baseItem = (() => {
+          if (!n) return ""
+          if (o.style === "icon" || o.style === "icon-first")
+            return gitItem(
+              `${ic("pr-merged", "ic wts-git-icon")}${fmt(n, o)}`,
+              baseTip(f),
+              "merge",
+              `wts-git-base ${stale ? "stale" : ""}`,
+            )
+          if (o.style === "chip")
+            return gitItem(
+              `<span class="name">${esc(f.base)}</span>${ic("arrow-up", "ic wts-git-icon wts-git-down")}${fmt(n, o)}`,
+              baseTip(f),
+              "merge",
+              `wts-git-base wts-base-chip ${stale ? "stale" : ""}`,
+            )
+          return ""
+        })()
+        const items = []
+        if (o.style === "icon-first" || o.style === "chip") items.push(baseItem)
+        if (f.behind)
+          items.push(
+            gitItem(
+              `${ic("arrow-up", "ic wts-git-icon wts-git-down")}${f.behind}`,
+              `${f.behind} to pull (as of the last fetch) · Pull`,
+              "pull",
+            ),
+          )
+        if (f.ahead)
+          items.push(gitItem(`${ic("arrow-up", "ic wts-git-icon")}${f.ahead}`, `${f.ahead} to push · Push`, "push"))
+        if (f.changes)
+          items.push(
+            gitItem(
+              `${ic("changes", "ic wts-git-icon")}${f.changes}`,
+              `${f.changes} changed files · Changes`,
+              "changes",
+            ),
+          )
+        if (o.style === "icon") items.push(baseItem)
+        const gitInner = items.filter(Boolean).join("")
+        const git = o.gitLine && gitInner ? `<span class="wts-subtext wts-git">${gitInner}</span>` : ""
+        const prIcon =
+          (o.branchLine || o.gitLine) && f.pr
+            ? gitItem(
+                `<span class="wts-pr-mark">${ic(f.pr === "merged" ? "pr-merged" : "pr", "ic wts-git-icon")}${f.readiness ? `<span class="wts-pr-dot" data-readiness="${f.readiness}"></span>` : ""}</span>`,
+                f.pr === "merged" ? "PR merged" : f.pr === "draft" ? "Draft PR" : `PR open into ${f.base}`,
+                "pr",
+                `wts-branch-pr wts-branch-pr-${f.pr}`,
+              )
+            : ""
+        const empty = !f.sessions.length
+        const dot =
+          o.style === "dot" && n ? `<span class="wts-stale-dot ${stale ? "stale" : ""}" data-act="merge"></span>` : ""
+        const branchHint = dot ? ` data-tip="${esc(`${n} commits behind ${f.base} · Right-click to merge`)}"` : ""
+        const br =
+          o.branchLine && f.branch
+            ? `<span class="wts-subtext wts-branch"${branchHint}><span class="branch-name">${esc(f.branch)}</span>${dot}</span>`
+            : ""
+        const fi = ic(empty ? "folder" : "folder-open", "ic wts-folder-icon")
+        const sessions = f.sessions
+          .map(
+            (t, i) =>
+              `<button type="button" class="wts-row wts-session-row"><span class="wts-label">${esc(t)}</span><span class="wts-muted">${[2, 18, 45][i] ?? 60}m</span></button>`,
+          )
+          .join("")
+        return `<div class="wts-worktree wts-flat ${empty ? "wts-collapsed" : ""}">
+          <div class="wts-row wts-worktree-row" data-key="${f.key}" data-tip="~/dev/${esc(f.name)}">
+            <button type="button" class="wts-worktree-toggle ${empty ? "wts-folder-empty" : ""}">${fi}
+              <span class="wts-stack"><span class="wts-label">${esc(f.name)}</span><span class="wts-meta">${prIcon}${br}${git}</span></span>
+            </button>
+            <span class="wts-actions"><button type="button" class="wts-add" aria-label="New session">${ic("plus")}</button></span>
+            <span class="wts-folder-status"></span>
+          </div>${sessions}</div>`
+      }
+
+      function render() {
+        const o = opt()
+        document.documentElement.style.setProperty("--w", `${$("#width").value}px`)
+        document.documentElement.style.setProperty("--base-opacity", $("#opacity").value)
+        $("#wv").textContent = `${$("#width").value}px`
+        $("#opv").textContent = (+$("#opacity").value).toFixed(2)
+        $("#minv").textContent = $("#min").value
+        $("#stalev").textContent = $("#stale").value
+        $("#grid").innerHTML = CASES.map(
+          (c) =>
+            `<div class="card"><header><b>${esc(c.title)}</b><span>${esc(c.sub)}</span></header><div class="sidebar">${folder(state[c.key], o)}</div></div>`,
+        ).join("")
+        $("#full").innerHTML = FULL.map((k) => folder(state[k], o)).join("")
+      }
+
+      // Tooltip
+      const tip = $("#tip")
+      document.addEventListener("mouseover", (e) => {
+        const el = e.target.closest("[data-tip]")
+        if (!el || el.closest(".wts-menu")) return (tip.hidden = true)
+        tip.textContent = el.dataset.tip
+        tip.hidden = false
+        const r = el.getBoundingClientRect()
+        tip.style.left = `${Math.min(r.left, innerWidth - 270)}px`
+        tip.style.top = `${r.bottom + 6}px`
+      })
+      document.addEventListener("scroll", () => (tip.hidden = true), true)
+
+      // Context menu
+      const closeMenu = () => ($("#menuHost").innerHTML = "")
+      const menuLabel = (f, o) =>
+        o.label === "merge"
+          ? `Merge ${f.onBase ? "origin/" : ""}${f.base}`
+          : o.label === "merge-origin"
+            ? `Merge origin/${f.base}`
+            : `Update from ${f.base}`
+      document.addEventListener("contextmenu", (e) => {
+        const row = e.target.closest(".wts-worktree-row")
+        if (!row) return
+        e.preventDefault()
+        tip.hidden = true
+        const o = opt()
+        const f = state[row.dataset.key]
+        const canMerge = f.baseBehind > 0
+        const showItem = !f.detached && !(o.hideMerged && f.pr === "merged") && (canMerge || o.menuAlways)
+        const mergeItem = showItem
+          ? `<button class="wts-menu-item" ${canMerge ? 'data-act="merge"' : 'disabled aria-disabled="true"'} data-key="${f.key}">${esc(menuLabel(f, o))}${o.menuCount ? `<span class="menu-hint">${f.baseBehind}</span>` : ""}</button>`
+          : ""
+        $("#menuHost").innerHTML = `<div class="wts-menu" style="left:${e.clientX}px;top:${e.clientY}px">
+          <button class="wts-menu-item">Changes</button>
+          <button class="wts-menu-item">Review PR</button>
+          <button class="wts-menu-item">Reveal in Finder</button>
+          <div class="wts-menu-separator"></div>
+          <button class="wts-menu-item" data-act="pull" data-key="${f.key}">Pull</button>
+          <button class="wts-menu-item" data-act="push" data-key="${f.key}">Push</button>
+          ${mergeItem}
+          <button class="wts-menu-item">Switch branch</button>
+          <div class="wts-menu-separator"></div>
+          <button class="wts-menu-item">Hide folder</button>
+        </div>`
+        const m = $("#menuHost .wts-menu")
+        const r = m.getBoundingClientRect()
+        if (r.bottom > innerHeight) m.style.top = `${innerHeight - r.height - 8}px`
+        m.addEventListener("mouseover", (ev) => {
+          m.querySelectorAll(".wts-menu-item").forEach((b) =>
+            b.classList.toggle("wts-menu-item-highlight", b === ev.target.closest(".wts-menu-item")),
+          )
+        })
+      })
+      document.addEventListener("keydown", (e) => e.key === "Escape" && closeMenu())
+
+      // Actions
+      function toast(kind, title, desc, actions = []) {
+        const el = document.createElement("div")
+        el.className = `toast ${kind}`
+        el.innerHTML = `<div class="t">${kind === "run" ? '<span class="wts-spinner"></span>' : ic(kind === "ok" ? "circle-check" : "circle-x")}${esc(title)}</div>${desc ? `<div class="d">${esc(desc)}</div>` : ""}${actions.length ? `<div class="a">${actions.map((a) => `<button class="btn">${esc(a)}</button>`).join("")}</div>` : ""}`
+        el.querySelectorAll("button").forEach((b) => (b.onclick = () => el.remove()))
+        $("#toasts").append(el)
+        if (kind !== "err") setTimeout(() => el.remove(), kind === "run" ? 1100 : 3500)
+        return el
+      }
+
+      function confirmDialog(title, desc, ok, output = "") {
+        $("#dlgTitle").textContent = title
+        $("#dlgDesc").textContent = desc
+        $("#dlgOk").textContent = ok
+        $("#dlgOutput").textContent = output
+        $("#dlgOutput").hidden = !output
+        $("#dlgCancel").textContent = output ? "Close" : "Cancel"
+        const d = $("#dlg")
+        d.showModal()
+        return new Promise((res) => {
+          $("#dlgOk").onclick = () => (d.close(), res(true))
+          $("#dlgCancel").onclick = () => (d.close(), res(false))
+          d.oncancel = () => res(false)
+        })
+      }
+
+      async function merge(key) {
+        const o = opt()
+        const f = state[key]
+        if (o.confirmDirty && f.changes) {
+          const go = await confirmDialog(
+            `Merge origin/${f.base} into ${f.branch}?`,
+            `Stash ${f.changes} local changes, merge ${f.base} into ${f.branch}, then reapply? A named stash backup is kept.`,
+            "Stash, merge and reapply",
+          )
+          if (!go) return
+        }
+        toast("run", `Merging origin/${f.base}…`, f.name)
+        setTimeout(async () => {
+          if (o.outcome === "ok" || (o.outcome === "reapply" && !f.changes)) {
+            toast(
+              "ok",
+              `Merged ${f.baseBehind} commits from ${f.base}`,
+              f.changes ? `${f.name} · local changes reapplied, stash backup kept` : f.name,
+            )
+            if (f.onBase) f.behind = 0
+            else f.ahead = (f.ahead || 0) + 1
+            f.baseBehind = 0
+            render()
+          } else {
+            const reapply = o.outcome === "reapply"
+            const summary = reapply
+              ? `Merged ${f.base}, but couldn't reapply local edits.`
+              : "Merge conflict in checkout.ts"
+            const output = `CONFLICT (content): Merge conflict in checkout.ts\n${reapply ? "Stash reapplication stopped." : "Automatic merge failed."}${f.changes ? "\nLocal edits are preserved in the Loom stash." : ""}`
+            if (reapply) f.baseBehind = 0
+            f.changes = (f.changes || 0) + 1
+            render()
+            if (await confirmDialog("Merge base branch", summary, "Fix in new session", output)) {
+              f.sessions.unshift(`Recover ${reapply ? "stashed changes" : "merge conflicts"}`)
+              render()
+              toast("ok", "Recovery session opened", "Demo · Git output attached")
+            }
+          }
+        }, 1100)
+      }
+
+      document.addEventListener("click", (e) => {
+        const el = e.target.closest("[data-act]")
+        const inMenu = e.target.closest(".wts-menu")
+        if (!inMenu) closeMenu()
+        if (!el) return
+        e.preventDefault()
+        e.stopPropagation()
+        const key = el.dataset.key ?? el.closest(".wts-worktree-row")?.dataset.key
+        closeMenu()
+        if (el.dataset.act === "merge") return void merge(key)
+        if (el.dataset.act === "pull") return void toast("ok", "Pulled", state[key]?.name)
+        if (el.dataset.act === "push") return void toast("ok", "Pushed", state[key]?.name)
+      })
+
+      document.querySelectorAll("aside input").forEach((i) => i.addEventListener("input", render))
+      render()
+    </script>
+  </body>
+</html>

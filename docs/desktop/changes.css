@@ -489,6 +489,7 @@
 }
 
 .wcp-diff-wrap {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -503,7 +504,7 @@
   overflow-y: auto;
   /* The panel anchors the view itself as off-screen sections settle (see the section anchoring in the panel). */
   overflow-anchor: none;
-  padding-bottom: 24px;
+  padding-bottom: calc(24px + var(--wcp-dock-h, 0px));
   scrollbar-gutter: stable;
 }
 
@@ -746,19 +747,26 @@ button.wcp-files-button:hover,
   opacity: 0.45;
 }
 
+/* Without the file list, the box floats at the bottom-left of the diffs at about the width it has in the list. */
 .wcp-commit-dock {
-  flex-shrink: 0;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  width: min(360px, 100%);
+  box-shadow: 0 -4px 16px rgb(0 0 0 / 0.25);
+  overflow: hidden;
   border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  border-right: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  border-top-right-radius: 8px;
   background: var(
     --v2-background-bg-layer-01,
     color-mix(in srgb, currentColor 3%, var(--v2-background-bg-base, Canvas))
   );
 }
 
-/* Docked under the diffs, the box keeps about the width it has in the file list instead of spanning the panel. */
 .wcp-commit-dock > .wcp-commit,
 .wcp-commit-dock > .wcp-commit-collapsed {
-  max-width: 360px;
   border-top: 0;
 }
 
@@ -889,7 +897,7 @@ button.wcp-files-button:hover,
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 8px 10px 10px;
+  padding: 6px 10px 10px;
   border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
   background: var(
     --v2-background-bg-layer-01,
@@ -901,7 +909,7 @@ button.wcp-files-button:hover,
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   height: 34px;
   padding: 0 10px;
@@ -921,31 +929,32 @@ button.wcp-files-button:hover,
   background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 7%, transparent));
 }
 
-.wcp-commit-expand {
+.wcp-commit-title {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-/* Status, Draft and Stage all read as one line, so Draft stays beside the status however wide the box gets. */
+/* Match the collapsed bar's content height so toggling doesn't shift the title. */
 .wcp-commit-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 22px;
 }
 
 .wcp-commit-toggle {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
+  height: 22px;
   margin-left: -4px;
-  padding: 0;
+  padding: 0 4px;
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 48%, transparent));
+  font-family: inherit;
   cursor: pointer;
 }
 
@@ -1013,6 +1022,64 @@ button.wcp-files-button:hover,
 .wcp-commit-draft:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.loom-polish-field {
+  position: relative;
+  min-width: 0;
+}
+.loom-polish-field > textarea {
+  display: block;
+}
+.loom-polish-field:has(.loom-polish-action:not([hidden])) > textarea {
+  padding-inline-end: 60px;
+}
+.loom-polish-field[aria-busy="true"] > textarea {
+  opacity: 0.7;
+}
+.loom-polish-action {
+  position: absolute;
+  bottom: 5px;
+  inset-inline-end: 20px;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--v2-background-bg-base, Canvas);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+}
+.loom-polish-action[hidden] {
+  display: none;
+}
+.loom-polish-field:hover .loom-polish-action,
+.loom-polish-field:focus-within .loom-polish-action,
+.loom-polish-action.loom-polish-active {
+  opacity: 1;
+}
+.loom-polish-spinner {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: loom-polish-spin 0.8s linear infinite;
+}
+@keyframes loom-polish-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loom-polish-spinner {
+    animation: none;
+  }
 }
 
 .wcp-commit-input {
@@ -2080,23 +2147,33 @@ button.wcp-files-button:hover,
     background-color 100ms ease;
 }
 
-.wcp-hunk-stage:hover {
+.wcp-hunk-btn:disabled {
+  opacity: 0.4;
+  cursor: progress;
+}
+
+.wcp-hunk-stage:hover:not(:disabled) {
   color: var(--syntax-diff-add, #3fb950);
   background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
 }
 
-.wcp-hunk-discard:hover {
+.wcp-hunk-discard:hover:not(:disabled) {
   color: var(--syntax-diff-delete, #f85149);
   background: color-mix(in srgb, var(--syntax-diff-delete, #f85149) 14%, transparent);
+}
+
+.wcp-line,
+.wcp-sel-bar-row {
+  --wcp-selection: var(--syntax-warning, light-dark(#9a6700, #d29922));
 }
 
 .wcp-sel-bar-row {
   display: flex;
   align-items: center;
   padding: 5px 12px 6px calc(var(--wcp-gw, 48px) + 8px);
-  border-top: 1px solid color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 24%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 24%, transparent);
-  background: color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 8%, var(--v2-background-bg-base, Canvas));
+  border-top: 1px solid color-mix(in srgb, var(--wcp-selection) 24%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--wcp-selection) 24%, transparent);
+  background: color-mix(in srgb, var(--wcp-selection) 8%, var(--v2-background-bg-base, Canvas));
   font-family: var(--font-family-sans, inherit);
 }
 
@@ -2107,7 +2184,7 @@ button.wcp-files-button:hover,
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid color-mix(in srgb, var(--wcp-check-blue, #3b6fd1) 40%, var(--v2-border-border-base, transparent));
+  border: 1px solid color-mix(in srgb, var(--wcp-selection) 40%, var(--v2-border-border-base, transparent));
   border-radius: 8px;
   background: var(--v2-background-bg-layer-01, #1f1f1f);
   box-shadow: var(--v2-elevation-floating, 0 6px 20px rgb(0 0 0 / 0.4));
@@ -2170,6 +2247,7 @@ button.wcp-files-button:hover,
 }
 
 .wcp-file-ask {
+  --wcp-selection: var(--wcp-check-blue, #3b6fd1);
   padding: 8px 12px;
 }
 
@@ -2488,7 +2566,7 @@ button.wcp-files-button:hover,
 }
 
 ::highlight(wcp-ident) {
-  background-color: color-mix(in srgb, #e3b341 28%, transparent);
+  background-color: color-mix(in srgb, var(--v2-text-text-base, CanvasText) 18%, transparent);
 }
 
 .wcp-sticky-scope-wrap {
@@ -2550,13 +2628,18 @@ button.wcp-files-button:hover,
 }
 
 .wcp-line[data-selected] {
-  background: color-mix(in oklab, var(--wcp-check-blue, #3b6fd1) 18%, transparent);
+  --wcp-selection-wash: light-dark(
+    color-mix(in srgb, var(--wcp-selection) 16%, transparent),
+    color-mix(in srgb, var(--wcp-selection) 11%, transparent)
+  );
+  background-image: linear-gradient(var(--wcp-selection-wash), var(--wcp-selection-wash));
 }
 
 .wcp-line[data-selected] .wcp-num {
-  background: color-mix(in oklab, var(--wcp-check-blue, #3b6fd1) 28%, var(--v2-background-bg-base, Canvas));
+  background: color-mix(in oklab, var(--wcp-selection) 32%, var(--v2-background-bg-base, Canvas));
   color: var(--v2-text-text-base, inherit);
-  box-shadow: inset 2.5px 0 0 var(--wcp-check-blue, #3b6fd1);
+  font-weight: 600;
+  box-shadow: inset 2.5px 0 0 var(--wcp-selection);
 }
 
 .wcp-gap {

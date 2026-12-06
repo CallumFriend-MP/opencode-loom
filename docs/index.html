@@ -492,20 +492,13 @@
       }
 
       /* install */
-      .steps {
+      .install-command {
         margin-top: 56px;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 0;
+        padding-top: 28px;
         border-top: 1px solid var(--g5);
       }
       .step {
         padding: 28px 28px 0 0;
-      }
-      .step + .step {
-        padding-left: 28px;
-        padding-right: 0;
-        border-left: 1px solid var(--g5);
       }
       .step-n {
         font: 400 13px var(--mono);
@@ -542,9 +535,6 @@
       .code .c {
         color: var(--g8);
       }
-      .code .s {
-        color: #9bcd97;
-      }
       .copy {
         position: absolute;
         top: 10px;
@@ -571,11 +561,14 @@
         margin-top: 28px;
         padding: 18px 20px;
         border: 1px solid var(--g5);
-        display: flex;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
         gap: 14px;
-        align-items: center;
+        align-items: start;
         font-size: 15.5px;
-        flex-wrap: wrap;
+      }
+      .after .ic {
+        margin-block-start: calc((1lh - 16px) / 2);
       }
       .req {
         width: 100%;
@@ -695,6 +688,7 @@
         --del: #faa494;
         --purple: #a371f7;
         --chk: #3b6fd1;
+        --selection: #d29922;
         --newblue: #3b6fd1;
         --warn: #e3a33b;
         --sel: #4c6ef5;
@@ -1091,11 +1085,16 @@
         background: color-mix(in srgb, currentColor 10%, transparent);
       }
       .sfage button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         min-width: 20px;
         height: 20px;
         padding: 0 3px;
         border-radius: 4px;
         font-size: 11px;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
         color: var(--mut);
       }
       .sfage button:hover {
@@ -1399,17 +1398,20 @@
         z-index: 85;
         right: 20px;
         bottom: 20px;
+        min-width: min(260px, calc(100% - 40px));
+        max-width: min(420px, calc(100% - 40px));
         display: flex;
         flex-direction: column;
         gap: 8px;
         align-items: flex-end;
+        pointer-events: none;
       }
       .atoast {
         display: flex;
         align-items: center;
         gap: 14px;
-        min-width: 260px;
-        max-width: 420px;
+        min-width: min(260px, 100%);
+        max-width: 100%;
         padding: 10px 10px 10px 14px;
         border-radius: 8px;
         background: #242424;
@@ -1417,9 +1419,12 @@
         box-shadow: var(--elev);
         font: 400 13px/1.4 var(--sans);
         animation: tin 0.18s ease;
+        pointer-events: auto;
       }
-      .atoast span {
+      .atoast > span {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
       .atoast button {
         height: 26px;
@@ -1430,6 +1435,30 @@
       }
       .atoast button:hover {
         background: rgba(255, 255, 255, 0.14);
+      }
+      .atoast-recovery {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 12px;
+      }
+      .atoast-recovery strong,
+      .atoast-recovery .atoast-detail {
+        display: block;
+      }
+      .atoast-recovery .atoast-detail {
+        margin-top: 4px;
+        color: #b8b8b8;
+      }
+      .atoast-recovery button {
+        align-self: flex-end;
+        height: auto;
+        min-height: 26px;
+        padding-block: 4px;
+      }
+      .atoast-recovery button:focus-visible {
+        outline: 2px solid #a2bcff;
+        outline-offset: 2px;
       }
       @keyframes tin {
         from {
@@ -1883,6 +1912,7 @@
         flex: 1;
         min-width: 0;
         overflow: auto;
+        padding-bottom: var(--wcp-dock-h, 0px);
         scrollbar-width: thin;
         scrollbar-color: color-mix(in srgb, currentColor 18%, transparent) transparent;
       }
@@ -1909,7 +1939,7 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
-        padding: 8px 10px 10px;
+        padding: 6px 10px 10px;
         border-top: 1px solid var(--bd);
         background: var(--l1);
       }
@@ -1919,10 +1949,6 @@
         gap: 6px;
         font-size: 11.5px;
         color: var(--mut);
-      }
-      .cp-commit-h .ok {
-        color: var(--add);
-        font-weight: 500;
       }
       .cp-clink {
         border: 0;
@@ -1936,21 +1962,7 @@
       .cp-clink:hover {
         background: var(--hov);
       }
-      .cp-ctog {
-        width: 20px;
-        height: 20px;
-        margin-left: -4px;
-        display: grid;
-        place-items: center;
-        border-radius: 4px;
-        opacity: 0.55;
-      }
-      .cp-ctog:hover {
-        opacity: 1;
-        background: var(--hov);
-      }
       .cp-draft {
-        margin-left: auto;
         display: inline-flex;
         align-items: center;
         gap: 4px;
@@ -2333,9 +2345,9 @@
         display: flex;
         align-items: center;
         padding: 5px 12px 6px 54px;
-        border-top: 1px solid color-mix(in srgb, var(--chk) 24%, transparent);
-        border-bottom: 1px solid color-mix(in srgb, var(--chk) 24%, transparent);
-        background: color-mix(in srgb, var(--chk) 8%, var(--bg));
+        border-top: 1px solid color-mix(in srgb, var(--selection) 24%, transparent);
+        border-bottom: 1px solid color-mix(in srgb, var(--selection) 24%, transparent);
+        background: color-mix(in srgb, var(--selection) 8%, var(--bg));
         font-family: var(--sans);
       }
       .cp-sel-pill {
@@ -2343,7 +2355,7 @@
         align-items: center;
         gap: 2px;
         padding: 3px;
-        border: 1px solid color-mix(in srgb, var(--chk) 40%, var(--bd));
+        border: 1px solid color-mix(in srgb, var(--selection) 40%, var(--bd));
         border-radius: 8px;
         background: var(--l1);
         box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
@@ -2388,6 +2400,7 @@
         background: var(--bd);
       }
       .cp-sel-row.wcp-file-ask {
+        --selection: var(--chk);
         padding: 8px 12px;
       }
       .cp-icom .wcp-inline-head {
@@ -2483,6 +2496,7 @@
         margin-left: 4px;
       }
       .cp-dwrap {
+        position: relative;
         display: flex;
         flex: 1;
         min-width: 0;
@@ -2565,12 +2579,14 @@
         color: var(--del);
       }
       .dl.lsel {
-        background: color-mix(in srgb, var(--chk) 18%, transparent);
+        --wash: color-mix(in srgb, var(--selection) 11%, transparent);
+        background-image: linear-gradient(var(--wash), var(--wash));
       }
       .dl.lsel .ln {
-        background: color-mix(in srgb, var(--chk) 28%, var(--bg));
+        background: color-mix(in oklab, var(--selection) 32%, var(--bg));
         color: var(--tx);
-        box-shadow: inset 2px 0 0 var(--chk);
+        font-weight: 600;
+        box-shadow: inset 2.5px 0 0 var(--selection);
       }
       .wd-a,
       .wd-d {
@@ -3564,11 +3580,9 @@
         .stage {
           padding: 14px;
         }
-        .steps,
         .faq {
           grid-template-columns: 1fr;
         }
-        .step + .step,
         .faq > div:nth-child(2n) {
           padding-left: 0;
           border-left: 0;
@@ -3932,7 +3946,10 @@
         <ul class="ps-questions" data-present="questions">
           <li><span aria-hidden="true">?</span>Which worktree is this session in?</li>
           <li><span aria-hidden="true">?</span>What branch is it on, and is there a PR?</li>
-          <li><span aria-hidden="true">?</span>Is anything waiting to pull or push?</li>
+          <li>
+            <span aria-hidden="true">?</span>Is anything waiting to push? Try ↑1 to see how a rejected push is handled.
+          </li>
+          <li><span aria-hidden="true">?</span>Is my branch behind its base? Hover the dot after its name.</li>
           <li><span aria-hidden="true">?</span>What did the agent change?</li>
         </ul>
         <div class="app win sidebar-specimen" data-present="status-sidebar" style="justify-self: center"></div>
@@ -4066,8 +4083,8 @@
                     <div class="lab">
                       <b id="l-counts">Show git counts under folders</b
                       ><span
-                        >Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch.
-                        Clicking one runs Pull…, Push… or Changes….</span
+                        >Shows commits to pull (↓), commits to push (↑), changed files (✱) and a dot when the branch is
+                        behind its base. Click the dot to merge the base.</span
                       >
                     </div>
                     <button
@@ -4081,7 +4098,10 @@
                   <div class="set-row">
                     <div class="lab">
                       <b id="l-time">Show last activity time</b
-                      ><span>How long ago each session last ran, in the left sidebar. Always shown in the pop-up.</span>
+                      ><span
+                        >How long ago each session last ran. Off by default in the left sidebar; always shown in the
+                        pop-up.</span
+                      >
                     </div>
                     <button type="button" class="tog" role="switch" data-set="time" aria-labelledby="l-time"></button>
                   </div>
@@ -4136,10 +4156,26 @@
                 <div class="set-card">
                   <div class="set-row">
                     <div class="lab">
+                      <b>Git status</b>
+                      <span id="git-status-sample-summary">4 active · 1 idle · last checked 8s ago</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="host-button"
+                      data-component="button-v2"
+                      data-size="small"
+                      data-variant="ghost"
+                      id="git-watcher-sample"
+                    >
+                      Status and setup
+                    </button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
                       <b id="l-open">Open folder in</b
                       ><span
-                        >Choose an editor for the folder menu and file buttons in Changes and PR threads. A terminal
-                        opens the folder only.</span
+                        >Automatic uses Cursor if installed, otherwise VS Code, or Off if neither is installed. Choose
+                        an app such as WebStorm for the folder menu and file buttons in Changes and PR threads.</span
                       >
                     </div>
                     <select class="asel" data-set="openIn" aria-labelledby="l-open"></select>
@@ -4244,8 +4280,9 @@
               <div class="journey-scene" data-scene="pr-comment"></div>
               <h3><span class="rflow-n">5</span>Ask the agent, then comment</h3>
               <p>
-                Select lines: <strong>Ask agent</strong> keeps the question in your session,
-                <strong>Comment on PR</strong> posts it to GitHub. Tick <strong>Viewed</strong> on each file as you go.
+                Select lines in the gutter. Bold numbers and a soft yellow tint mark the range.
+                <strong>Ask agent</strong> keeps the question in your session, <strong>Comment on PR</strong> posts it
+                to GitHub. Tick <strong>Viewed</strong> on each file as you go.
               </p>
             </li>
             <li>
@@ -4403,7 +4440,10 @@
               <h3><span class="rflow-n">8</span>Commit and push</h3>
               <p>
                 <strong>Draft</strong> writes a message in the repo’s style; edit it, then
-                <strong>Commit &amp; Push</strong>.
+                <strong>Commit &amp; Push</strong>. If a commit hook rejects it or the push fails after the commit,
+                <strong>Fix in new session</strong>
+                sends Git’s output to the agent in the same folder. Edit what it asks the agent to do in
+                <strong>Settings › Loom › Agent prompts</strong>.
               </p>
             </li>
             <li>
@@ -4422,9 +4462,9 @@
         </div>
         <div class="changes-gallery" id="diff-workspace" data-present="changes">
           <div class="demo-picker" id="changes-picker" role="group" aria-label="Choose a live Git changes demo">
-            <button type="button" aria-controls="diff-words" aria-pressed="false">Spot the real change</button>
+            <button type="button" aria-controls="diff-words" aria-pressed="true">Spot the real change</button>
             <button type="button" aria-controls="diff-move" aria-pressed="false">Follow moved code</button>
-            <button type="button" aria-controls="diff-ask" aria-pressed="true">Ask about lines</button>
+            <button type="button" aria-controls="diff-ask" aria-pressed="false">Ask about lines</button>
             <button type="button" aria-controls="diff-context" aria-pressed="false">Adjust diff context</button>
             <button type="button" aria-controls="diff-scope" aria-pressed="false">Find the enclosing function</button>
             <button type="button" aria-controls="diff-minimap" aria-pressed="false">Jump through a long diff</button>
@@ -4444,7 +4484,7 @@
               diff, or Show all unmodified lines to read the whole test. In a narrow panel, use More options.
             </p>
           </div>
-          <div id="diff-words" hidden>
+          <div id="diff-words">
             <p class="try">
               The refund check was reindented. Turn on <strong>Ignore whitespace</strong> in More options. Which amount
               actually limits the refund?
@@ -4467,7 +4507,7 @@
               The refund calculation disappeared from line 38. Follow the violet link to its new home at line 82.
             </p>
           </div>
-          <div id="diff-ask">
+          <div id="diff-ask" hidden>
             <p class="try">
               Why does a retry need a key? Explain the selected lines in api.ts, or use Attach to write your own
               question in Session.
@@ -4476,7 +4516,10 @@
           <div id="diff-files" hidden>
             <p class="try">
               In limits.ts, use + on line 39 to stage just the merchant cap. The dash beside the file means its second
-              hunk is still unstaged. Check the file to stage the rest, then check the test and docs.
+              hunk is still unstaged. Check the file to stage the rest, or open the commit box and click
+              <strong>Stage all</strong> to stage the remaining hunk, test, and docs together. Try
+              <strong>Draft</strong> and <strong>Commit &amp; Push</strong> to recover a rejected push. To try a commit
+              hook rejection, use <code>wip: refund cap</code> as the message and click <strong>Commit</strong>.
               <strong data-stage-progress role="status"></strong>
             </p>
           </div>
@@ -4530,7 +4573,9 @@
             <div class="stage" data-review-workspace="draft"><div class="flow-panel"></div></div>
           </div>
           <div id="checkout-scene" hidden>
-            <p class="try">Open Review PR, pick #1131, then choose a clean worktree. Your edits stay on main.</p>
+            <p class="try">
+              Pick #1131, then choose a clean worktree. Your edits stay on main. Replay opens the picker again.
+            </p>
             <div class="stage" data-review-workspace="review-checkout">
               <div class="flow-panel">
                 <div data-review-result hidden></div>
@@ -4550,65 +4595,29 @@
           <div class="sec-head">
             <div class="sec-num">Installation</div>
             <div>
-              <h2>It’s a path in a config file.</h2>
+              <h2>Install Loom in one command.</h2>
               <p class="lede">
-                Clone Loom and point OpenCode at the folder. The desktop bundle is checked in, so there’s nothing to
-                install or build.
+                The <a href="https://opencode.ai/docs/#cli">OpenCode V2 CLI</a> installs Loom from GitHub and adds it to
+                your global config.
               </p>
             </div>
           </div>
 
-          <div class="steps">
-            <div class="step">
-              <span class="step-n">Step 1</span>
-              <p>Clone the repo.</p>
-              <div class="code">
-                <button class="copy" data-copy="git clone https://github.com/koskokos2/opencode-loom.git">
-                  <svg class="ic"><use href="#i-copy" /></svg>Copy
-                </button>
-                <pre><span class="p">$ </span>git clone https://github.com/koskokos2/opencode-loom.git</pre>
-              </div>
-            </div>
-            <div class="step">
-              <span class="step-n">Step 2</span>
-              <p>Add the folder to <code>~/.config/opencode/opencode.jsonc</code>.</p>
-              <div class="code">
-                <button class="copy" data-copy='"plugins": ["/absolute/path/to/opencode-loom"],'>
-                  <svg class="ic"><use href="#i-copy" /></svg>Copy
-                </button>
-                <pre>{
-  <span class="s">"plugins"</span>: [<span class="s">"/absolute/path/to/opencode-loom"</span>],
-}</pre>
-              </div>
+          <div class="install-command">
+            <div class="code">
+              <button class="copy" data-copy="opencode plugin add github:koskokos2/opencode-loom">
+                <svg class="ic"><use href="#i-copy" /></svg>Copy
+              </button>
+              <pre><span class="p">$ </span>opencode plugin add github:koskokos2/opencode-loom</pre>
             </div>
           </div>
           <div class="after">
-            <svg class="ic" style="color: var(--g11)"><use href="#i-check" /></svg
+            <svg class="ic" style="color: var(--g11)" aria-hidden="true"><use href="#i-check" /></svg
             ><span
               >OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the message box to open
               Sessions.</span
             >
           </div>
-
-          <aside class="step" aria-labelledby="git-status-setup">
-            <h3 class="step-n" id="git-status-setup">Recommended: faster Git status</h3>
-            <p>
-              For large projects, we recommend enabling Git’s file watcher and untracked-file cache so
-              <code>git status</code> can skip unchanged files and directories. With the watcher enabled, Loom checks
-              folder status every 10 seconds instead of 60. Stages, discards, commits, pulls, pushes, branch switches,
-              fetches and agent steps that edit files recheck just the folders they touched, so those counts update
-              right away either way.
-            </p>
-            <p>Run these commands once in the main checkout of each project you use with Loom:</p>
-            <div class="code">
-              <button class="copy" data-copy="git config core.fsmonitor true&#10;git config core.untrackedCache true">
-                <svg class="ic"><use href="#i-copy" /></svg>Copy
-              </button>
-              <pre><span class="p">$ </span>git config core.fsmonitor true
-<span class="p">$ </span>git config core.untrackedCache true</pre>
-            </div>
-            <p>Then run <code>git status</code> once in each worktree to initialize the watcher and cache.</p>
-          </aside>
 
           <table class="req">
             <thead>
@@ -4629,7 +4638,10 @@
               <tr>
                 <td>git on your PATH</td>
                 <td class="need">Required</td>
-                <td>For branches, git counts, the Git changes panel and background fetch.</td>
+                <td>
+                  For branches, git counts, the Git changes panel and background fetch. Merging the base from the
+                  sidebar requires Git 2.38 or later.
+                </td>
               </tr>
               <tr>
                 <td>GitHub CLI, signed in</td>
@@ -4810,6 +4822,10 @@
           setTimeout(() => el.remove(), ms)
           return el
         }
+        function recoveryToast(title, detail, onFix) {
+          const text = `<strong>${esc(title)}</strong><span class="atoast-detail">${esc(detail)}</span>`
+          toast(text, "Fix in new session", onFix, 10000).classList.add("atoast-recovery")
+        }
 
         /* ---------- context menu ---------- */
         let menuEl = null,
@@ -4837,7 +4853,7 @@
             .map((it, i) =>
               it === "-"
                 ? '<div class="sep"></div>'
-                : `<button type="button" role="${owner ? "menuitemradio" : "menuitem"}" ${owner ? `aria-checked="${i === selected}"` : ""} data-i="${i}">${esc(it[0])}${owner && i === selected ? ic("check") : ""}</button>`,
+                : `<button type="button" role="${owner ? "menuitemradio" : "menuitem"}" ${owner ? `aria-checked="${i === selected}"` : ""} ${it[2] === 0 ? "disabled" : ""} data-i="${i}">${esc(it[0])}${typeof it[2] === "number" ? `<span class="wts-menu-count">${it[2]}</span>` : ""}${owner && i === selected ? ic("check") : ""}</button>`,
             )
             .join("")
           document.body.appendChild(menuEl)
@@ -4851,7 +4867,7 @@
           })
           const back = document.activeElement
           menuEl.addEventListener("keydown", (e) => {
-            const bs = $$("button", menuEl),
+            const bs = $$("button:not(:disabled)", menuEl),
               i = bs.indexOf(document.activeElement)
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault()
@@ -4920,6 +4936,11 @@
           const full = (el.dataset.full ??= el.textContent)
           let cut
           if (el.dataset.mq === "mid") {
+            el.textContent = full
+            if (el.scrollWidth <= el.clientWidth) {
+              delete el.dataset.tip
+              return
+            }
             const st = getComputedStyle(el),
               room = roomOf(el) - 1,
               spacing = parseFloat(st.letterSpacing)
@@ -5007,6 +5028,7 @@
               name: "checkout-api",
               branch: "main",
               down: 3,
+              baseBehind: 3,
               up: 0,
               changed: 0,
               sessions: [
@@ -5017,6 +5039,7 @@
             {
               name: "checkout-api-fx-rounding",
               branch: "fix/fx-rounding",
+              baseBehind: 12,
               pr: "draft",
               prn: 479,
               prt: "fix(fx): round sub-cent deltas half-even",
@@ -5246,7 +5269,7 @@
             layout: "folders",
             branch: true,
             counts: true,
-            time: true,
+            time: false,
             size: 14,
             order: "name",
             per: LIMIT,
@@ -5327,7 +5350,11 @@
             const hasActive = f.sessions.some((s) => s.active)
             const st = collapsed ? rollup(f) : ""
             const git = c.counts && chips(f)
-            const meta = `${c.branch || c.counts ? prIcon(f) : ""}${c.branch && f.branch ? `<span class="br" data-mq="mid">${esc(f.branch)}</span>` : ""}${git ? `<span class="counts wts-git">${git}</span>` : ""}`
+            const dot =
+              c.counts && f.baseBehind
+                ? `<button type="button" class="wts-git-item wts-base-dot" style="background:transparent;color:inherit" data-act="merge" aria-label="Merge ${demoBase(f)}" data-tip="${f.baseBehind} behind ${demoBase(f)} · Merge ${demoBase(f)}"><span></span></button>`
+                : ""
+            const meta = `${c.branch || c.counts ? prIcon(f) : ""}${c.branch && f.branch ? `<span class="wts-branch-line"><span class="br wts-branch" data-mq="mid">${esc(f.branch)}</span>${dot}</span>` : dot}${git ? `<span class="counts wts-git">${git}</span>` : ""}`
             rows += `<div class="fgroup wts-worktree wts-flat ${collapsed || !list.length ? "wts-collapsed" : ""}">`
             rows += `<div class="row wts-row wts-worktree-row fold ${collapsed && hasActive ? "active" : ""} ${empty ? "empty" : ""}" data-f="${fi}"${nav} data-tip="~/dev/${esc(f.name)}">
       <span class="ficon wts-folder-icon">${ic(collapsed || empty ? "folder" : "folder-open")}</span>
@@ -5397,6 +5424,7 @@
           macos: [
             ["cursor", "Cursor"],
             ["vscode", "VS Code"],
+            ["webstorm", "WebStorm"],
             ["zed", "Zed"],
             ["sublime-text", "Sublime Text"],
             ["textmate", "TextMate"],
@@ -5412,6 +5440,7 @@
           windows: [
             ["cursor", "Cursor"],
             ["vscode", "VS Code"],
+            ["webstorm", "WebStorm"],
             ["zed", "Zed"],
             ["sublime-text", "Sublime Text"],
             ["windows-terminal", "Windows Terminal"],
@@ -5421,12 +5450,15 @@
           linux: [
             ["cursor", "Cursor"],
             ["vscode", "VS Code"],
+            ["webstorm", "WebStorm"],
             ["zed", "Zed"],
             ["sublime-text", "Sublime Text"],
             ["finder", "File Manager"],
           ],
         }[OS]
-        const openInApp = () => OPEN_APPS.find(([id]) => id === setCfg.openIn)
+        const automaticOpenApp = OPEN_APPS.find(([id]) => id === "cursor") ?? OPEN_APPS.find(([id]) => id === "vscode")
+        const openInApp = () =>
+          setCfg.openIn === "auto" ? automaticOpenApp : OPEN_APPS.find(([id]) => id === setCfg.openIn)
         const fileManager = OPEN_APPS.find(([id]) => id === "finder")
         const OPEN_TERMINALS = ["terminal", "iterm2", "ghostty", "warp", "windows-terminal", "powershell"]
         const openInIcon = ([id]) =>
@@ -5455,6 +5487,9 @@
         }
 
         /* tree interactions, shared by the demo trees */
+        function demoBase(f) {
+          return f.branch === "main" ? "origin/main" : "main"
+        }
         function bindTree(root, m, render, opts = {}) {
           const rerender = () => render()
           function gitAction(f, kind, trigger = root) {
@@ -5494,20 +5529,60 @@
               return desktopPreview.switchBranch(trigger, f.name, f.branch, branches, (name) => {
                 f.branch = name
                 const match = local.find((row) => row.branch === name)
-                for (const field of ["pr", "prn", "prt", "review", "checks", "merge"]) f[field] = match?.[field]
+                for (const field of ["pr", "prn", "prt", "review", "checks", "merge", "baseBehind"])
+                  f[field] = match?.[field]
                 rerender()
               })
             }
+            if (kind === "merge") {
+              const merge = () => {
+                f.baseBehind = 0
+                if (f.branch === "main") f.down = 0
+                rerender()
+                toast(
+                  `Merged ${demoBase(f)} · ${f.changed ? "local changes reapplied, stash backup kept · " : ""}${esc(f.name)}`,
+                )
+              }
+              return f.changed
+                ? desktopPreview.confirm(trigger, {
+                    title: `Merge ${demoBase(f)}`,
+                    description: `Stash local changes, merge ${demoBase(f)} into ${f.branch}, then reapply your changes? A named stash backup is kept.`,
+                    label: "Stash, merge and reapply",
+                    onConfirm: merge,
+                  })
+                : merge()
+            }
             const run = () => {
               const title = kind === "pull" ? "Pull" : "Push"
+              const rejection = kind === "push" && f.pushFailure
               const dialog = desktopPreview.open(trigger, {
                 title,
                 description: `${f.name} · ${f.branch}`,
                 body: `<div class="wts-git-run"><div class="wts-git-run-status"><span class="wts-spinner"></span>${title === "Pull" ? "Pulling…" : "Pushing…"}</div><details><summary>Show output</summary><pre class="wts-git-log">git ${kind}</pre></details></div>`,
               })
               setTimeout(() => {
+                if (rejection) {
+                  const fixPush = () => {
+                    if (dialog.open) dialog.close()
+                    toast("New session opened with Git’s push error attached.")
+                  }
+                  if (!dialog.open) return recoveryToast("Push rejected", rejection, fixPush)
+                  const status = $(".wts-git-run-status", dialog)
+                  status.innerHTML = `${ic("circle-x")}<span>Push rejected</span>`
+                  status.classList.add("wts-git-failed")
+                  $(".wts-git-log", dialog).textContent += `\n\n${rejection}`
+                  $("details", dialog).open = true
+                  const button = desktopPreview.button("Fix in new session", "contrast", "data-fix-push")
+                  $('[data-slot="dialog-content"]', dialog).insertAdjacentHTML(
+                    "beforeend",
+                    `<div data-slot="dialog-footer">${button}</div>`,
+                  )
+                  $("[data-fix-push]", dialog).onclick = fixPush
+                  return
+                }
                 if (dialog.open) dialog.close()
                 f[kind === "pull" ? "down" : "up"] = 0
+                if (kind === "pull" && f.branch === "main") f.baseBehind = 0
                 rerender()
                 toast(`${title} finished · ${esc(f.name)}`)
               }, 1100)
@@ -5548,7 +5623,8 @@
                 const fi = +(a.dataset.f ?? row?.dataset.f)
                 const f = m.folders[fi]
                 const act = a.dataset.act
-                if (act === "pull" || act === "push" || act === "changes") return gitAction(f, act, a)
+                if (act === "pull" || act === "push" || act === "changes" || act === "merge")
+                  return gitAction(f, act, a)
                 if (act === "pr") return openDemoPr(Number(a.dataset.prNumber))
                 if (act === "new") {
                   const empty = f.sessions.find((s) => s.title === "Untitled session")
@@ -5615,6 +5691,9 @@
                 "-",
                 ["Pull", () => gitAction(f, "pull", row)],
                 ["Push", () => gitAction(f, "push", row)],
+                ...(f.baseBehind !== undefined
+                  ? [[`Merge ${demoBase(f)}`, () => gitAction(f, "merge", row), f.baseBehind]]
+                  : []),
                 ["Switch branch", () => gitAction(f, "switch", row)],
                 "-",
                 [
@@ -6153,11 +6232,18 @@
           }
         }
 
-        function commitBoxHTML({ staged, message, hasChanges }) {
+        function commitStatusHTML(staged) {
+          return staged
+            ? `<span class="wcp-commit-status" data-ready>${staged} staged</span>`
+            : `<span class="wcp-commit-status">Nothing staged</span>`
+        }
+
+        function commitBoxHTML({ staged, message, hasUnstaged, canUndo }) {
           const ready = staged > 0 && message.trim().length > 0
           return `<div class="cp-commit wcp-commit">
-          <div class="cp-commit-h wcp-commit-head"><button type="button" class="cp-ctog" data-commit-toggle aria-label="Collapse commit box" data-tip="Collapse commit box">${ic("chev-down")}</button>${staged ? `<span class="ok">${staged} staged</span>` : ""}<button type="button" class="cp-draft wcp-commit-draft" data-draft-msg ${hasChanges ? "" : "disabled"} data-tip="Generate a commit message from your changes">✦ Draft</button>${!staged && hasChanges ? `<button type="button" class="cp-clink" data-stage-all-quick>Stage all</button>` : ""}</div>
-          <textarea class="wcp-commit-input" rows="3" data-commit-msg placeholder="Commit message">${esc(message)}</textarea>
+           <div class="cp-commit-h wcp-commit-head"><button type="button" class="wcp-commit-title wcp-commit-toggle" data-commit-toggle aria-label="Collapse commit box" data-tip="Collapse commit box">${ic("chev-down")}<span>Commit</span></button>${commitStatusHTML(staged)}${hasUnstaged ? `<button type="button" class="cp-clink" data-stage-all-quick>Stage all</button>` : ""}<button type="button" class="cp-draft wcp-commit-draft" data-draft-msg ${staged || hasUnstaged ? "" : "disabled"} data-tip="Generate a commit message from your changes">✦ Draft</button></div>
+          <div class="loom-polish-field"><textarea class="wcp-commit-input" rows="3" data-commit-msg placeholder="Commit message">${esc(message)}</textarea>
+          <button type="button" class="loom-polish-action ${canUndo ? "loom-polish-active" : ""}" data-polish ${message.trim() ? "" : "hidden"} aria-label="${canUndo ? "Undo" : "Polish writing"}" title="${canUndo ? "Undo" : "Polish writing"}">${canUndo ? "Undo" : "⚝"}</button></div>
           <div class="cp-commit-acts wcp-commit-actions">
             <button type="button" class="cp-cbtn wcp-commit-btn wcp-commit-primary" data-do-commit="commit" ${ready ? "" : "disabled"}>Commit${desktopPreview.keyHint()}</button>
             <button type="button" class="cp-cbtn wcp-commit-btn" data-do-commit="push" ${ready ? "" : "disabled"}>Commit &amp; Push${desktopPreview.keyHint(true)}</button>
@@ -6590,7 +6676,9 @@
                     }
                     const unstage = S.view === "staged"
                     const lineActs =
-                      !readOnly() && info.picked.some((l) => l.k !== " " && l.staged === unstage)
+                      !readOnly() &&
+                      (f.st !== "A" || unstage) &&
+                      info.picked.some((l) => l.k !== " " && l.staged === unstage)
                         ? `<span class="cp-ssep"></span><button type="button" class="cp-sbtn icb cp-hbtn st" data-stage-lines="${i}" data-tip="${unstage ? "Unstage" : "Stage"} selected lines">${ic(unstage ? "x" : "plus")}</button>${canDiscard() ? `<button type="button" class="cp-sbtn icb cp-hbtn dc" data-discard-lines="${i}" data-tip="Discard selected lines">${ic("undo")}</button>` : ""}`
                         : ""
                     return `<div class="cp-sel-row wcp-sel-bar-row"><div class="cp-sel-pill wcp-sel-pill"><button type="button" class="cp-sbtn pri wcp-sel-btn wcp-sel-primary" data-icom-open>Ask agent</button><button type="button" class="cp-sbtn wcp-sel-btn" data-explain="${i}">Explain</button><button type="button" class="cp-sbtn wcp-sel-btn" data-attach="${i}">Attach</button><button type="button" class="cp-sbtn wcp-sel-btn" data-copy-sel>Copy</button>${lineActs}</div></div>`
@@ -6603,7 +6691,9 @@
                         ? `<button type="button" class="wcp-move-pill" data-move-from="${i}:${move.line}" data-move-to="${i}:${move.target}">${l.k === "d" ? "↗ Moved to" : "↙ Moved from"} L${move.target}</button>`
                         : ""
                     const hunkActs = () =>
-                      !readOnly() && lines.some((l) => l.k !== " " && l.staged === (S.view === "staged"))
+                      !readOnly() &&
+                      (f.st !== "A" || S.view === "staged") &&
+                      lines.some((l) => l.k !== " " && l.staged === (S.view === "staged"))
                         ? `<span class="cp-hacts"><button type="button" class="cp-hbtn st" data-stage-hunk="${i}:${segment}" aria-label="${S.view === "staged" ? "Unstage hunk" : "Stage hunk"}" data-tip="${S.view === "staged" ? "Unstage hunk" : "Stage hunk"}">${ic(S.view === "staged" ? "x" : "plus")}</button>${canDiscard() ? `<button type="button" class="cp-hbtn dc" data-discard-hunk="${i}:${segment}" aria-label="Discard hunk" data-tip="Discard hunk">${ic("undo")}</button>` : ""}</span>`
                         : ""
                     const start = li
@@ -6704,9 +6794,10 @@
               return commitBoxHTML({
                 staged,
                 message: S.commitMsg,
-                hasChanges: working.some((f) => changesOf(f).length),
+                canUndo: S.beforePolish !== undefined,
+                hasUnstaged: working.some((f) => changesOf(f).some((l) => !l.staged)),
               })
-            return `<button type="button" class="wcp-commit-collapsed" data-commit-toggle><span class="wcp-commit-expand">Commit ${ic("chev-up")}</span>${staged ? `<span class="wcp-commit-status" data-ready>${staged} staged</span>` : ""}</button>`
+            return `<button type="button" class="wcp-commit-collapsed" data-commit-toggle aria-label="Expand commit box"><span class="wcp-commit-title">${ic("chev-up")}<span>Commit</span></span>${commitStatusHTML(staged)}</button>`
           }
           function contextControls(inMenu = false) {
             const count = CTX_STEPS[S.ctxIdx]
@@ -6766,12 +6857,14 @@
         <div class="cp-dwrap">
           <section class="cp-diffs">${diffsHTML()}</section>
           ${fileCount ? '<div class="cp-mini wcp-minimap" aria-label="Change overview"></div>' : ""}
+          ${!readOnly() && (narrow || !showTree) ? `<div class="wcp-commit-dock">${commitHTML(true)}</div>` : ""}
         </div>
         ${showTree ? `<aside class="cp-tree">${treeHTML()}${narrow ? "" : commitHTML()}</aside>` : ""}
       </div>
-      ${!readOnly() && (narrow || !showTree) ? `<div class="wcp-commit-dock">${commitHTML(true)}</div>` : ""}
        `
             syncOpenButtons(root)
+            const dock = root.querySelector(".wcp-commit-dock")
+            root.querySelector(".cp-dwrap")?.style.setProperty("--wcp-dock-h", `${dock?.offsetHeight ?? 0}px`)
             paintOverview()
           }
           function paintOverview() {
@@ -7091,7 +7184,23 @@
                 syncStages()
               })
             }
+            if (q("[data-polish]")) {
+              if (S.beforePolish !== undefined) {
+                S.commitMsg = S.beforePolish
+                S.beforePolish = undefined
+              } else {
+                const revised = S.commitMsg
+                  .replace(/\bteh\b/gi, "the")
+                  .replace(/\brecieve\b/gi, "receive")
+                  .replace(/^([a-z])/, (s) => s.toUpperCase())
+                if (revised === S.commitMsg) return toast("Already looks good")
+                S.beforePolish = S.commitMsg
+                S.commitMsg = revised
+              }
+              return paint()
+            }
             if (q("[data-draft-msg]")) {
+              S.beforePolish = undefined
               S.commitMsg = opt.draftMessage
               paint()
               return toast("Drafted commit message from changes")
@@ -7102,6 +7211,12 @@
               const subject = S.commitMsg.trim().split("\n")[0]
               const files = snapshot((l) => l.staged && !l.clean)
               if (!subject || !files.length) return
+              if (opt.commitHookFailure && /^wip:/i.test(subject)) {
+                opt.outcome.textContent = `Local example · ${opt.commitHookFailure}`
+                return recoveryToast("Commit failed", opt.commitHookFailure, () => {
+                  opt.outcome.textContent = "Local example · New session opened with the hook output and draft message."
+                })
+              }
               commits.unshift({ id: (0xc340001 + commits.length).toString(16), subj: subject, files })
               working.flatMap(changesOf).forEach((l) => {
                 if (l.staged) {
@@ -7111,7 +7226,14 @@
               })
               history = [...opt.history, ...snapshot((l) => l.committed)]
               S.commitMsg = ""
+              S.beforePolish = undefined
               syncStages()
+              if (push && opt.pushFailure) {
+                opt.outcome.textContent = `Local example · Committed: ${subject}. ${opt.pushFailure}`
+                return recoveryToast("Committed, but push failed", opt.pushFailure, () => {
+                  opt.outcome.textContent = "Local example · New session opened with Git’s push error attached."
+                })
+              }
               opt.outcome.textContent = `Local example · ${push ? "Committed and pushed" : "Committed"}: ${subject}`
               return toast(push ? "Committed and pushed staged changes" : "Committed staged changes")
             }
@@ -7283,6 +7405,13 @@
             const ta = e.target.closest("[data-commit-msg]")
             if (!ta) return
             S.commitMsg = ta.value
+            S.beforePolish = undefined
+            const polish = ta.parentElement.querySelector("[data-polish]")
+            polish.hidden = !ta.value.trim()
+            polish.textContent = "⚝"
+            polish.title = "Polish writing"
+            polish.setAttribute("aria-label", polish.title)
+            polish.classList.remove("loom-polish-active")
             const stagedN = S.files.filter((f) => f.stage !== "none").length
             const ready = stagedN > 0 && S.commitMsg.trim().length > 0
             root.querySelectorAll("[data-do-commit]").forEach((btn) => {
@@ -7454,18 +7583,17 @@
           return { reset, show: () => resize(root.clientWidth) }
         }
         /* ---------- settings demo ---------- */
-        // The plugin starts with Open in… off; the demo picks Cursor so its folder menus show the item.
         const setCfg = {
           marquee: true,
           layout: "folders",
           branch: true,
           counts: true,
-          time: true,
+          time: false,
           strip: true,
           size: 14,
           order: "name",
           per: 5,
-          openIn: "cursor",
+          openIn: "auto",
         }
         const setM = clone(BASE)
         setM.folders[2].sessions[2].status = "waiting"
@@ -7478,7 +7606,11 @@
         const sizeSel = $('[data-set="size"]', setPanel)
         for (let px = 13; px <= 18; px += 0.5)
           sizeSel.insertAdjacentHTML("beforeend", `<option value="${px}">${px}px</option>`)
-        $('[data-set="openIn"]', setPanel).innerHTML = [["none", "Off"], ...OPEN_APPS]
+        $('[data-set="openIn"]', setPanel).innerHTML = [
+          ["auto", `Automatic (${automaticOpenApp?.[1] ?? "Off"})`],
+          ["none", "Off"],
+          ...OPEN_APPS,
+        ]
           .map(([id, label]) => `<option value="${id}">${esc(label)}</option>`)
           .join("")
         function syncSetControls() {
@@ -7549,6 +7681,117 @@
           paintPop()
         })
         syncSetControls()
+        $("#git-watcher-sample").addEventListener("click", ({ currentTarget }) => {
+          const watcher = "git config --local core.fsmonitor true"
+          const cache = "git config --local core.untrackedCache true"
+          const rows = [
+            [
+              "checkout-api",
+              "10s",
+              "Current session",
+              "42 ms",
+              "8s",
+              "Running",
+              "good",
+              "Configured · Repository config",
+            ],
+            ["web-app", "20s", "Agent running", "18 ms", "12s", "Off", "muted", "Repository config"],
+            ["design-system", "20s", "Recent session", "27 ms", "14s", "Off", "muted", ""],
+            ["notes", "60s", "Recent session · retry", "Check failed", "26s", "Unavailable", "muted", ""],
+            ["docs-site", "60s", "Idle", "24 ms", "38s", "Not running", "attention", "Configured · Global config"],
+          ]
+          const dialog = desktopPreview.open(currentTarget, {
+            title: "Git status",
+            size: "large",
+            description: "Refresh timing and watcher diagnostics for your folders.",
+            body: `<div class="wts-git-watcher">
+              <div class="wts-git-diagnostics">
+                <div class="wts-git-runtime">
+                  <span class="wts-git-runtime-icon" aria-hidden="true"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor"><circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="4" r="1.5"/><path d="M4 4.5v7m8-6c0 4-8 1-8 5"/></svg></span>
+                  <dl>
+                    <div><dt>Git used by Loom</dt><dd><strong>Git 2.56.1</strong><code class="wts-git-detail">…/bin/git</code></dd></div>
+                    <div><dt>Built-in watcher</dt><dd><span class="wts-git-badge" data-tone="good">Supported</span></dd></div>
+                  </dl>
+                </div>
+              </div>
+              <section class="wts-git-folders">
+                <div class="wts-git-toolbar">
+                  <div><h3>Folders</h3><span class="wts-git-detail">4 active · 1 idle</span></div>
+                  <div class="wts-git-actions">
+                    ${desktopPreview.searchField("Filter folders")}
+                    ${desktopPreview.button("Refresh now", "neutral", "data-git-refresh")}
+                  </div>
+                </div>
+                <div class="wts-git-checks">
+                  <table aria-label="Git status">
+                    <thead><tr><th scope="col">Folder</th><th scope="col">Loom refresh</th><th scope="col">Last Git check</th><th scope="col">Watcher</th></tr></thead>
+                    <tbody>${rows
+                      .map(
+                        ([
+                          name,
+                          interval,
+                          reason,
+                          check,
+                          age,
+                          status,
+                          tone,
+                          config,
+                        ]) => `<tr data-current="${reason === "Current session"}">
+                      <th scope="row">${esc(name)}</th>
+                      <td><strong>${esc(interval)}</strong><span class="wts-git-detail">${esc(reason)}</span></td>
+                      <td>${check === "Check failed" ? '<span class="wts-git-badge" data-tone="attention">Check failed</span>' : `<strong>${esc(check)}</strong>`}<span class="wts-git-detail" data-git-age>${esc(age)} ago</span></td>
+                      <td><span class="wts-git-badge" data-tone="${esc(tone)}">${esc(status)}</span>${config ? `<span class="wts-git-detail">${esc(config)}</span>` : ""}</td>
+                    </tr>`,
+                      )
+                      .join("")}</tbody>
+                  </table>
+                </div>
+                <p class="wts-git-empty" role="status" hidden>No folders match your search.</p>
+                <details class="wts-git-policy">
+                  <summary>How refresh intervals are chosen</summary>
+                  <p>While OpenCode is visible, the selected session’s folder refreshes about every 10s. Folders with a running agent and up to 10 other folders where a session ran in the past 24 hours get 20s. Idle folders and failed checks get 60s.</p>
+                </details>
+              </section>
+              <details class="wts-git-setup">
+                <summary>Optional Git optimizations</summary>
+                <section>
+                  <h4>Built-in file watcher</h4>
+                  <p>May speed up Git in a large local repository. If supported, time <code>git status</code> first, then run this in the repository’s main checkout.</p>
+                  <div class="wts-git-command"><pre class="wts-git-log">${esc(watcher)}</pre>${desktopPreview.button("Copy watcher command", "ghost", "data-git-copy-watcher")}</div>
+                  <p>Run <code>git status</code> in the worktree to start the watcher, then compare a few runs with your earlier timings.</p>
+                </section>
+                <section>
+                  <h4>Untracked-file cache</h4>
+                  <p>Helps Git skip unchanged directories when looking for untracked files. Run this in the repository, then run <code>git status</code> to initialize it.</p>
+                  <div class="wts-git-command"><pre class="wts-git-log">${esc(cache)}</pre>${desktopPreview.button("Copy untracked-cache command", "ghost", "data-git-copy-cache")}</div>
+                </section>
+              </details>
+            </div>`,
+          })
+          $$(".wts-git-watcher button", dialog).forEach((button) => (button.dataset.size = "small"))
+          $(".wts-git-actions input", dialog).addEventListener("input", ({ currentTarget }) => {
+            const query = currentTarget.value.trim().toLowerCase()
+            const folders = $$(".wts-git-checks tbody tr", dialog)
+            folders.forEach((row) => (row.hidden = !row.cells[0].textContent.toLowerCase().includes(query)))
+            const noMatches = folders.every((row) => row.hidden)
+            $(".wts-git-checks", dialog).hidden = noMatches
+            $(".wts-git-empty", dialog).hidden = !noMatches
+          })
+          $("[data-git-refresh]", dialog).onclick = () => {
+            $$("[data-git-age]", dialog).forEach((age) => (age.textContent = "0s ago"))
+            $("#git-status-sample-summary").textContent = "4 active · 1 idle · last checked 0s ago"
+          }
+          const copy = (command) => async () => {
+            try {
+              await navigator.clipboard.writeText(command)
+              toast("Copied")
+            } catch {
+              toast("Copy failed. Select the text instead.")
+            }
+          }
+          $("[data-git-copy-watcher]", dialog).onclick = copy(watcher)
+          $("[data-git-copy-cache]", dialog).onclick = copy(cache)
+        })
 
         const fileSample = (name) => FILES0.find((f) => f.name === name)
         const firstHunk = (name) => {
@@ -7640,13 +7883,16 @@
             openTree: true,
             files: [{ ...fileSample("limits.ts"), stage: "none" }, capTest, fileSample("refunds.md")],
             draftMessage: "Apply and document the merchant refund cap",
+            commitHookFailure: "The commit-msg hook rejected the WIP subject.",
+            pushFailure: "Git rejected the push because the remote branch has commits you don’t have locally.",
           },
           "diff-image": imageDiffCase(),
         }
         const changesPicker = $("#changes-picker")
+        const changesChoices = $$("button[aria-controls]", changesPicker)
         const changesPanels = new Map()
         function selectChangesCase(id) {
-          for (const button of $$("button", changesPicker)) {
+          for (const button of changesChoices) {
             const target = button.getAttribute("aria-controls")
             button.setAttribute("aria-pressed", String(target === id))
             document.getElementById(target).hidden = target !== id
@@ -7666,6 +7912,7 @@
           changesPanels.set(id, panel)
           $("[data-replay]", scene).onclick = panel.reset
         }
+        selectChangesCase(changesChoices[0].getAttribute("aria-controls"))
         changesPicker.onclick = (event) => {
           const button = event.target.closest("button")
           if (button) selectChangesCase(button.getAttribute("aria-controls"))
@@ -8294,7 +8541,7 @@
             chapter: "Session status",
             title: "The exclamation mark survives the fold.",
             w: 1080,
-            cue: "Open the sidebar filter and pick any <strong>Idle after</strong> option to turn on <strong>Hide idle sessions</strong>.",
+            cue: "Open the funnel beside Search and pick <strong>2w</strong> to hide sessions that have been idle for two weeks. Click <strong>↑1</strong> beside <strong>fix/fx-rounding</strong> to try Fix in new session after a rejected push. The branch dot lets you stash local edits, merge main and reapply, with a backup kept. On main itself the dot compares against origin/main.",
             split: true,
             parts: ["status-sidebar", "legend"],
           },
@@ -8304,7 +8551,7 @@
             chapter: "Settings",
             title: "Change the instruction, keep the evidence.",
             parts: ["settings"],
-            cue: "Edit the Fix CI prompt. Then click the running group in the preview and switch the list to most recent first.",
+            cue: "Open <strong>Git status › Status and setup</strong>. The highlighted current session explains which folder gets 10s. Filter the folders to compare timings, look below the watcher badge for its config scope, or use <strong>Refresh now</strong> to check every folder.",
           },
           {
             id: "tour-keys",
@@ -8340,7 +8587,7 @@
             title: "Turn a ticket into a pull request.",
             parts: ["ticket-flow"],
             w: 1180,
-            cue: "With the default setting, Loom offers your model aliases when you start a session. If you haven’t added any, the session opens directly.",
+            cue: "With the default setting, Loom offers your model aliases when you start a session. If you haven’t added any, the session opens directly. If Commit &amp; Push saves the commit but the push fails, Fix in new session sends Git’s output to the agent in that folder.",
           },
           {
             id: "tour-lines",
@@ -8349,7 +8596,7 @@
             title: "Review the patch before you push.",
             parts: ["changes"],
             fit: false,
-            cue: "Choose one task below, including comparing an image diff. Each example starts with its own patch, and Replay resets only that example.",
+            cue: "Start with Spot the real change: turn on Ignore whitespace to see which amount limits the refund. In Ask about lines, drag across the line numbers to see the yellow gutter. In Stage file by file, stage one hunk, then use Stage all to the left of Draft to stage the rest. Try a message starting with <code>wip:</code> to see Fix in new session after a hook rejects the commit.",
           },
           {
             id: "tour-pr-tools",
@@ -8358,7 +8605,7 @@
             title: "Review a pull request.",
             parts: ["review-demos"],
             fit: false,
-            cue: "Choose a live case below. In Review threads, click the line count on #481 to open its diff beside the PR.",
+            cue: "Start with Review threads: click the line count on #481 to open its diff beside the PR. Choose Check out a PR to try #1131 in a clean worktree.",
           },
           {
             id: "tour-close",
@@ -8368,7 +8615,7 @@
             chapter: "End of tour",
             siteChapter: "Loom",
             title: "Make Loom your first stop.|Review theirs. Merge yours.",
-            cue: "See which PR needs you. Click its line count to read the diff, ask the agent about the part that looks off, and leave your review in the same window.",
+            cue: "See which PR needs you. Click its line count to read the diff, ask the agent about the part that looks off, and leave your review in the same window. Choose Installation for the one-command setup.",
           },
         ]
         const {
@@ -8436,6 +8683,7 @@
         const glanceM = clone(BASE)
         glanceM.pinned = []
         glanceM.folders = glanceM.folders.filter((f) => f.name !== "design-system" && f.name !== "checkout-api")
+        glanceM.folders[0].pushFailure = "Git rejected the push: the remote branch has commits you don’t have locally."
         glanceM.folders[1].sessions[2].status = "waiting"
         glanceM.folders[1].sessions[3].status = "unread"
         const glanceEl = $('[data-present="status-sidebar"]')
@@ -8595,7 +8843,7 @@
           const next = $('[data-ps="next"]', psEl)
           ;(next.disabled ? $(".ps-slide.on", psEl) : next).focus({ preventScroll: true })
         }
-        function psClose(section) {
+        async function psClose(section) {
           if (!psEl) return
           psRO.disconnect()
           psHomes.splice(0).forEach(([el, ph]) => ph.replaceWith(el))
@@ -8608,12 +8856,14 @@
             "",
             location.pathname + location.search + (section ? "#" + section.id : psReturnHash),
           )
+          tip.classList.remove("on")
+          closeMenu()
+          // Leaving fullscreen can restore the browser's scroll position.
+          if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
+          if (psEl) return
           if (section) section.scrollIntoView({ block: "start", behavior: "instant" })
           else scrollTo({ top: psReturnY, behavior: "instant" })
           preview?.slideChanged(0)
-          if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
-          tip.classList.remove("on")
-          closeMenu()
           const back =
             section ||
             (psReturnFocus?.isConnected && psReturnFocus !== document.body ? psReturnFocus : $("[data-present-open]"))

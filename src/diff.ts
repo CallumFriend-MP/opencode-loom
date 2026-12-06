@@ -7,7 +7,11 @@ export type DiffLine = {
   old?: number
   new?: number
   headerScope?: string
+  /** The line is its file's last and has no trailing newline: in the old side for "del", the new for "add", both for "context". */
+  noEol?: boolean
 }
+
+const NO_EOL_MARKER = "\\ No newline at end of file"
 
 /** Lines of a unified diff with their old and new line numbers; file headers and hunk markers are dropped. */
 export function parsePatch(patch: string): DiffLine[] {
@@ -25,7 +29,12 @@ export function parsePatch(patch: string): DiffLine[] {
       pendingScope = hunk[3]?.trim() || undefined
       continue
     }
-    if (!inHunk || text.startsWith("\\")) continue
+    if (!inHunk) continue
+    if (text.startsWith("\\")) {
+      const last = lines[lines.length - 1]
+      if (last) last.noEol = true
+      continue
+    }
     const attach = pendingScope
     pendingScope = undefined
     if (text.startsWith("+"))
@@ -616,71 +625,71 @@ export function buildPartialPatch(
     windows.push([from, to])
   }
 
-  const hunks: string[] = []
-  let delta = 0
-  for (const [from, to] of windows) {
-    const body: string[] = []
-    let oldCount = 0
-    let newCount = 0
-    let baseStart: number | undefined
-
+  // The base is the content the patch applies to (old side forward, new side reverse); the result is what it becomes.
+  type Entry = { text: string; base: boolean; result: boolean; noEol: boolean; baseNum?: number }
+  const baseKind = direction === "forward" ? "del" : "add"
+  const entriesOf = ([from, to]: [number, number]) => {
+    const entries: Entry[] = []
     for (let i = from; i < to; i++) {
       const line = lines[i]
       const picked = selected.has(i)
-      if (direction === "forward") {
-        if (line.kind === "context") {
-          if (baseStart === undefined && line.old !== undefined) baseStart = line.old
-          body.push(` ${line.text}`)
-          oldCount++
-          newCount++
-        } else if (line.kind === "del") {
-          if (baseStart === undefined && line.old !== undefined) baseStart = line.old
-          if (picked) {
-            body.push(`-${line.text}`)
-            oldCount++
-          } else {
-            body.push(` ${line.text}`)
-            oldCount++
-            newCount++
-          }
-        } else if (picked) {
-          body.push(`+${line.text}`)
-          newCount++
-        }
-      } else {
-        if (line.kind === "context") {
-          if (baseStart === undefined && line.new !== undefined) baseStart = line.new
-          body.push(` ${line.text}`)
-          oldCount++
-          newCount++
-        } else if (line.kind === "add") {
-          if (baseStart === undefined && line.new !== undefined) baseStart = line.new
-          if (picked) {
-            body.push(`+${line.text}`)
-            newCount++
-          } else {
-            body.push(` ${line.text}`)
-            oldCount++
-            newCount++
-          }
-        } else if (picked) {
-          body.push(`-${line.text}`)
-          oldCount++
-        }
-      }
+      const noEol = !!line.noEol
+      const baseNum = direction === "forward" ? line.old : line.new
+      if (line.kind === "context") entries.push({ text: line.text, base: true, result: true, noEol, baseNum })
+      else if (line.kind === baseKind) entries.push({ text: line.text, base: true, result: !picked, noEol, baseNum })
+      else if (picked) entries.push({ text: line.text, base: false, result: true, noEol })
     }
-    if (body.length === 0) continue
+    return entries
+  }
+  const windowEntries = windows.map(entriesOf)
+  // A line kept without its newline must end the result; one followed by other result lines gains a newline.
+  const lastResult = windowEntries
+    .flat()
+    .filter((entry) => entry.result)
+    .pop()
 
-    if (baseStart === undefined) {
-      let prevBase = 0
-      for (let i = from - 1; i >= 0; i--) {
-        const num = direction === "forward" ? lines[i].old : lines[i].new
-        if (num !== undefined) {
-          prevBase = num
-          break
+  const hunks: string[] = []
+  let delta = 0
+  windows.forEach(([from], w) => {
+    const entries = windowEntries[w]
+    if (entries.length === 0) return
+    const body: string[] = []
+    let oldCount = 0
+    let newCount = 0
+    const baseStart =
+      entries.find((entry) => entry.base && entry.baseNum !== undefined)?.baseNum ??
+      (() => {
+        for (let i = from - 1; i >= 0; i--) {
+          const num = direction === "forward" ? lines[i].old : lines[i].new
+          if (num !== undefined) return num
         }
+        return 0
+      })()
+    const emit = (sign: string, text: string, noEol: boolean) => {
+      body.push(`${sign}${text}`)
+      if (noEol) body.push(NO_EOL_MARKER)
+    }
+
+    for (const entry of entries) {
+      const baseNoEol = entry.base && entry.noEol
+      const resultNoEol = entry === lastResult && entry.noEol
+      const [inOld, inNew] = direction === "forward" ? [entry.base, entry.result] : [entry.result, entry.base]
+      const [oldNoEol, newNoEol] = direction === "forward" ? [baseNoEol, resultNoEol] : [resultNoEol, baseNoEol]
+      if (inOld && inNew) {
+        if (oldNoEol === newNoEol) emit(" ", entry.text, oldNoEol)
+        else {
+          emit("-", entry.text, oldNoEol)
+          emit("+", entry.text, newNoEol)
+        }
+        oldCount++
+        newCount++
+      } else if (inOld) {
+        emit("-", entry.text, oldNoEol)
+        oldCount++
+      } else {
+        emit("+", entry.text, newNoEol)
+        newCount++
       }
-      baseStart = prevBase
     }
 
     const oldStart = direction === "forward" ? baseStart : newCount === 0 ? baseStart + delta + 1 : baseStart + delta
@@ -688,7 +697,7 @@ export function buildPartialPatch(
 
     hunks.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`, ...body)
     delta += direction === "forward" ? newCount - oldCount : oldCount - newCount
-  }
+  })
 
   if (hunks.length === 0) return undefined
   return [`--- a/${path}`, `+++ b/${path}`, ...hunks, ""].join("\n")
