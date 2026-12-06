@@ -24,6 +24,7 @@ export const EDITABLE_PROMPTS = [
   { key: "pr.fixConvoPrompt", group: "pr", vars: ["branch"] },
   { key: "pr.fixCiPrompt", group: "pr", vars: ["count", "branch"] },
   { key: "pr.fixConflictsPrompt", group: "pr", vars: ["branch", "base"] },
+  { key: "pr.mergeBasePrompt", group: "pr", vars: ["branch", "base"] },
   { key: "git.fixPullPrompt", group: "git", vars: ["branch"] },
 ] as const
 

@@ -255,6 +255,8 @@ export type PullRequestDetails = {
     mergeState: string
     /** The `gh` user opened this PR, so GitHub won't let them approve it. */
     viewerIsAuthor: boolean
+    /** The `gh` user may update this PR's branch from its base on GitHub. */
+    canUpdateBranch?: boolean
     /** The `gh` user's login; empty if GitHub didn't report it. */
     viewer?: string
     /** The `gh` user's latest review state (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING), or empty. */
@@ -689,6 +691,19 @@ export const Loom = Rpc.define({
         type: "object",
         properties: { prId: { type: "string" } },
         required: ["prId"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    githubUpdateBranch: {
+      input: {
+        type: "object",
+        properties: {
+          prId: { type: "string" },
+          sha: { type: "string" },
+          method: { type: "string", enum: ["merge", "rebase"] },
+        },
+        required: ["prId", "sha", "method"],
         additionalProperties: false,
       },
       output: result,

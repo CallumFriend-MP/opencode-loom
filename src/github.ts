@@ -445,6 +445,7 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       mergeable
       mergeStateStatus
       viewerDidAuthor
+      viewerCanUpdateBranch
       viewerLatestReview { state }
       body
       headRefOid
@@ -715,6 +716,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       mergeable: pr.mergeable ?? "",
       mergeState: pr.mergeStateStatus ?? "",
       viewerIsAuthor: !!pr.viewerDidAuthor,
+      canUpdateBranch: !!pr.viewerCanUpdateBranch,
       viewer,
       viewerReview: pr.viewerLatestReview?.state ?? "",
       description: typeof pr.body === "string" ? pr.body : "",
@@ -753,6 +755,10 @@ const UNRESOLVE_MUTATION = `mutation($id: ID!) {
 
 const READY_MUTATION = `mutation($id: ID!) {
   markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } }
+}`
+
+const UPDATE_BRANCH_MUTATION = `mutation($id: ID!, $sha: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
+  updatePullRequestBranch(input: { pullRequestId: $id, expectedHeadOid: $sha, updateMethod: $method }) { pullRequest { id } }
 }`
 
 const ghResult = (output: Output, fallback: string): GitResult =>
@@ -796,6 +802,30 @@ export async function markPullRequestReady(prId: string): Promise<GitResult> {
   if (!prId) return { ok: false, output: "Missing pull request id" }
   const output = await run("gh", ["api", "graphql", "-f", `query=${READY_MUTATION}`, "-f", `id=${prId}`])
   return ghResult(output, "Couldn't mark pull request ready for review")
+}
+
+/** Brings the head branch up to date with its base on GitHub. GitHub refuses if the PR head moved past `sha`. */
+export async function updatePullRequestBranch(input: {
+  prId: string
+  sha: string
+  method: "merge" | "rebase"
+}): Promise<GitResult> {
+  const { prId, sha, method } = input
+  if (!prId || !COMMIT_SHA.test(sha) || !["merge", "rebase"].includes(method))
+    return { ok: false, output: "Invalid update request" }
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${UPDATE_BRANCH_MUTATION}`,
+    "-f",
+    `id=${prId}`,
+    "-f",
+    `sha=${sha}`,
+    "-f",
+    `method=${method.toUpperCase()}`,
+  ])
+  return ghResult(output, "Couldn't update branch")
 }
 
 /** Approves the pull request as the `gh` user, with no review comment. */

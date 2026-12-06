@@ -19,6 +19,7 @@ type Rpc = RpcClient<typeof Loom>
 type Details = NonNullable<PullRequestDetails["pr"]>
 type LoadError = { status: "missing" | "logged-out" | "error"; message?: string }
 export type MergeMethod = "merge" | "squash" | "rebase"
+export type UpdateMethod = "merge" | "rebase"
 /** When the user last marked a PR's comments seen, and the comments they posted since. */
 /** `known`: comments that never count as new, newer than `at` or not: ones you posted and ones you acted on. */
 export type PrSeen = { at: number; known: readonly string[] }
@@ -285,6 +286,8 @@ export function createPrPanel(
     /** The merge method last used in a repo, remembered across reloads. */
     mergeMethodOf: (repo: string) => MergeMethod | undefined
     setMergeMethod: (repo: string, method: MergeMethod) => void
+    updateMethodOf: (repo: string) => UpdateMethod | undefined
+    setUpdateMethod: (repo: string, method: UpdateMethod) => void
     /** Saved "seen" state per PR, keyed `owner/repo#number`. */
     /** Saved state has loaded from disk; until then, nothing seen may be written. */
     seenReady: () => boolean
@@ -348,6 +351,10 @@ export function createPrPanel(
     const [convoBody, setConvoBody] = createSignal("")
     const [postingConvo, setPostingConvo] = createSignal(false)
     const [markingReady, setMarkingReady] = createSignal(false)
+    const [updatingBranch, setUpdatingBranch] = createSignal(false)
+    const [updateMenuOpen, setUpdateMenuOpen] = createSignal(false)
+    let updateCaret: HTMLButtonElement | undefined
+    const updateMethod = (): UpdateMethod => deps.updateMethodOf(pr()?.repo ?? "") ?? "merge"
     const [approving, setApproving] = createSignal(false)
     const [requestingChanges, setRequestingChanges] = createSignal(false)
     // Which reply button is in flight, so that one shows a spinner.
@@ -924,6 +931,15 @@ export function createPrPanel(
       )
     }
 
+    const mergeBase = (currentPr: Details) => {
+      sendQuote(
+        currentPr,
+        `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})\n\nMerge state: BEHIND`,
+        deps.prompt("pr.mergeBasePrompt", { branch: currentPr.branch, base: currentPr.base }),
+        "edit",
+      )
+    }
+
     const copyUrl = async (url: string) => {
       try {
         await ctx.system.copy(url)
@@ -1109,6 +1125,7 @@ export function createPrPanel(
       // When the repo deletes merged branches itself, Loom leaves it to GitHub instead of racing it.
       const [deleteBranch, setDeleteBranch] = createSignal(false)
       const [methodsOpen, setMethodsOpen] = createSignal(false)
+      let mergeCaret: HTMLButtonElement | undefined
       ctx.dialogs.open((handle) => {
         const submit = async () => {
           const rpc = deps.rpc()
@@ -1176,6 +1193,7 @@ export function createPrPanel(
                   </button>
                   <Show when={merge.methods.length > 1}>
                     <button
+                      ref={mergeCaret}
                       type="button"
                       class="wpr-merge-caret"
                       disabled={merging()}
@@ -1195,9 +1213,10 @@ export function createPrPanel(
                               role="menuitemradio"
                               aria-checked={method() === value}
                               class="wpr-merge-option"
-                              onClick={() => {
+                              onClick={(event) => {
                                 setMethod(value)
                                 setMethodsOpen(false)
+                                if (event.detail === 0) mergeCaret?.focus({ preventScroll: true })
                               }}
                             >
                               <span class="wpr-merge-option-check">
@@ -1360,6 +1379,30 @@ export function createPrPanel(
       }
     }
 
+    const updateBranch = async (currentPr: Details) => {
+      const rpc = deps.rpc()
+      if (!rpc || !currentPr.id || !currentPr.headSha || updatingBranch()) return
+      setUpdateMenuOpen(false)
+      setUpdatingBranch(true)
+      try {
+        const result = (await rpc.githubUpdateBranch({
+          prId: currentPr.id,
+          sha: currentPr.headSha,
+          method: updateMethod(),
+        })) as GitResult
+        if (!result.ok) {
+          ctx.toast.show({ variant: "error", title: ctx.t("pr.updateFailed"), description: result.output })
+          return
+        }
+        ctx.toast.show({ variant: "success", title: ctx.t("pr.updatedToast", { base: currentPr.base }) })
+        await load()
+      } catch (cause) {
+        ctx.toast.show({ variant: "error", title: ctx.t("pr.updateFailed"), description: String(cause) })
+      } finally {
+        setUpdatingBranch(false)
+      }
+    }
+
     const freshIn = (thread: ReviewThread) => thread.comments.filter((comment) => fresh().has(comment.url)).length
     // An open thread waiting on you: someone else had the last word, and it's your PR or you've joined the thread.
     const yourTurn = (thread: ReviewThread) => {
@@ -1497,6 +1540,8 @@ export function createPrPanel(
       return { count: state.behind ?? 0 }
     }
 
+    const behindBase = () => pr()?.mergeState === "BEHIND" && !closedOrMerged() && pr()?.mergeable !== "CONFLICTING"
+
     const blockerSummary = createMemo(() => {
       const currentPr = pr()
       if (!currentPr) return [] as { label: string; severe: boolean }[]
@@ -1504,6 +1549,7 @@ export function createPrPanel(
       if (loadError()) items.push({ label: ctx.t("pr.blocker.error"), severe: true })
       if (wrongBranch()) items.push({ label: ctx.t("pr.blocker.branch"), severe: false })
       if (unpulled()) items.push({ label: ctx.t("pr.blocker.unpulled"), severe: false })
+      if (behindBase()) items.push({ label: ctx.t("pr.blocker.behind"), severe: false })
       if (currentPr.mergeable === "CONFLICTING" && !closedOrMerged())
         items.push({ label: ctx.t("pr.blocker.conflicts"), severe: true })
       if (failingChecks().length > 0 && !closedOrMerged())
@@ -1957,6 +2003,104 @@ export function createPrPanel(
                           </ui.Button>
                         </div>
                       )}
+                    </Show>
+                    <Show when={behindBase()}>
+                      <div class="wpr-blocker-row">
+                        <span class="wpr-dot" data-state="pending" />
+                        <span class="wpr-blocker-text">{ctx.t("pr.behindNotice", { base: currentPr().base })}</span>
+                        <Show when={currentPr().canUpdateBranch && currentPr().id && currentPr().headSha}>
+                          <div
+                            class="wpr-update-split"
+                            onFocusOut={(event) => {
+                              if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                                setUpdateMenuOpen(false)
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key !== "Escape" || !updateMenuOpen()) return
+                              event.stopPropagation()
+                              setUpdateMenuOpen(false)
+                            }}
+                          >
+                            <ui.Tooltip
+                              value={ctx.t(
+                                updateMethod() === "rebase" ? "pr.updateWithRebaseHint" : "pr.updateWithMergeHint",
+                                { base: currentPr().base },
+                              )}
+                            >
+                              <ui.Button
+                                size="small"
+                                variant="ghost"
+                                icon="refresh"
+                                class="wpr-update-main"
+                                busy={updatingBranch()}
+                                disabled={updatingBranch()}
+                                onClick={() => void updateBranch(currentPr())}
+                              >
+                                {ctx.t(updateMethod() === "rebase" ? "pr.updateWithRebase" : "pr.updateWithMerge")}
+                              </ui.Button>
+                            </ui.Tooltip>
+                            <button
+                              ref={updateCaret}
+                              type="button"
+                              class="wpr-update-caret"
+                              disabled={updatingBranch()}
+                              aria-label={ctx.t("pr.updateMethod")}
+                              aria-haspopup="menu"
+                              aria-expanded={updateMenuOpen()}
+                              onClick={() => setUpdateMenuOpen((open) => !open)}
+                            >
+                              <ui.Icon name="chevron-down" size="small" />
+                            </button>
+                            <Show when={updateMenuOpen()}>
+                              <div class="wpr-menu wpr-update-menu" role="menu" aria-label={ctx.t("pr.updateMethod")}>
+                                <For each={["merge", "rebase"] as const}>
+                                  {(value) => (
+                                    <button
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={updateMethod() === value}
+                                      class="wpr-merge-option"
+                                      onClick={(event) => {
+                                        deps.setUpdateMethod(currentPr().repo, value)
+                                        setUpdateMenuOpen(false)
+                                        if (event.detail === 0) updateCaret?.focus({ preventScroll: true })
+                                      }}
+                                    >
+                                      <span class="wpr-merge-option-check">
+                                        <Show when={updateMethod() === value}>
+                                          <ui.Icon name="check-small" size="small" />
+                                        </Show>
+                                      </span>
+                                      <span class="wpr-merge-option-text">
+                                        <span class="wpr-merge-option-label">
+                                          {ctx.t(value === "rebase" ? "pr.updateWithRebase" : "pr.updateWithMerge")}
+                                        </span>
+                                        <span class="wpr-merge-option-hint">
+                                          {ctx.t(
+                                            value === "rebase" ? "pr.updateWithRebaseHint" : "pr.updateWithMergeHint",
+                                            { base: currentPr().base },
+                                          )}
+                                        </span>
+                                      </span>
+                                    </button>
+                                  )}
+                                </For>
+                              </div>
+                            </Show>
+                          </div>
+                        </Show>
+                        <ui.Tooltip value={ctx.t("pr.askMergeBaseHint")}>
+                          <ui.Button
+                            size="small"
+                            variant="ghost"
+                            icon="edit"
+                            disabled={!canAsk()}
+                            onClick={() => mergeBase(currentPr())}
+                          >
+                            {ctx.t("pr.askMergeBase")}
+                          </ui.Button>
+                        </ui.Tooltip>
+                      </div>
                     </Show>
                     <Show when={currentPr().mergeable === "CONFLICTING" && !closedOrMerged()}>
                       <div class="wpr-blocker-row">

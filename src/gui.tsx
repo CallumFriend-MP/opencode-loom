@@ -651,6 +651,13 @@ export default Plugin.define({
       }),
       { list: [] },
     ),
+    // The branch update method last chosen in each repo.
+    updateMethods: Store.global(
+      Schema.Struct({
+        list: Schema.Array(Schema.Struct({ repo: Schema.String, method: Schema.Literals(["merge", "rebase"]) })),
+      }),
+      { list: [] },
+    ),
     // The user's versions of agent prompts, by the i18n key of each default; prompts not listed use the default.
     // `base` is the default the user edited from, so a newer built-in default can be flagged.
     prompts: Store.global(
@@ -806,6 +813,21 @@ export default Plugin.define({
       "pr.fixConflicts": "Fix conflicts",
       "pr.fixConflictsPrompt":
         "Resolve the merge conflicts between this pull request and {{base}}.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Fetch and merge the latest {{base}} into it. Merge rather than rebase unless the repo clearly expects rebasing, and ask me before any force-push.\n3. Resolve each conflict so both sides' changes keep working. If you can't tell what the right result is, stop and ask.\n4. Run the relevant checks, commit the merge, and push.",
+      "pr.blocker.behind": "Behind base",
+      "pr.behindNotice": "{{base}} has new commits",
+      "pr.updateWithMerge": "Update with merge",
+      "pr.updateWithRebase": "Update with rebase",
+      "pr.updateWithMergeHint":
+        "Merge the latest {{base}} into this branch on GitHub. Keeps the branch's history as is.",
+      "pr.updateWithRebaseHint":
+        "Replay this branch's commits on top of the latest {{base}} on GitHub. Rewrites history, so local copies need a reset.",
+      "pr.updateMethod": "Update method",
+      "pr.updateFailed": "Couldn't update branch",
+      "pr.updatedToast": "Updated with the latest {{base}}",
+      "pr.askMergeBase": "Ask agent",
+      "pr.askMergeBaseHint": "Ask the agent to merge the latest base into this branch, run checks and push",
+      "pr.mergeBasePrompt":
+        "Bring this pull request up to date with {{base}}.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Fetch and merge the latest {{base}} into it. Merge rather than rebase unless the repo clearly expects rebasing, and ask me before any force-push.\n3. If there are conflicts, resolve each so both sides' changes keep working. If you can't tell what the right result is, stop and ask.\n4. Run the relevant checks, commit the merge, and push.",
       "pr.approve": "Approve",
       "pr.approving": "Approving…",
       "pr.approveTitle": "Approve #{{number}}?",
@@ -1429,6 +1451,7 @@ export default Plugin.define({
       "prompts.name.fixConvo": "Fix a PR comment",
       "prompts.name.fixCi": "Fix CI",
       "prompts.name.fixConflicts": "Fix conflicts",
+      "prompts.name.mergeBase": "Merge base",
       "prompts.name.fixPull": "Fix a failed pull",
       "prompts.where.explainFile": "Git changes › Explain on a file header.",
       "prompts.where.explainLines": "Git changes › Explain on selected lines.",
@@ -1442,6 +1465,7 @@ export default Plugin.define({
       "prompts.where.fixConvo": "Pull request › Conversation › Fix.",
       "prompts.where.fixCi": "Pull request › Checks › Fix CI.",
       "prompts.where.fixConflicts": "Pull request › Fix conflicts.",
+      "prompts.where.mergeBase": "Pull request › Ask agent (behind base).",
       "prompts.where.fixPull": "Pull › Fix in new session, after a pull fails.",
       "hidden.title": "Hidden folders",
       "hidden.description":
@@ -4915,6 +4939,14 @@ export default Plugin.define({
           draft.list.push({ repo, method })
           return undefined
         }),
+      updateMethodOf: (repo) => ctx.stores.updateMethods.value.list.find((item) => item.repo === repo)?.method,
+      setUpdateMethod: (repo, method) =>
+        ctx.stores.updateMethods.update((draft) => {
+          const index = draft.list.findIndex((item) => item.repo === repo)
+          if (index !== -1) draft.list.splice(index, 1)
+          draft.list.push({ repo, method })
+          return undefined
+        }),
       openChanges: (sessionID, path, options) =>
         void showChanges({ sessionID, ...(path ? { path } : {}), ...(options?.commits ? { commits: true } : {}) }),
       openIn: openInAction,
@@ -6698,6 +6730,7 @@ export default Plugin.define({
       "pr.fixConvoPrompt": "prompts.name.fixConvo",
       "pr.fixCiPrompt": "prompts.name.fixCi",
       "pr.fixConflictsPrompt": "prompts.name.fixConflicts",
+      "pr.mergeBasePrompt": "prompts.name.mergeBase",
       "git.fixPullPrompt": "prompts.name.fixPull",
     } as const satisfies Record<PromptKey, string>
     const PROMPT_WHERE = {
@@ -6712,6 +6745,7 @@ export default Plugin.define({
       "pr.fixConvoPrompt": "prompts.where.fixConvo",
       "pr.fixCiPrompt": "prompts.where.fixCi",
       "pr.fixConflictsPrompt": "prompts.where.fixConflicts",
+      "pr.mergeBasePrompt": "prompts.where.mergeBase",
       "git.fixPullPrompt": "prompts.where.fixPull",
     } as const satisfies Record<PromptKey, string>
 

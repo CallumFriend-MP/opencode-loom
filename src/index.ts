@@ -8,6 +8,7 @@ import {
   commentPullRequest,
   commentPullRequestLines,
   markPullRequestReady,
+  updatePullRequestBranch,
   mergePullRequest,
   olderConversation,
   pullRequestDetails,
@@ -483,6 +484,8 @@ export default Plugin.define({
         const { prId } = input as { prId: string }
         return markPullRequestReady(prId)
       },
+
+      githubUpdateBranch: (input) => updatePullRequestBranch(input as Parameters<typeof updatePullRequestBranch>[0]),
 
       githubCommentLines: (input) => commentPullRequestLines(input as Parameters<typeof commentPullRequestLines>[0]),
 
