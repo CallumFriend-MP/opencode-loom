@@ -329,14 +329,20 @@ const desktopPreview = (() => {
   function hunk(lines) {
     return `<div class="wpr-hunk">${lines.map((l) => `<div class="wpr-hunk-line" data-kind="${l.kind}"><span class="wpr-hunk-num">${l.n}</span><span class="wpr-hunk-sign">${l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span><code class="wpr-hunk-code">${escape(l.text)}</code></div>`).join("")}</div>`
   }
+  function keyHint(shift = false) {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+    const keys = mac ? [...(shift ? ["⇧"] : []), "⌘", "↵"] : ["Ctrl", ...(shift ? ["Shift"] : []), "Enter"]
+    return mac
+      ? `<kbd class="wcp-keys" data-mac>${keys.map((k) => `<span class="wcp-key">${k}</span>`).join("")}</kbd>`
+      : `<kbd class="wcp-keys">${keys.join("+")}</kbd>`
+  }
   function lineComposer(target, number, text = "") {
     const pr = target === "pr"
-    const keys = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘↵" : "Ctrl+Enter"
     return `<form class="wcp-inline-comment" data-target="${target}">
       ${pr ? `<div class="wcp-inline-head">${icon("pr")}<span class="wcp-inline-head-title">Review comment on PR #${number}</span><span class="wcp-inline-head-note">Visible on GitHub</span></div>` : ""}
       <textarea required rows="2" class="wcp-inline-input" aria-label="${pr ? "Review comment" : "Ask agent"}" placeholder="${pr ? "Leave a comment" : "Ask about these lines"}">${escape(text)}</textarea>
       <div class="wcp-inline-actions"><span class="sp"></span><button type="button" class="wcp-sel-btn" data-cancel-line>Cancel</button>
-      <button type="submit" class="wcp-sel-btn wcp-sel-primary" ${text ? "" : "disabled"}>${pr ? "Post to GitHub" : "Send to agent"}<span class="wcp-inline-hint">${keys}</span></button></div></form>`
+      <button type="submit" class="wcp-sel-btn wcp-sel-primary" ${text ? "" : "disabled"}>${pr ? "Post to GitHub" : "Send to agent"}${keyHint()}</button></div></form>`
   }
   return {
     escape,
@@ -354,6 +360,7 @@ const desktopPreview = (() => {
     prRow,
     hunk,
     lineComposer,
+    keyHint,
     rename,
     fork,
     switchBranch,

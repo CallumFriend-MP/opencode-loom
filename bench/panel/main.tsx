@@ -101,6 +101,7 @@ const [layout, setLayout] = createSignal<"unified" | "split">((params.get("layou
 const [wrap, setWrap] = createSignal(params.get("wrap") === "1")
 const [ignoreWhitespace, setIgnoreWhitespace] = createSignal(false)
 const [contextLines, setContextLines] = createSignal(3)
+const [imageMode, setImageMode] = createSignal<"side" | "swipe" | "onion">("side")
 const [filesShown, setFilesShown] = createSignal(params.get("tree") !== "0")
 const [treeWidth, setTreeWidth] = createSignal(0)
 const [commitOpen, setCommitOpen] = createSignal(false)
@@ -131,6 +132,8 @@ const panel = createChangesPanel(ctx as never, {
     setIgnoreWhitespace,
     contextLines,
     setContextLines,
+    imageMode,
+    setImageMode,
     commitOpen,
     setCommitOpen,
   },

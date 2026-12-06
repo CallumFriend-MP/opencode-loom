@@ -41,6 +41,8 @@ export type ChangedFile = {
   unstagedAdded: number
   unstagedDeleted: number
   binary: boolean
+  /** For binary and image files, changes whenever either side's bytes do, since their line counts never move. */
+  stamp?: string
 }
 
 /**
@@ -301,7 +303,40 @@ export type BranchCommits = {
   deleted: number
 }
 
-export type FileDiff = { patch: string; binary: boolean; tooLarge: boolean }
+/**
+ * For binary files, `oldSize`/`newSize` are byte sizes of each side; a missing side means the file was added or deleted.
+ * `lfs` marks a file stored with Git LFS, whose pointer diff is reported as binary with the real sizes; `lfsMove` says
+ * the change moved the file into or out of LFS.
+ */
+export type FileDiff = {
+  patch: string
+  binary: boolean
+  tooLarge: boolean
+  oldSize?: number
+  newSize?: number
+  lfs?: boolean
+  lfsMove?: "in" | "out"
+}
+
+/**
+ * One side of an image diff. `data` is base64 content, absent when the image is over the preview limit (`tooLarge`) or
+ * is a Git LFS object that hasn't been downloaded (`lfsMissing`).
+ */
+export type ImageSide = { size: number; data?: string; lfs?: boolean; reason?: "tooLarge" | "lfsMissing" }
+/** A missing side means the file didn't exist there. */
+export type FileImage = { old?: ImageSide; new?: ImageSide }
+
+const IMAGE_SIDE = {
+  type: "object",
+  properties: {
+    size: { type: "number" },
+    data: { type: "string" },
+    lfs: { type: "boolean" },
+    reason: { type: "string", enum: ["tooLarge", "lfsMissing"] },
+  },
+  required: ["size"],
+  additionalProperties: false,
+} as const
 
 const directory = { type: "string" } as const
 const CHANGED_FILES = {
@@ -318,6 +353,7 @@ const CHANGED_FILES = {
       unstagedAdded: { type: "number" },
       unstagedDeleted: { type: "number" },
       binary: { type: "boolean" },
+      stamp: { type: "string" },
     },
     required: ["path", "stagedAdded", "stagedDeleted", "unstagedAdded", "unstagedDeleted", "binary"],
     additionalProperties: false,
@@ -511,8 +547,37 @@ export const Loom = Rpc.define({
       },
       output: {
         type: "object",
-        properties: { patch: { type: "string" }, binary: { type: "boolean" }, tooLarge: { type: "boolean" } },
+        properties: {
+          patch: { type: "string" },
+          binary: { type: "boolean" },
+          tooLarge: { type: "boolean" },
+          oldSize: { type: "number" },
+          newSize: { type: "number" },
+          lfs: { type: "boolean" },
+          lfsMove: { type: "string", enum: ["in", "out"] },
+        },
         required: ["patch", "binary", "tooLarge"],
+        additionalProperties: false,
+      },
+    },
+    gitFileImage: {
+      input: {
+        type: "object",
+        properties: {
+          directory,
+          path: { type: "string" },
+          oldPath: { type: "string" },
+          mode: { type: "string", enum: ["unstaged", "staged", "all", "range"] },
+          untracked: { type: "boolean" },
+          from: { type: "string" },
+          to: { type: "string" },
+        },
+        required: ["directory", "path", "mode", "untracked"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { old: IMAGE_SIDE, new: IMAGE_SIDE },
         additionalProperties: false,
       },
     },

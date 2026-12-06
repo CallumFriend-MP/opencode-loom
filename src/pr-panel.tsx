@@ -3,6 +3,7 @@ import { createStore, reconcile } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
 import { highlightLines, languageOf } from "./highlight"
+import { isMacPlatform, KeyHint, submitKeys } from "./key-hint"
 import type { PromptKey, PromptVars } from "./prompts"
 import type {
   ConversationCursors,
@@ -371,10 +372,8 @@ export function createPrPanel(
     let scrollTimer: ReturnType<typeof setTimeout> | undefined
     let restoreWidth: number | undefined
     const threadSections = new Map<string, HTMLElement>()
-    const submitShortcut =
-      ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
-        ? "⌘↵"
-        : "Ctrl+↵"
+    const isMac = isMacPlatform(ctx.desktop?.os)
+    const SubmitKeys = () => <KeyHint keys={submitKeys(isMac)} mac={isMac} />
 
     const observeRoot = (el: HTMLDivElement) => {
       root = el
@@ -1328,6 +1327,7 @@ export function createPrPanel(
                   onClick={() => void submit()}
                 >
                   {ctx.t(requestingChanges() ? "pr.requestingChanges" : "pr.requestChanges")}
+                  <SubmitKeys />
                 </ui.Button>
               </>
             }
@@ -2360,7 +2360,6 @@ export function createPrPanel(
                             }}
                           />
                           <div class="wpr-reply-foot">
-                            <span class="wpr-kbd-hint">{ctx.t("pr.shortcutPost", { key: submitShortcut })}</span>
                             <span class="wpr-spacer" />
                             <button
                               type="button"
@@ -2378,6 +2377,7 @@ export function createPrPanel(
                               onClick={() => void submitPrComment(currentPr())}
                             >
                               {ctx.t("pr.postComment")}
+                              <SubmitKeys />
                             </button>
                           </div>
                         </div>
@@ -2657,9 +2657,6 @@ export function createPrPanel(
                                       }}
                                     />
                                     <div class="wpr-reply-foot">
-                                      <span class="wpr-kbd-hint">
-                                        {ctx.t("pr.shortcutPost", { key: submitShortcut })}
-                                      </span>
                                       <span class="wpr-spacer" />
                                       <button
                                         type="button"
@@ -2688,6 +2685,7 @@ export function createPrPanel(
                                         onClick={() => void submitReply(currentPr(), thread, false)}
                                       >
                                         {ctx.t("pr.postReply")}
+                                        <SubmitKeys />
                                       </button>
                                     </div>
                                   </div>

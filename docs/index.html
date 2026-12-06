@@ -972,6 +972,15 @@
       .fstat .udot {
         margin-right: 0;
       }
+      .more .udot {
+        width: 5px;
+        height: 5px;
+        margin-right: 0;
+      }
+      .more .attn svg {
+        width: 12px;
+        height: 12px;
+      }
       .meta {
         display: flex;
         align-items: center;
@@ -1293,6 +1302,7 @@
       }
       .more {
         display: flex;
+        align-items: center;
         gap: 4px;
         padding: 2px 0 4px 20px;
       }
@@ -2223,27 +2233,45 @@
         gap: 2px;
         flex: none;
       }
+      .fh .expl-split {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        margin-right: 6px;
+        border-radius: 5px;
+        box-shadow: inset 0 0 0 1px var(--bd);
+      }
       .fh .expl {
         height: 22px;
         padding: 0 8px;
-        border-radius: 5px;
+        border-radius: 5px 0 0 5px;
         font-size: 11.5px;
-        color: var(--mut);
-        opacity: 0.65;
+        color: var(--tx);
         white-space: nowrap;
-      }
-      .fh:hover .expl {
-        opacity: 1;
       }
       .fh .expl:hover {
         background: var(--hov);
+      }
+      .fh .expl-caret {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 22px;
+        border-left: 1px solid var(--bd);
+        border-radius: 0 5px 5px 0;
         color: var(--tx);
       }
-      .fh .expl.on {
-        opacity: 1;
-        background: color-mix(in srgb, var(--chk) 22%, transparent);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chk) 48%, transparent);
+      .fh .expl-caret:hover,
+      .fh .expl-split.open .expl-caret {
+        background: var(--hov);
         color: var(--tx);
+      }
+      .fh:has(.expl-split.open) {
+        z-index: 3;
+      }
+      .fh .expl-menu {
+        min-width: 140px;
       }
       .fbody {
         border-bottom: 1px solid var(--bd);
@@ -2320,11 +2348,6 @@
         background: var(--l1);
         box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
       }
-      .cp-sk {
-        margin-left: 6px;
-        font: 400 10.5px var(--mono);
-        opacity: 0.7;
-      }
       .cp-sbtn {
         display: inline-flex;
         align-items: center;
@@ -2363,6 +2386,13 @@
         height: 14px;
         margin: 0 2px;
         background: var(--bd);
+      }
+      .cp-sel-row.wcp-file-ask {
+        padding: 8px 12px;
+      }
+      .cp-icom .wcp-inline-head {
+        font-size: 11.5px;
+        opacity: 0.8;
       }
       .cp-icom {
         display: flex;
@@ -3966,7 +3996,10 @@
           <div>
             <span class="sym app" style="background: #161616"
               ><svg class="ic"><use href="#i-folder" /></svg></span
-            ><span><b>Collapsed folder</b>Shows its most urgent marker, waiting first, then running, then unread.</span>
+            ><span
+              ><b>Collapsed folder</b>Shows its most urgent marker, waiting first, then running, then unread. Waiting or
+              unread sessions past Show more mark the button the same way.</span
+            >
           </div>
         </div>
         <div class="stage" data-present="settings">
@@ -4351,7 +4384,8 @@
               <div class="journey-scene" data-scene="ask"></div>
               <h3><span class="rflow-n">6</span>Ask why, on the exact lines</h3>
               <p>
-                Select gutter lines for <strong>Explain</strong> or ask your own question.
+                Select gutter lines for <strong>Explain</strong> or ask your own question. The arrow beside a file's
+                Explain asks about, or attaches, the whole file.
                 <button type="button" class="rflow-link" data-try-lines>Try the live diff →</button>
               </p>
             </li>
@@ -5307,8 +5341,15 @@
               const more = list.length - shown.length
               if (!showAll && (more || lim > c.per)) {
                 rows += `<div class="more">`
-                if (more)
+                if (more) {
                   rows += `<button type="button" data-act="more" data-f="${fi}"${nav}>Show more (${more})</button>`
+                  const hiddenSessions = list.filter((entry) => !shown.includes(entry)).map(([s]) => s)
+                  const hiddenUnread = hiddenSessions.filter((s) => s.status === "unread").length
+                  if (hiddenSessions.some((s) => s.status === "waiting"))
+                    rows += `<span class="attn" data-tip="Waiting for you">${ic("attn")}</span>`
+                  else if (hiddenUnread)
+                    rows += `<span class="wts-unread-count" data-tip="${hiddenUnread} unread"><span class="udot wts-dot wts-dot-unread"></span></span>`
+                }
                 if (lim > c.per) rows += `<button type="button" data-act="less" data-f="${fi}"${nav}>Show less</button>`
                 rows += `</div>`
               }
@@ -6051,6 +6092,7 @@
           unstaged: { label: "Unstaged", icon: "file" },
           staged: { label: "Staged", icon: "checklist" },
           uncommitted: { label: "Uncommitted", icon: "sessions" },
+          turn: { label: "Last agent turn", icon: "edit" },
         }
 
         function mountChangesSession(scene) {
@@ -6106,11 +6148,11 @@
         function commitBoxHTML({ staged, message, hasChanges }) {
           const ready = staged > 0 && message.trim().length > 0
           return `<div class="cp-commit wcp-commit">
-          <div class="cp-commit-h wcp-commit-head"><button type="button" class="cp-ctog" data-commit-toggle aria-label="Collapse commit box" data-tip="Collapse commit box">${ic("chev-down")}</button><span class="${staged ? "ok" : ""}">${staged ? `${staged} staged` : "Stage files to commit"}</span>${!staged && hasChanges ? `<button type="button" class="cp-clink" data-stage-all-quick>Stage all</button>` : ""}<button type="button" class="cp-draft wcp-commit-draft" data-draft-msg ${hasChanges ? "" : "disabled"} data-tip="Generate a commit message from your changes">✦ Draft</button></div>
+          <div class="cp-commit-h wcp-commit-head"><button type="button" class="cp-ctog" data-commit-toggle aria-label="Collapse commit box" data-tip="Collapse commit box">${ic("chev-down")}</button>${staged ? `<span class="ok">${staged} staged</span>` : ""}<button type="button" class="cp-draft wcp-commit-draft" data-draft-msg ${hasChanges ? "" : "disabled"} data-tip="Generate a commit message from your changes">✦ Draft</button>${!staged && hasChanges ? `<button type="button" class="cp-clink" data-stage-all-quick>Stage all</button>` : ""}</div>
           <textarea class="wcp-commit-input" rows="3" data-commit-msg placeholder="Commit message">${esc(message)}</textarea>
           <div class="cp-commit-acts wcp-commit-actions">
-            <button type="button" class="cp-cbtn wcp-commit-btn wcp-commit-primary" data-do-commit="commit" ${ready ? "" : "disabled"}>Commit</button>
-            <button type="button" class="cp-cbtn wcp-commit-btn" data-do-commit="push" ${ready ? "" : "disabled"}>Commit &amp; Push</button>
+            <button type="button" class="cp-cbtn wcp-commit-btn wcp-commit-primary" data-do-commit="commit" ${ready ? "" : "disabled"}>Commit${desktopPreview.keyHint()}</button>
+            <button type="button" class="cp-cbtn wcp-commit-btn" data-do-commit="push" ${ready ? "" : "disabled"}>Commit &amp; Push${desktopPreview.keyHint(true)}</button>
           </div>
         </div>`
         }
@@ -6154,10 +6196,14 @@
               showAll: !!opt.showAll,
               lsel: opt.selection ? { ...opt.selection } : null,
               commentOpen: false,
+              explMenu: null,
+              fileAsk: null,
+              fileAskText: "",
               commentText: "",
               copied: null,
               commitMsg: "",
               commitOpen: false,
+              commitDocked: false,
             }
             opt.session.reset()
             opt.outcome.textContent = ""
@@ -6187,6 +6233,7 @@
                 }),
               }))
           }
+          // The demo's agent turn is the edits it left unstaged.
           const inWorkView = (line, mode) =>
             !line.clean && (mode === "uncommitted" || line.staged === (mode === "staged"))
           function syncStages() {
@@ -6203,9 +6250,9 @@
           const isTest = (f) => /\.(test|spec)\.[jt]sx?$/.test(f.name)
           const isGen = (f) => f.name.endsWith(".lock") || f.name.endsWith("lock.json")
           const hasFilter = () => !S.filters.deleted || !S.filters.tests || !S.filters.generated
-          const readOnly = () => S.view === "commits"
+          const readOnly = () => S.view === "commits" || S.view === "turn"
           const canDiscard = () => !readOnly() && S.view !== "staged"
-          const inMode = (f) => readOnly() || changesOf(f).some((l) => inWorkView(l, S.view))
+          const inMode = (f) => S.view === "commits" || changesOf(f).some((l) => inWorkView(l, S.view))
           const inView = (f) => {
             if (!inMode(f)) return false
             if (!S.filters.deleted && f.st === "D") return false
@@ -6247,7 +6294,8 @@
             `<button type="button" class="chk ${f.stage}" data-chk="${i}" aria-label="${f.stage === "on" ? "Unstage" : "Stage"} ${esc(f.name)}"></button>`
           const ft = (f) => `<span class="ft ${isTest(f) ? "test" : f.ft === "TS" ? "ts" : "md"}">${f.ft}</span>`
           const visibleRun = (seg) => {
-            const lines = readOnly() ? seg.lines : seg.lines.filter((l) => l.k === " " || inWorkView(l, S.view))
+            const lines =
+              S.view === "commits" ? seg.lines : seg.lines.filter((l) => l.k === " " || inWorkView(l, S.view))
             if (S.ignoreWs) {
               const withoutSpace = (kind) =>
                 lines
@@ -6310,16 +6358,17 @@
               .replace(/&gt;/g, ">")
               .replace(/&amp;/g, "&")
           const selectedCode = (lines) => lines.map((l) => plainText(l.code)).join("\n")
-          function sendToSession(i, action) {
+          function sendToSession(i, action, wholeFile = false) {
             const f = S.files[i],
-              info = selInfo(i)
+              info = wholeFile ? null : selInfo(i)
             const lines = info ? info.picked : fileLines(i)
             const scope = f.dir + f.name + (info ? `:${info.label}` : "")
             const code = selectedCode(lines)
             const question = action === "ask" ? S.commentText.trim() : "Explain this change."
+            S.explMenu = null
             S.commentOpen = false
             S.commentText = ""
-            S.lsel = null
+            if (!wholeFile) S.lsel = null
             refreshDiffs()
             if (action === "attach") opt.session.attach(scope, code)
             else {
@@ -6356,7 +6405,8 @@
               `<div class="dd" role="menu">` +
               row("unstaged", "file", "Unstaged", t("unstaged")) +
               row("staged", "checklist", "Staged", t("staged")) +
-              row("uncommitted", "sessions", "Uncommitted", t("uncommitted"))
+              row("uncommitted", "sessions", "Uncommitted", t("uncommitted")) +
+              row("turn", "edit", "Last agent turn", t("turn"))
             h += `<div style="position:relative">${row("commits", "commit", "Commits", null, true)}`
             if (S.menu === "commits") {
               const [added, deleted] = sumStats(history, "commits")
@@ -6433,10 +6483,12 @@
         ${f.st !== "D" ? `<button type="button" class="copy-p" data-open-file="${esc(path)}"></button>` : ""}
         <span class="nums">${nums(f)}</span><span class="sp"></span>
         <span class="hacts">
-          <button type="button" class="expl ${info ? "on" : ""}" data-explain="${i}">${info ? `Explain ${info.label}` : "Explain"}</button>
+          <span class="expl-split ${S.explMenu === i ? "open" : ""}"><button type="button" class="expl" data-explain-file="${i}">Explain</button><button type="button" class="expl-caret" data-expl-menu="${i}" aria-label="More ways to ask the agent" aria-haspopup="menu" aria-expanded="${S.explMenu === i}">${ic("chev-down")}</button>${S.explMenu === i ? `<div class="cp-more-menu expl-menu" role="menu" aria-label="More ways to ask the agent"><button type="button" role="menuitem" data-expl-ask="${i}">Ask agent</button><button type="button" role="menuitem" data-attach-file="${i}">Attach</button></div>` : ""}</span>
           ${canDiscard() && f.stage !== "on" ? `<button type="button" class="ibtn" style="width:24px;height:24px" data-discard="${i}" data-tip="Discard changes">${ic("undo")}</button>` : ""}
         </span>
       </div>`
+                if (S.fileAsk === i)
+                  h += `<div class="cp-sel-row wcp-sel-bar-row wcp-file-ask"><div class="cp-icom wcp-inline-comment"><div class="wcp-inline-head"><span class="wcp-inline-head-title">Ask agent about ${esc(f.name)}</span></div><textarea class="wcp-inline-input" rows="2" data-fask-ta aria-label="Ask about this file" placeholder="Ask about this file">${esc(S.fileAskText)}</textarea><div class="cp-icom-acts"><span class="sp"></span><button type="button" class="cp-sbtn wcp-sel-btn" data-fask-cancel>Cancel</button><button type="button" class="cp-sbtn pri wcp-sel-btn wcp-sel-primary" data-fask-send="${i}" ${S.fileAskText.trim() ? "" : "disabled"}>Send to agent${desktopPreview.keyHint()}</button></div></div></div>`
                 if (!shut && (isGen(f) || f.st === "D") && !S.showMin.has(i)) {
                   h += `<div class="cp-min"><span>${f.st === "D" ? "Deleted file" : "Lockfile"} · ${nums(f)}</span>${f.segs.length ? `<button type="button" class="empty-act" data-show-min="${i}">Show diff</button>` : ""}</div>`
                 } else if (!shut) {
@@ -6452,7 +6504,7 @@
                   const selBarHTML = () => {
                     if (!info) return ""
                     if (S.commentOpen) {
-                      return `<div class="cp-sel-row wcp-sel-bar-row"><div class="cp-icom wcp-inline-comment"><textarea class="wcp-inline-input" rows="2" data-icom-ta aria-label="Ask about these lines" placeholder="Ask about these lines">${esc(S.commentText)}</textarea><div class="cp-icom-acts"><span class="sp"></span><button type="button" class="cp-sbtn wcp-sel-btn" data-icom-cancel>Cancel</button><button type="button" class="cp-sbtn pri wcp-sel-btn wcp-sel-primary" data-icom-send="${i}" ${S.commentText.trim() ? "" : "disabled"}>Send to agent<span class="cp-sk">${isMac ? "⌘↵" : "Ctrl+Enter"}</span></button></div></div></div>`
+                      return `<div class="cp-sel-row wcp-sel-bar-row"><div class="cp-icom wcp-inline-comment"><textarea class="wcp-inline-input" rows="2" data-icom-ta aria-label="Ask about these lines" placeholder="Ask about these lines">${esc(S.commentText)}</textarea><div class="cp-icom-acts"><span class="sp"></span><button type="button" class="cp-sbtn wcp-sel-btn" data-icom-cancel>Cancel</button><button type="button" class="cp-sbtn pri wcp-sel-btn wcp-sel-primary" data-icom-send="${i}" ${S.commentText.trim() ? "" : "disabled"}>Send to agent${desktopPreview.keyHint()}</button></div></div></div>`
                     }
                     const unstage = S.view === "staged"
                     const lineActs =
@@ -6563,16 +6615,16 @@
             })
             return h + `</div>`
           }
-          function commitHTML() {
+          function commitHTML(docked = false) {
             if (readOnly()) return ""
             const staged = working.filter((f) => f.stage !== "none").length
-            if (S.commitOpen)
+            if (docked ? S.commitDocked : S.commitOpen)
               return commitBoxHTML({
                 staged,
                 message: S.commitMsg,
                 hasChanges: working.some((f) => changesOf(f).length),
               })
-            return `<button type="button" class="wcp-commit-collapsed" data-commit-toggle><span class="wcp-commit-status" ${staged ? "data-ready" : ""}>${staged ? `${staged} staged` : "Stage files to commit"}</span><span class="wcp-commit-expand">Commit ${ic("chev-up")}</span></button>`
+            return `<button type="button" class="wcp-commit-collapsed" data-commit-toggle><span class="wcp-commit-expand">Commit ${ic("chev-up")}</span>${staged ? `<span class="wcp-commit-status" data-ready>${staged} staged</span>` : ""}</button>`
           }
           function contextControls(inMenu = false) {
             const count = CTX_STEPS[S.ctxIdx]
@@ -6635,7 +6687,7 @@
         </div>
         ${showTree ? `<aside class="cp-tree">${treeHTML()}${narrow ? "" : commitHTML()}</aside>` : ""}
       </div>
-      ${!readOnly() && (narrow || !showTree) ? `<div class="wcp-commit-dock">${commitHTML()}</div>` : ""}
+      ${!readOnly() && (narrow || !showTree) ? `<div class="wcp-commit-dock">${commitHTML(true)}</div>` : ""}
        `
             syncOpenButtons(root)
             paintOverview()
@@ -6732,6 +6784,45 @@
             const t = e.target
             const q = (s) => t.closest(s)
             if (q("dialog")) return
+            if (S.explMenu != null && !q(".expl-split")) {
+              S.explMenu = null
+              root.querySelector(".expl-menu")?.remove()
+              root.querySelector(".expl-split.open")?.classList.remove("open")
+              root.querySelector('[data-expl-menu][aria-expanded="true"]')?.setAttribute("aria-expanded", "false")
+            }
+            const explMenu = q("[data-expl-menu]")
+            if (explMenu) {
+              const i = +explMenu.dataset.explMenu
+              S.explMenu = S.explMenu === i ? null : i
+              refreshDiffs()
+              root.querySelector(`[data-expl-menu="${i}"]`)?.focus({ preventScroll: true })
+              return
+            }
+            const explAsk = q("[data-expl-ask]")
+            if (explAsk) {
+              const i = +explAsk.dataset.explAsk
+              S.explMenu = null
+              S.fileAsk = i
+              refreshDiffs()
+              root.querySelector("[data-fask-ta]")?.focus()
+              return
+            }
+            if (q("[data-fask-cancel]")) {
+              S.fileAsk = null
+              S.fileAskText = ""
+              return refreshDiffs()
+            }
+            const faskSend = q("[data-fask-send]")
+            if (faskSend && S.fileAskText.trim()) {
+              S.commentText = S.fileAskText
+              S.fileAsk = null
+              S.fileAskText = ""
+              return sendToSession(+faskSend.dataset.faskSend, "ask", true)
+            }
+            const explFile = q("[data-explain-file]")
+            if (explFile) return sendToSession(+explFile.dataset.explainFile, "explain", true)
+            const attachFile = q("[data-attach-file]")
+            if (attachFile) return sendToSession(+attachFile.dataset.attachFile, "attach", true)
             const scope = q("[data-scope-file]")
             if (scope) {
               const file = scope.dataset.scopeFile
@@ -6861,7 +6952,8 @@
               return focus.focus({ preventScroll: true })
             }
             if (q("[data-commit-toggle]")) {
-              S.commitOpen = !S.commitOpen
+              if (q(".wcp-commit-dock")) S.commitDocked = !S.commitDocked
+              else S.commitOpen = !S.commitOpen
               return paint()
             }
             if (q("[data-stage-all-quick]")) {
@@ -7051,6 +7143,12 @@
                 tree.querySelector(selector).replaceWith(next.querySelector(selector))
               return
             }
+            const fask = e.target.closest("[data-fask-ta]")
+            if (fask) {
+              S.fileAskText = fask.value
+              root.querySelector("[data-fask-send]").disabled = !S.fileAskText.trim()
+              return
+            }
             const icom = e.target.closest("[data-icom-ta]")
             if (icom) {
               S.commentText = icom.value
@@ -7072,19 +7170,17 @@
               const info = selInfo(fi)
               el.classList.toggle("lsel", !!(info && idx >= info.from && idx <= info.to))
             })
-            root.querySelectorAll("[data-explain]").forEach((btn) => {
-              const info = selInfo(+btn.dataset.explain)
-              btn.classList.toggle("on", !!info)
-              btn.textContent = info ? `Explain ${info.label}` : "Explain"
-            })
           }
-          function selectLine(ln, extend) {
+          function selectLine(ln, extend, press) {
             const [fi, idx] = ln.dataset.ln.split(":").map(Number)
             const from = Number(ln.dataset.from ?? idx)
+            const info = selInfo(fi)
             if (extend && S.lsel && S.lsel.file === fi) {
               S.lsel = { ...S.lsel, focus: idx < S.lsel.anchor ? from : idx }
-            } else if (!extend && S.lsel && S.lsel.file === fi && S.lsel.anchor === from && S.lsel.focus === idx) {
-              S.lsel = null
+            } else if (info && from >= info.from && idx <= info.to) {
+              // A press inside the selection clears it on release, unless the pointer drags off to start a new range.
+              if (press) pendingClear = { anchor: from, idx }
+              else S.lsel = null
             } else {
               S.lsel = { file: fi, anchor: from, focus: idx }
             }
@@ -7098,14 +7194,23 @@
             refreshDiffs()
             root.querySelector(`[data-ln="${ln.dataset.ln}"]`)?.focus({ preventScroll: true })
           })
+          let pendingClear = null
           root.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0) return
             const ln = e.target.closest("[data-ln]")
-            if (!ln || e.button !== 0) return
+            if (!ln) {
+              if (S.lsel && e.target.closest(".cp-diffs") && !e.target.closest(".fbody")) {
+                S.lsel = null
+                S.commentOpen = false
+                refreshDiffs()
+              }
+              return
+            }
             e.preventDefault()
             window.getSelection()?.removeAllRanges()
             root.focus({ preventScroll: true })
             dragFile = Number(ln.dataset.ln.split(":")[0])
-            selectLine(ln, e.shiftKey)
+            selectLine(ln, e.shiftKey, true)
             updateLineHighlight()
           })
           root.addEventListener("pointerover", (e) => {
@@ -7113,13 +7218,20 @@
             const dl = e.target.closest("[data-dl]")
             if (!dl) return
             const [fi, idx] = dl.dataset.dl.split(":").map(Number)
-            if (fi !== dragFile || !S.lsel || S.lsel.focus === idx) return
-            S.lsel = { ...S.lsel, focus: idx }
+            if (fi !== dragFile || !S.lsel) return
+            if (pendingClear) {
+              if (pendingClear.idx === idx) return
+              S.lsel = { file: fi, anchor: pendingClear.anchor, focus: idx }
+              pendingClear = null
+            } else if (S.lsel.focus === idx) return
+            else S.lsel = { ...S.lsel, focus: idx }
             updateLineHighlight()
           })
-          function finishSelection() {
+          function finishSelection(e) {
             if (dragFile === null) return
             dragFile = null
+            if (pendingClear && e.type === "pointerup") S.lsel = null
+            pendingClear = null
             refreshDiffs()
           }
           window.addEventListener("pointerup", finishSelection)
@@ -7149,6 +7261,17 @@
                   : (i + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length
               rows[next].classList.add("file-hl")
               revealListRow(rows[next].parentElement, rows[next])
+              return
+            }
+            if (e.target.matches("[data-fask-ta]")) {
+              if (e.key === "Escape") {
+                e.preventDefault()
+                root.querySelector("[data-fask-cancel]").click()
+              }
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault()
+                root.querySelector("[data-fask-send]").click()
+              }
               return
             }
             if (e.target.matches("[data-icom-ta]")) {

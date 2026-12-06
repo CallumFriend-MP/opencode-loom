@@ -1,7 +1,18 @@
 import { execFile, spawn } from "node:child_process"
-import { open, stat } from "node:fs/promises"
-import { isAbsolute, join } from "node:path"
-import type { BranchCommits, ChangedFile, Changes, CommitResult, DiffMode, FileDiff, GitResult } from "./rpc"
+import { lstat, open, readFile, stat } from "node:fs/promises"
+import { dirname, isAbsolute, join, resolve } from "node:path"
+import { imageMime } from "./image-types"
+import type {
+  BranchCommits,
+  ChangedFile,
+  Changes,
+  CommitResult,
+  DiffMode,
+  FileDiff,
+  FileImage,
+  GitResult,
+  ImageSide,
+} from "./rpc"
 
 const TIMEOUT_MS = 30_000
 const MAX_FILES = 25_000
@@ -71,18 +82,19 @@ const rememberCount = (path: string, entry: { mtimeMs: number; size: number; add
   countCache.set(path, entry)
 }
 
-const countLines = async (path: string) => {
+const countLines = async (path: string): Promise<{ added: number; binary: boolean; stamp?: string }> => {
   const info = await stat(path).catch(() => undefined)
   if (!info || !info.isFile()) return { added: 0, binary: false }
-  if (info.size > MAX_COUNT_BYTES) return { added: 0, binary: false }
+  const stamp = `${info.mtimeMs}:${info.size}`
+  if (info.size > MAX_COUNT_BYTES) return { added: 0, binary: false, stamp }
   const cached = countCache.get(path)
   if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
-    return { added: cached.added, binary: cached.binary }
+    return { added: cached.added, binary: cached.binary, stamp }
   }
   const handle = await open(path, "r").catch(() => undefined)
-  if (!handle) return { added: 0, binary: false }
+  if (!handle) return { added: 0, binary: false, stamp }
   try {
-    if (info.size === 0) return { added: 0, binary: false }
+    if (info.size === 0) return { added: 0, binary: false, stamp }
     const buffer = Buffer.allocUnsafe(info.size)
     const { bytesRead } = await handle.read(buffer, 0, info.size, 0)
     let newlines = 0
@@ -91,14 +103,14 @@ const countLines = async (path: string) => {
       if (byte === 0) {
         const result = { added: 0, binary: true }
         rememberCount(path, { mtimeMs: info.mtimeMs, size: info.size, ...result })
-        return result
+        return { ...result, stamp }
       }
       if (byte === 10) newlines++
     }
     const added = bytesRead === 0 ? 0 : newlines + (buffer[bytesRead - 1] === 10 ? 0 : 1)
     const result = { added, binary: false }
     rememberCount(path, { mtimeMs: info.mtimeMs, size: info.size, ...result })
-    return result
+    return { ...result, stamp }
   } finally {
     await handle.close()
   }
@@ -146,6 +158,7 @@ export async function listChanges(directory: string, signal?: AbortSignal, since
   let branch: string | undefined
   const files: ChangedFile[] = []
   const untrackedIndices: number[] = []
+  const indexHashes = new Map<number, string>()
   // Entries past MAX_FILES are only counted, so the panel can say how many it isn't listing.
   let total = 0
   const parts = status.stdout.split("\0")
@@ -181,6 +194,8 @@ export async function listChanges(directory: string, signal?: AbortSignal, since
     const stagedCount = stagedCounts.get(path)
     const unstagedCount = unstagedCounts.get(path)
     if (kind === "?") untrackedIndices.push(files.length)
+    // Porcelain v2 "1 XY sub mH mI mW hH hI path" and "2 … hH hI X<score> path" both carry the index blob at field 7.
+    else if (kind !== "u") indexHashes.set(files.length, entry.split(" ", 8)[7])
     files.push({
       path,
       ...(oldPath ? { oldPath } : {}),
@@ -193,6 +208,13 @@ export async function listChanges(directory: string, signal?: AbortSignal, since
       binary: !!(stagedCount?.binary || unstagedCount?.binary),
     })
   }
+  // An LFS file's line counts measure its pointer, not its content, so it reads as the binary change it stands for.
+  const lfs = await lfsTracked(directory, files)
+  for (const file of files) {
+    if (!lfs.has(file.path)) continue
+    file.binary = true
+    file.stagedAdded = file.stagedDeleted = file.unstagedAdded = file.unstagedDeleted = 0
+  }
   if (untrackedIndices.length > 0) {
     const counted = await mapLimited(untrackedIndices, COUNT_CONCURRENCY, (fileIndex) =>
       countLines(join(directory, files[fileIndex].path)),
@@ -200,9 +222,21 @@ export async function listChanges(directory: string, signal?: AbortSignal, since
     for (let i = 0; i < untrackedIndices.length; i++) {
       const file = files[untrackedIndices[i]]
       const info = counted[i]
-      file.unstagedAdded = info.added
+      if (!file.binary) file.unstagedAdded = info.added
       if (info.binary) file.binary = true
+      if (info.stamp && (file.binary || imageMime(file.path))) file.stamp = `:${info.stamp}`
     }
+  }
+  const stamped: number[] = []
+  for (let i = 0; i < files.length; i++)
+    if (files[i].unstaged !== "?" && (files[i].binary || imageMime(files[i].path))) stamped.push(i)
+  if (stamped.length > 0) {
+    const stamps = await mapLimited(stamped, COUNT_CONCURRENCY, async (fileIndex) => {
+      const file = files[fileIndex]
+      const info = file.unstaged ? await stat(join(directory, file.path)).catch(() => undefined) : undefined
+      return `${indexHashes.get(fileIndex) ?? ""}:${info ? `${info.mtimeMs}:${info.size}` : ""}`
+    })
+    for (let i = 0; i < stamped.length; i++) files[stamped[i]].stamp = stamps[i]
   }
   const result = { ...(branch ? { branch } : {}), files, total, truncated: total > files.length }
   const version = fingerprint(JSON.stringify(result))
@@ -349,6 +383,12 @@ export async function rangeFiles(
       binary: !!count?.binary,
     })
   }
+  const lfs = await lfsTracked(directory, files)
+  for (const file of files) {
+    if (!lfs.has(file.path)) continue
+    file.binary = true
+    file.stagedAdded = file.stagedDeleted = 0
+  }
   return { files, total }
 }
 
@@ -395,8 +435,218 @@ export async function fileDiff(
     throw new Error(output.stderr.trim() || "git diff failed")
   }
   if (output.stdout.length > MAX_PATCH_BYTES) return { patch: "", binary: false, tooLarge: true }
-  const binary = /^Binary files .* differ$/m.test(output.stdout)
-  return { patch: binary ? "" : output.stdout, binary, tooLarge: false }
+  const patch = output.stdout
+  // With git-lfs installed, git diffs the pointer files; show those as the binary change they stand for.
+  if (isLfsPatch(patch)) {
+    const oldSize = Number(/^[ -]size (\d+)$/m.exec(patch)?.[1] ?? NaN)
+    const newSize = Number(/^[ +]size (\d+)$/m.exec(patch)?.[1] ?? NaN)
+    return {
+      patch: "",
+      binary: true,
+      tooLarge: false,
+      lfs: true,
+      ...(Number.isFinite(oldSize) ? { oldSize } : {}),
+      ...(Number.isFinite(newSize) ? { newSize } : {}),
+    }
+  }
+  // A conflicted file's combined diff says just "Binary files differ", without the paths.
+  if (!/^Binary files (.* )?differ$/m.test(patch)) return { patch, binary: false, tooLarge: false }
+  const sources = sourcesOf(input)
+  const [before, after, lfsAttr] = await Promise.all([
+    sources.old ? sideInfo(input.directory, sources.old, signal) : undefined,
+    sideInfo(input.directory, sources.new, signal),
+    isLfsPath(input.directory, input.path, signal),
+  ])
+  return {
+    patch: "",
+    binary: true,
+    tooLarge: false,
+    ...(lfsAttr || before?.lfs || after?.lfs ? { lfs: true } : {}),
+    ...(before && after && before.lfs !== after.lfs ? { lfsMove: after.lfs ? ("in" as const) : ("out" as const) } : {}),
+    ...(before ? { oldSize: before.size } : {}),
+    ...(after ? { newSize: after.size } : {}),
+  }
+}
+
+const LFS_PATCH_MAX = 4096
+const LFS_LINE =
+  /^[ +-](version https:\/\/git-lfs\.github\.com\/spec\/v1|oid sha256:[0-9a-f]{64}|size \d+|ext-\d+-\S+ sha256:[0-9a-f]{64})$/
+
+// Every line in every hunk must belong to a pointer, so a text file that merely quotes one keeps its diff.
+const isLfsPatch = (patch: string) => {
+  if (patch.length > LFS_PATCH_MAX) return false
+  const start = patch.indexOf("\n@@")
+  if (start === -1) return false
+  let versions = 0
+  for (const line of patch.slice(start + 1).split("\n")) {
+    if (!line || line.startsWith("@@") || line.startsWith("\\")) continue
+    if (!LFS_LINE.test(line)) return false
+    if (line.startsWith("version", 1)) versions++
+  }
+  return versions > 0
+}
+
+type DiffSides = {
+  directory: string
+  path: string
+  oldPath?: string
+  mode: DiffMode
+  untracked: boolean
+  from?: string
+  to?: string
+}
+/** A blob spec, with the "ours" stage to fall back on while the index entry is conflicted; or a working-tree path. */
+type Source = { blob: string; conflict?: string } | { file: string }
+
+// `<rev>:./<path>` and `:./<path>` resolve the path against the working directory rather than the repository root.
+const sourcesOf = (input: DiffSides): { old?: Source; new: Source } => {
+  const { path } = input
+  const oldPath = input.oldPath ?? path
+  const index = { blob: `:./${path}`, conflict: `:2:./${path}` }
+  if (input.untracked) return { new: { file: path } }
+  switch (input.mode) {
+    case "range":
+      return { old: { blob: `${input.from}:./${oldPath}` }, new: { blob: `${input.to}:./${path}` } }
+    case "staged":
+      return { old: { blob: `HEAD:./${oldPath}` }, new: index }
+    case "all":
+      return { old: { blob: `HEAD:./${oldPath}` }, new: { file: path } }
+    default:
+      return { old: index, new: { file: path } }
+  }
+}
+
+/** A side that exists: its size and a reader for its bytes. */
+type Resolved = { size: number; read: () => Promise<Buffer | undefined> }
+
+const resolveSource = async (
+  directory: string,
+  source: Source,
+  signal?: AbortSignal,
+): Promise<Resolved | undefined> => {
+  if ("file" in source) {
+    const path = join(directory, source.file)
+    // lstat: git shows a symlink as its target path, and following it could read files outside the repository.
+    const info = await lstat(path).catch(() => undefined)
+    if (!info?.isFile()) return undefined
+    return { size: info.size, read: () => readFile(path, { signal }).catch(() => undefined) }
+  }
+  for (const spec of source.conflict ? [source.blob, source.conflict] : [source.blob]) {
+    const output = await git(directory, ["cat-file", "-s", spec], signal)
+    const size = Number(output.stdout.trim())
+    if (output.code === 0 && Number.isFinite(size))
+      return { size, read: () => gitBytes(directory, ["cat-file", "blob", spec], signal) }
+  }
+  return undefined
+}
+
+const gitBytes = (directory: string, args: string[], signal?: AbortSignal) =>
+  new Promise<Buffer | undefined>((resolve) => {
+    execFile(
+      "git",
+      ["-C", directory, ...args],
+      { timeout: TIMEOUT_MS, maxBuffer: MAX_IMAGE_BYTES + 1, signal, env: ENV, encoding: "buffer" },
+      (error, stdout) => resolve(error ? undefined : stdout),
+    )
+  })
+
+const LFS_VERSION = "version https://git-lfs.github.com/spec/v1"
+const LFS_POINTER_MAX = 1024
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+const parsePointer = (bytes: Buffer) => {
+  const text = bytes.toString("latin1")
+  if (!text.startsWith(LFS_VERSION)) return undefined
+  const oid = /^oid sha256:([0-9a-f]{64})$/m.exec(text)?.[1]
+  const size = Number(/^size (\d+)$/m.exec(text)?.[1] ?? NaN)
+  return oid && Number.isFinite(size) ? { oid, size } : undefined
+}
+
+/** A side's size, reading through a Git LFS pointer to the size of the file it stands for. */
+const sideInfo = async (directory: string, source: Source, signal?: AbortSignal) => {
+  const side = await resolveSource(directory, source, signal)
+  if (!side) return undefined
+  if (side.size > LFS_POINTER_MAX) return { size: side.size, lfs: false }
+  const bytes = await side.read()
+  const pointer = bytes && parsePointer(bytes)
+  return pointer ? { size: pointer.size, lfs: true } : { size: side.size, lfs: false }
+}
+
+const isLfsPath = async (directory: string, path: string, signal?: AbortSignal) => {
+  const output = await git(directory, ["check-attr", "filter", "--", path], signal)
+  return output.code === 0 && /: filter: lfs$/m.test(output.stdout)
+}
+
+/** Paths of `files` that Git LFS tracks. Repositories git-lfs hasn't set up skip the lookup, which runs every poll. */
+const lfsTracked = async (directory: string, files: readonly ChangedFile[]) => {
+  const tracked = new Set<string>()
+  if (files.length === 0) return tracked
+  const objects = await lfsObjects(directory)
+  if (!objects || !(await stat(dirname(objects)).catch(() => undefined))) return tracked
+  const output = await gitStdin(
+    directory,
+    ["check-attr", "-z", "--stdin", "filter"],
+    files.map((file) => file.path).join("\0") + "\0",
+  )
+  if (output.code !== 0) return tracked
+  // "-z" output: path, attribute, value, each NUL-terminated.
+  const parts = output.stdout.split("\0")
+  for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === "lfs") tracked.add(parts[i])
+  return tracked
+}
+
+const lfsObjectDirs = new Map<string, Promise<string | undefined>>()
+const lfsObjects = (directory: string) => {
+  let dir = lfsObjectDirs.get(directory)
+  if (!dir) {
+    dir = Promise.all([
+      git(directory, ["rev-parse", "--git-common-dir"]),
+      git(directory, ["config", "--get", "lfs.storage"]),
+    ]).then(([common, storage]) => {
+      if (common.code !== 0) return undefined
+      const gitDir = resolve(directory, common.stdout.trim())
+      // git-lfs reads a relative lfs.storage against the git directory.
+      const custom = storage.code === 0 ? storage.stdout.trim() : ""
+      return join(custom ? resolve(gitDir, custom) : join(gitDir, "lfs"), "objects")
+    })
+    lfsObjectDirs.set(directory, dir)
+  }
+  return dir
+}
+
+const imageSide = async (directory: string, source: Source, signal?: AbortSignal): Promise<ImageSide | undefined> => {
+  const side = await resolveSource(directory, source, signal)
+  if (!side) return undefined
+  if (side.size > MAX_IMAGE_BYTES) return { size: side.size, reason: "tooLarge" }
+  const bytes = await side.read()
+  if (!bytes) return undefined
+  const pointer = side.size <= LFS_POINTER_MAX ? parsePointer(bytes) : undefined
+  if (!pointer) return { size: bytes.length, data: bytes.toString("base64") }
+  // Only the local LFS cache is read, so previewing never downloads.
+  if (pointer.size > MAX_IMAGE_BYTES) return { size: pointer.size, lfs: true, reason: "tooLarge" }
+  const objects = await lfsObjects(directory)
+  const object =
+    objects &&
+    (await readFile(join(objects, pointer.oid.slice(0, 2), pointer.oid.slice(2, 4), pointer.oid), { signal }).catch(
+      () => undefined,
+    ))
+  return object
+    ? { size: pointer.size, lfs: true, data: object.toString("base64") }
+    : { size: pointer.size, lfs: true, reason: "lfsMissing" }
+}
+
+/** Both sides of an image file for a preview; sides over the size limit or not downloaded from LFS come without data. */
+export async function fileImage(input: DiffSides, signal?: AbortSignal): Promise<FileImage> {
+  if (!checkPaths([input.path, ...(input.oldPath ? [input.oldPath] : [])])) throw new Error("Invalid path")
+  if (!imageMime(input.path)) throw new Error("Not an image")
+  if (input.mode === "range" && !(input.from && input.to && REVISION.test(input.from) && REVISION.test(input.to)))
+    throw new Error("Invalid revision")
+  const sources = sourcesOf(input)
+  const [before, after] = await Promise.all([
+    sources.old ? imageSide(input.directory, sources.old, signal) : undefined,
+    imageSide(input.directory, sources.new, signal),
+  ])
+  return { ...(before ? { old: before } : {}), ...(after ? { new: after } : {}) }
 }
 
 const batched = async (directory: string, paths: string[], build: (batch: string[]) => string[]) => {

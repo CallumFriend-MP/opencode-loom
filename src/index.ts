@@ -31,6 +31,7 @@ import {
   commitChanges,
   commitPromptContext,
   fileDiff,
+  fileImage,
   listChanges,
   rangeFiles,
   revert,
@@ -370,6 +371,20 @@ export default Plugin.define({
         }
         if (!isAbsolute(value.directory)) throw new Error("Not an absolute path.")
         return fileDiff(value, context.signal)
+      },
+
+      gitFileImage: (input, context) => {
+        const value = input as {
+          directory: string
+          path: string
+          oldPath?: string
+          mode: DiffMode
+          untracked: boolean
+          from?: string
+          to?: string
+        }
+        if (!isAbsolute(value.directory)) throw new Error("Not an absolute path.")
+        return fileImage(value, context.signal)
       },
 
       gitStage: (input) => {

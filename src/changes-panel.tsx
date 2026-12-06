@@ -1,4 +1,17 @@
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+  untrack,
+  type JSX,
+} from "solid-js"
 import { createStore, reconcile, unwrap } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
@@ -18,6 +31,8 @@ import {
   splitRowsOf,
 } from "./diff"
 import { highlightDiffSlice, languageOf, plainBlendedLine, plainDiffLine } from "./highlight"
+import { imageMime, isRasterImagePath, isSvgPath } from "./image-types"
+import { isMacPlatform, KeyHint, keysLabel, submitKeys } from "./key-hint"
 import type { PromptKey, PromptVars } from "./prompts"
 import type {
   BranchCommits,
@@ -25,14 +40,21 @@ import type {
   ChangedFile,
   Changes,
   CommitResult,
-  DiffMode,
+  DiffMode as GitDiffMode,
   DraftCommitResult,
   FileDiff,
+  FileImage,
   GitResult,
+  ImageSide,
   Loom,
 } from "./rpc"
 
 type Rpc = RpcClient<typeof Loom>
+/** "turn" shows the files the session's newest agent turn changed, from the agent's own snapshots rather than git. */
+type DiffMode = GitDiffMode | "turn"
+export type ImageMode = "side" | "swipe" | "onion"
+/** A file the newest agent turn changed, with its whole patch. */
+export type TurnFile = { path: string; status: "A" | "D" | "M"; added: number; deleted: number; patch: string }
 
 const POLL_MS = 5_000
 const POLL_BACKOFF = 4
@@ -69,11 +91,25 @@ const HIGHLIGHT_CACHE_MAX = 40
 const DIFF_CACHE_MAX = 80
 const DIR_CACHE_MAX = 30
 const MAX_CONCURRENT_DIFFS = 4
+const MAX_CONCURRENT_IMAGES = 2
 const SCROLL_HL_DEBOUNCE_MS = 40
 const FILE_HEAD_HEIGHT = 34
 // Approximate body heights for file sections that haven't been on screen yet.
 const GATE_HEIGHT = 60
 const EMPTY_BODY_HEIGHT = 50
+// Image previews take a fixed height, so a section's estimate holds before and after the images decode.
+const IMAGE_BODY_HEIGHT = 286
+// Base64 characters kept across sections, so scrolling back to an image doesn't fetch it again.
+const IMAGE_CACHE_CHARS = 64 * 1024 * 1024
+// Images no bigger than this on either side scale up to fit their frame.
+const SMALL_IMAGE_PX = 64
+type ImageSideKey = "old" | "new"
+const IMAGE_SIDES: readonly ImageSideKey[] = ["old", "new"]
+const IMAGE_MODES = [
+  { mode: "side", label: "changes.imageSide" },
+  { mode: "swipe", label: "changes.imageSwipe" },
+  { mode: "onion", label: "changes.imageOnion" },
+] as const
 const BODY_PADDING = 14
 const SECTION_OVERSCAN_PX = 1200
 const MINIMAP_REDRAW_MS = 150
@@ -113,6 +149,43 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 const changesCache = new Map<string, Changes>()
 const commitsCache = new Map<string, BranchCommits>()
 const diffCache = new Map<string, FileDiff>()
+const sameDiff = (a: FileDiff, b: FileDiff) =>
+  a.patch === b.patch &&
+  a.binary === b.binary &&
+  a.tooLarge === b.tooLarge &&
+  a.oldSize === b.oldSize &&
+  a.newSize === b.newSize &&
+  a.lfs === b.lfs
+
+const imageCache = new Map<string, FileImage>()
+let imageCacheChars = 0
+const imageChars = (image: FileImage) => (image.old?.data?.length ?? 0) + (image.new?.data?.length ?? 0)
+const putImage = (key: string, image: FileImage) => {
+  const previous = imageCache.get(key)
+  if (previous) {
+    imageCacheChars -= imageChars(previous)
+    imageCache.delete(key)
+  }
+  imageCache.set(key, image)
+  imageCacheChars += imageChars(image)
+  for (const [oldest, value] of imageCache) {
+    if (imageCacheChars <= IMAGE_CACHE_CHARS || oldest === key) break
+    imageCache.delete(oldest)
+    imageCacheChars -= imageChars(value)
+  }
+}
+
+const formatBytes = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ["KB", "MB", "GB"]
+  let value = bytes / 1024
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
+}
 const commitDrafts = new Map<string, string>()
 
 const putLru = <V,>(map: Map<string, V>, key: string, value: V, max: number) => {
@@ -148,31 +221,35 @@ const dropDiffCache = (directory: string, paths: readonly string[]) => {
   }
 }
 
-type DiffTask = { run: () => Promise<void> }
-const diffQueue: DiffTask[] = []
-let activeDiffs = 0
-
-const pumpDiffQueue = () => {
-  while (activeDiffs < MAX_CONCURRENT_DIFFS && diffQueue.length > 0) {
-    // Pop LIFO so the file the user just scrolled to or clicked loads ahead of skipped files.
-    const task = diffQueue.pop()!
-    activeDiffs++
-    void task.run().finally(() => {
-      activeDiffs--
-      pumpDiffQueue()
-    })
+/** Runs at most `limit` fetches at once; scheduling returns a function that drops the fetch if it hasn't started. */
+const fetchQueue = (limit: number) => {
+  type Task = { run: () => Promise<void> }
+  const queue: Task[] = []
+  let active = 0
+  const pump = () => {
+    while (active < limit && queue.length > 0) {
+      // Pop LIFO so the file the user just scrolled to or clicked loads ahead of skipped files.
+      const task = queue.pop()!
+      active++
+      void task.run().finally(() => {
+        active--
+        pump()
+      })
+    }
+  }
+  return (run: () => Promise<void>) => {
+    const task: Task = { run }
+    queue.push(task)
+    pump()
+    return () => {
+      const index = queue.indexOf(task)
+      if (index !== -1) queue.splice(index, 1)
+    }
   }
 }
-
-const scheduleDiffFetch = (run: () => Promise<void>) => {
-  const task: DiffTask = { run }
-  diffQueue.push(task)
-  pumpDiffQueue()
-  return () => {
-    const index = diffQueue.indexOf(task)
-    if (index !== -1) diffQueue.splice(index, 1)
-  }
-}
+const scheduleDiffFetch = fetchQueue(MAX_CONCURRENT_DIFFS)
+// Image responses run to megabytes, so they get their own narrower queue instead of holding up text diffs.
+const scheduleImageFetch = fetchQueue(MAX_CONCURRENT_IMAGES)
 
 type HunkMeta = { id: number; from: number; to: number }
 type MinimapMark = { ratio: number; kind: "a" | "d" | "b" | "m" }
@@ -577,30 +654,27 @@ const stageStateOf = (files: readonly ChangedFile[]): StageState => {
   return touched > 0 ? "partial" : "none"
 }
 
-// Files in a commit range carry their change in the staged fields, so "range" reads like "staged".
+// Files in a commit range or an agent turn carry their change in the staged fields, so those modes read like "staged".
+const stagedLike = (mode: DiffMode) => mode === "staged" || mode === "range" || mode === "turn"
 const inMode = (file: ChangedFile, mode: DiffMode) =>
-  mode === "unstaged" ? !!file.unstaged : mode === "staged" || mode === "range" ? !!file.staged : true
+  mode === "unstaged" ? !!file.unstaged : stagedLike(mode) ? !!file.staged : true
 
 const countsIn = (file: ChangedFile, mode: DiffMode) =>
   mode === "unstaged"
     ? { added: file.unstagedAdded, deleted: file.unstagedDeleted }
-    : mode === "staged" || mode === "range"
+    : stagedLike(mode)
       ? { added: file.stagedAdded, deleted: file.stagedDeleted }
       : { added: file.stagedAdded + file.unstagedAdded, deleted: file.stagedDeleted + file.unstagedDeleted }
 
 const statusOf = (file: ChangedFile, mode: DiffMode) => {
-  const letter =
-    mode === "staged" || mode === "range"
-      ? file.staged
-      : mode === "unstaged"
-        ? file.unstaged
-        : (file.unstaged ?? file.staged)
+  const letter = stagedLike(mode) ? file.staged : mode === "unstaged" ? file.unstaged : (file.unstaged ?? file.staged)
   return letter === "?" ? "A" : (letter ?? "M")
 }
 
-// Deleted files and lockfiles rarely need line-by-line review, so they start as a one-line summary.
+// Deleted files and lockfiles rarely need line-by-line review, so they start as a one-line summary. Deleted binary
+// files and images skip it: their body is already one line or one image.
 const minimizedOf = (file: ChangedFile, mode: DiffMode): "deleted" | "lockfile" | undefined => {
-  if (statusOf(file, mode) === "D") return "deleted"
+  if (statusOf(file, mode) === "D") return file.binary || isRasterImagePath(file.path) ? undefined : "deleted"
   if (LOCKFILES.has(basename(file.path).toLowerCase())) return "lockfile"
   return undefined
 }
@@ -648,6 +722,8 @@ function Checkbox(props: {
   )
 }
 
+export type CommitPlace = "list" | "dock"
+
 export type ChangesPanelDeps = {
   rpc: () => Rpc | undefined
   switchBranch: (directory: string) => void
@@ -680,17 +756,30 @@ export type ChangesPanelDeps = {
     setIgnoreWhitespace: (ignore: boolean) => void
     contextLines: () => number
     setContextLines: (lines: number) => void
-    commitOpen: () => boolean
-    setCommitOpen: (open: boolean) => void
+    /** How modified images are compared. */
+    imageMode: () => ImageMode
+    setImageMode: (mode: ImageMode) => void
+    /** Whether the commit box is expanded; the file list and the dock under the diffs each keep their own. */
+    commitOpen: (place: CommitPlace) => boolean
+    setCommitOpen: (place: CommitPlace, open: boolean) => void
   }
   /** An agent prompt: the user's version from settings, else the default. */
   prompt: (key: PromptKey, vars?: PromptVars) => string
   /** The user's commit-message guidance for Draft, or undefined to use the built-in one. */
   commitInstructions: () => string | undefined
-  /** Which changes each session's panel shows, saved across reloads. `commit` is "all" or a commit id. */
+  /**
+   * Which changes each session's panel shows, saved across reloads. `commit` is "all" or a commit id; `turn` shows
+   * the newest agent turn's files.
+   */
   view?: {
-    get: (sessionID: string) => { mode: WorkMode; commit?: CommitView } | undefined
-    set: (sessionID: string, view: { mode: WorkMode; commit?: CommitView }) => void
+    get: (sessionID: string) => { mode: WorkMode; commit?: CommitView; turn?: boolean } | undefined
+    set: (sessionID: string, view: { mode: WorkMode; commit?: CommitView; turn?: boolean }) => void
+  }
+  /** The files the session's newest agent turn changed; undefined when the server can't tell. */
+  lastTurn?: {
+    load: (sessionID: string) => Promise<TurnFile[]>
+    /** Calls `changed` whenever the session's agent may have changed files; returns the unsubscribe. */
+    watch: (sessionID: string, changed: () => void) => () => void
   }
   /** Whether the session shows its side panels expanded, restored when this panel is shown again. */
   expanded?: {
@@ -763,12 +852,18 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [workMode, setWorkMode] = createSignal<WorkMode>(savedView?.mode ?? "unstaged")
     // A saved commit view is checked against the branch's commits once they load (see loadCommits).
     const [commitView, setCommitView] = createSignal<CommitView | undefined>(savedView?.commit)
+    const [turnView, setTurnView] = createSignal(!!deps.lastTurn && !savedView?.commit && !!savedView?.turn)
     createEffect(
-      on([workMode, commitView], ([mode, commit]) => deps.view?.set(props.sessionID, { mode, commit }), {
-        defer: true,
-      }),
+      on(
+        [workMode, commitView, turnView],
+        ([mode, commit, turn]) => deps.view?.set(props.sessionID, { mode, commit, turn }),
+        { defer: true },
+      ),
     )
-    const mode = (): DiffMode => (commitView() ? "range" : workMode())
+    createEffect(on(commitView, (view) => view && setTurnView(false), { defer: true }))
+    const mode = (): DiffMode => (turnView() ? "turn" : commitView() ? "range" : workMode())
+    // Commit views and the agent turn show changes that can't be staged, discarded or committed from here.
+    const readOnly = () => turnView() || !!commitView()
     const [commits, setCommits] = createSignal<BranchCommits>()
     const [rangeFiles, setRangeFiles] = createStore<{ key?: string; files: ChangedFile[]; total: number }>({
       files: [],
@@ -812,8 +907,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (!commentOpen()) setDraft("text", "")
     })
     const gapStates = new Map<string, GapState>()
-    const stopDrag = () => {
+    let pendingClear: { anchor: number; index: number } | undefined
+    const stopDrag = (event: PointerEvent) => {
       setDraggingPath(undefined)
+      if (!pendingClear) return
+      pendingClear = undefined
+      if (event.type === "pointerup") setLineSelection(undefined)
     }
     window.addEventListener("pointerup", stopDrag)
     window.addEventListener("pointercancel", stopDrag)
@@ -858,17 +957,30 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         return
       }
       const anchor = fromIndex ?? index
-      if (!shift && current && current.anchor === anchor && current.focus === index) {
-        setLineSelection(undefined)
-        return
-      }
       setDraggingPath(path)
+      if (current) {
+        const from = Math.min(current.anchor, current.focus)
+        const to = Math.max(current.anchor, current.focus)
+        // A press inside the selection clears it on release, unless the pointer drags off to start a new range.
+        if (from <= anchor && index <= to) {
+          pendingClear = { anchor, index }
+          return
+        }
+      }
       setLineSelection({ path, anchor, focus: index, lines: all })
     }
     const extendLineSelect = (path: string, index: number, all: readonly DiffLine[]) => {
       if (draggingPath() !== path) return
       const current = selectionFor(path)
-      if (!current || current.focus === index) return
+      if (!current) return
+      if (pendingClear) {
+        if (pendingClear.index === index) return
+        const anchor = pendingClear.anchor
+        pendingClear = undefined
+        setLineSelection({ path, anchor, focus: index, lines: all })
+        return
+      }
+      if (current.focus === index) return
       setLineSelection({ ...current, focus: index, lines: all })
     }
     const clearLineSelection = (path?: string) => {
@@ -882,6 +994,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       void props.directory
       void workMode()
       void commitView()
+      void turnView()
       setLineSelection(undefined)
       setCommentOpen(false)
     })
@@ -903,9 +1016,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return untrack(() => changes.files.filter((file) => !!file.staged).length)
     })
     const canCommit = () => stagedCount() > 0 && commitMsg().trim().length > 0 && !committing() && !busy()
-    const isMac = ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
-    const modEnter = isMac ? "⌘↵" : "Ctrl+Enter"
-    const modShiftEnter = isMac ? "⌘⇧↵" : "Ctrl+Shift+Enter"
+    const isMac = isMacPlatform(ctx.desktop?.os)
+    const enterKeys = submitKeys(isMac)
+    const shiftEnterKeys = submitKeys(isMac, true)
+    const modEnter = keysLabel(enterKeys, isMac)
+    const modShiftEnter = keysLabel(shiftEnterKeys, isMac)
     const commitDisabledReason = () => {
       if (stagedCount() === 0) return ctx.t("changes.commit.needStage")
       if (!commitMsg().trim()) return ctx.t("changes.commit.needMessage")
@@ -1094,6 +1209,46 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         })
         .catch((cause: unknown) => !cancelled && setError(cause instanceof Error ? cause.message : String(cause)))
     })
+    const [turnFiles, setTurnFiles] = createStore<{ loaded: boolean; files: ChangedFile[] }>({
+      loaded: false,
+      files: [],
+    })
+    const [turnPatches, setTurnPatches] = createSignal<Record<string, string>>({})
+    let turnGeneration = 0
+    const loadTurn = async () => {
+      const source = deps.lastTurn
+      if (!source) return
+      const current = ++turnGeneration
+      try {
+        const list = await source.load(props.sessionID)
+        if (current !== turnGeneration) return
+        const files: ChangedFile[] = list.map((file) => ({
+          path: file.path,
+          staged: file.status,
+          stagedAdded: file.added,
+          stagedDeleted: file.deleted,
+          unstagedAdded: 0,
+          unstagedDeleted: 0,
+          binary: false,
+        }))
+        batch(() => {
+          setTurnPatches(Object.fromEntries(list.map((file) => [file.path, file.patch])))
+          setTurnFiles("files", reconcile(files, { key: "path" }))
+          setTurnFiles("loaded", true)
+          bumpFiles()
+        })
+        if (turnView()) setError(undefined)
+      } catch (cause) {
+        if (current === turnGeneration && turnView()) setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+    createEffect(() => {
+      const source = deps.lastTurn
+      if (!turnView() || !source) return
+      const sessionID = props.sessionID
+      void untrack(loadTurn)
+      onCleanup(source.watch(sessionID, () => void loadTurn()))
+    })
     const rangeLoaded = () => {
       const target = range()
       return !!target && rangeFiles.key === `${props.directory}\n${target.from}\n${target.to}`
@@ -1122,6 +1277,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       setMinimapVer((v) => v + 1)
       gapStates.clear()
       setForcedFiles(reconcile({}))
+      setSvgPreviews(reconcile({}))
       savedScrollTop = 0
       // A refresh still running for the previous folder would only delay this one; its result is discarded anyway.
       void startLoad()
@@ -1159,9 +1315,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const hasFilter = () => !filters.deleted || !filters.tests || !filters.generated
     const resetFilters = () => setFilters({ deleted: true, tests: true, generated: true })
 
-    const files = () => (commitView() ? rangeFiles.files : changes.files)
+    const files = () => (turnView() ? turnFiles.files : commitView() ? rangeFiles.files : changes.files)
     // Changed files past the server's listing limit, which the panel can't show.
     const unlisted = () => {
+      if (turnView()) return 0
       const source = commitView() ? rangeFiles : changes
       return Math.max(0, source.total - source.files.length)
     }
@@ -1451,6 +1608,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       })
     }
     const [forcedFiles, setForcedFiles] = createStore<Record<string, boolean>>({})
+    const [svgPreviews, setSvgPreviews] = createStore<Record<string, boolean>>({})
     const estimateHeight = (
       file: ChangedFile,
       index: number,
@@ -1459,6 +1617,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const head = FILE_HEAD_HEIGHT + 1 + (index === 0 ? 0 : 1)
       if (state.collapsed) return head
       if (!state.forced && (minimizedOf(file, state.mode) || isLargeDiff(file, state.mode))) return head + GATE_HEIGHT
+      if (state.mode !== "turn" && isRasterImagePath(file.path)) return head + IMAGE_BODY_HEIGHT
       const { added, deleted } = countsIn(file, state.mode)
       const changed = added + deleted
       if (changed === 0) return head + EMPTY_BODY_HEIGHT
@@ -1494,7 +1653,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             context,
           })
           const { added, deleted } = countsIn(file, currentMode)
-          tints[i] = !added && !deleted ? 0 : added >= deleted ? MINIMAP_CODES.addedFile : MINIMAP_CODES.deletedFile
+          if (file.binary || isRasterImagePath(file.path)) {
+            // Line counts say nothing about a binary change (an LFS pointer always counts a couple), so go by status.
+            const status = statusOf(file, currentMode)
+            tints[i] = status === "A" ? MINIMAP_CODES.a : status === "D" ? MINIMAP_CODES.d : MINIMAP_CODES.b
+          } else
+            tints[i] = !added && !deleted ? 0 : added >= deleted ? MINIMAP_CODES.addedFile : MINIMAP_CODES.deletedFile
         }
         return { files, estimates, collapsed, tints }
       })
@@ -1844,6 +2008,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const working = changes.files.find((item) => item.path === req.path)
       if (working) {
         if (commitView()) setCommitView(undefined)
+        setTurnView(false)
         if (!inMode(working, workMode())) setWorkMode("all")
         lastRevealSeq = req.seq
         setQuery("")
@@ -1879,7 +2044,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     const toggle = (group: readonly ChangedFile[]) => {
       const rpc = deps.rpc()
-      if (!rpc || group.length === 0 || commitView()) return
+      if (!rpc || group.length === 0 || readOnly()) return
       const paths = group.map((file) => file.path)
       dropDiffCache(props.directory, paths)
       void run(() =>
@@ -1891,7 +2056,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     // Discarding only touches unstaged changes, so it's offered in the views that show them.
     const canRevert = (group: readonly ChangedFile[]) =>
-      !commitView() && workMode() !== "staged" && group.some((file) => file.unstaged)
+      !readOnly() && workMode() !== "staged" && group.some((file) => file.unstaged)
 
     const revert = async (group: readonly ChangedFile[]) => {
       const rpc = deps.rpc()
@@ -1937,8 +2102,18 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     }
 
     const [menuOpen, setMenuOpen] = createSignal(false)
+    // Opening the menu loads the agent turn's totals so its row shows them before it is picked.
+    createEffect(() => {
+      if (menuOpen() && !turnView()) void untrack(loadTurn)
+    })
     const [commitsOpen, setCommitsOpen] = createSignal(false)
     const [moreOpen, setMoreOpen] = createSignal(false)
+    const [explainMenu, setExplainMenu] = createSignal<string>()
+    const [fileAsk, setFileAsk] = createSignal<string>()
+    const [fileAskText, setFileAskText] = createSignal("")
+    createEffect(() => {
+      if (!fileAsk()) setFileAskText("")
+    })
     const [filesOpen, setFilesOpen] = createSignal(false)
     const [filesQuery, setFilesQuery] = createSignal("")
     const [hideViewed, setHideViewed] = createSignal(false)
@@ -2021,9 +2196,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         setFilterOpen(false)
         setMoreOpen(false)
         setFilesOpen(false)
+        setExplainMenu(undefined)
         return
       }
       if (!event.target.closest(".wcp-mode")) setMenuOpen(false)
+      if (!event.target.closest(".wcp-explain-wrap")) setExplainMenu(undefined)
       if (!event.target.closest(".wcp-filter")) setFilterOpen(false)
       if (!event.target.closest(".wcp-more")) setMoreOpen(false)
       if (!event.target.closest(".wcp-files-menu-slot")) setFilesOpen(false)
@@ -2065,6 +2242,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         setFilterOpen(false)
         setMoreOpen(false)
         setFilesOpen(false)
+        if (explainMenu()) {
+          setExplainMenu(undefined)
+          return
+        }
+        if (fileAsk()) {
+          setFileAsk(undefined)
+          return
+        }
         if (commentOpen()) {
           setCommentOpen(false)
           return
@@ -2115,7 +2300,24 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const view = commitView()
       return view && view !== "all" ? commitOf(view) : undefined
     }
+    const turnTotals = createMemo(() => {
+      void filesVersion()
+      return untrack(() =>
+        turnFiles.files.reduce(
+          (sum, file) => ({ added: sum.added + file.stagedAdded, deleted: sum.deleted + file.stagedDeleted }),
+          { added: 0, deleted: 0 },
+        ),
+      )
+    })
+    const TurnLabel = () => (
+      <Label icon="brain" name={ctx.t("changes.mode.turn")} added={turnTotals().added} deleted={turnTotals().deleted} />
+    )
     const CurrentLabel = () => (
+      <Show when={!turnView()} fallback={<TurnLabel />}>
+        <CurrentGitLabel />
+      </Show>
+    )
+    const CurrentGitLabel = () => (
       <Show when={commitView()} fallback={<ModeLabel value={workMode()} />}>
         <Label
           icon={deps.icons.commit}
@@ -2138,7 +2340,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return months < 12 ? `${months}mo` : `${Math.round(months / 12)}y`
     }
     const currentName = () =>
-      commitView() ? (viewedCommit()?.subject ?? ctx.t("changes.allCommits")) : ctx.t(`changes.mode.${workMode()}`)
+      turnView()
+        ? ctx.t("changes.mode.turn")
+        : commitView()
+          ? (viewedCommit()?.subject ?? ctx.t("changes.allCommits"))
+          : ctx.t(`changes.mode.${workMode()}`)
     const pickCommit = (view: CommitView) => {
       setCommitView(view)
       setMenuOpen(false)
@@ -2178,6 +2384,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const composer = () => ctx.screen.current()?.composer
     const canExplain = () => !!composer()?.delivery() && !!composer()?.quotable()
     const explainScope = (file: ChangedFile) => {
+      if (turnView()) return `Last agent turn's changes · ${file.path}`
       const currentRange = range()
       if (currentRange) {
         const commit = viewedCommit()
@@ -2210,11 +2417,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         },
       }
     }
-    const sendSelection = (file: ChangedFile, comment: string, send: boolean) => {
+    const sendSelection = (file: ChangedFile, comment: string, send: boolean, wholeFile = false) => {
       const target = composer()
       if (!target) return
       collapse()
-      const sel = selectionFor(file.path)
+      const sel = wholeFile ? undefined : selectionFor(file.path)
       const commentID = `${ctx.id}:comment-${Date.now()}`
       if (sel) {
         const quoted = quoteSelection(file, sel)
@@ -2278,6 +2485,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const explain = (file: ChangedFile) => {
       const sel = selectionFor(file.path)
       sendSelection(file, deps.prompt(sel ? "changes.explainLinesPrompt" : "changes.explainPrompt"), true)
+    }
+    const explainFile = (file: ChangedFile) => sendSelection(file, deps.prompt("changes.explainPrompt"), true, true)
+    const askAboutFile = (file: ChangedFile) => {
+      const question = fileAskText().trim()
+      if (!question) return
+      setFileAsk(undefined)
+      sendSelection(file, question, true, true)
     }
 
     const applyPartialPatch = async (
@@ -2404,7 +2618,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         >
           <Guides depth={rowProps.depth} />
           <ui.Icon name={folded[dir.path] ? "chevron-right" : "chevron-down"} size="small" class="wcp-chevron" />
-          <Show when={!commitView()}>
+          <Show when={!readOnly()}>
             <Checkbox state={stageStateOf(group())} label={dir.path} onToggle={() => toggle(group())} />
           </Show>
           <span class="wcp-name">{dir.name}</span>
@@ -2443,7 +2657,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           onClick={() => reveal(file.path)}
         >
           <Guides depth={rowProps.depth} />
-          <Show when={!commitView()}>
+          <Show when={!readOnly()}>
             <Checkbox state={stageStateOf([file])} label={file.path} onToggle={() => toggle([file])} />
           </Show>
           <ViewedBox path={file.path} />
@@ -2461,7 +2675,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             </Show>
             <span class="wcp-status" data-status={statusOf(file, mode())} />
           </span>
-          <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
+          <Show when={file.unstaged && workMode() !== "staged" && !readOnly()}>
             <span class="wcp-row-revert" onClick={(event) => event.stopPropagation()}>
               <ui.Tooltip value={ctx.t("changes.revert")}>
                 <ui.IconButton
@@ -2696,7 +2910,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                             onPointerMove={() => setHighlight(item.index)}
                             onClick={() => jump(file.path)}
                           >
-                            <Show when={!commitView()}>
+                            <Show when={!readOnly()}>
                               <Checkbox
                                 state={stageStateOf([file])}
                                 label={file.path}
@@ -2725,25 +2939,25 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     }
 
     // One commit box, shown in the file list or, when that is hidden, docked under the diffs at full width.
-    const CommitBox = () => (
+    const CommitBox = (boxProps: { place: CommitPlace }) => (
       <Show
-        when={deps.prefs.commitOpen()}
+        when={deps.prefs.commitOpen(boxProps.place)}
         fallback={
           <button
             type="button"
             class="wcp-commit-collapsed"
             aria-label={ctx.t("changes.commit.expand")}
-            onClick={() => deps.prefs.setCommitOpen(true)}
+            onClick={() => deps.prefs.setCommitOpen(boxProps.place, true)}
           >
-            <span class="wcp-commit-status" data-ready={stagedCount() > 0 ? "" : undefined}>
-              {stagedCount() > 0
-                ? ctx.plural("changes.commit.staged", stagedCount())
-                : ctx.t("changes.commit.noneStaged")}
-            </span>
             <span class="wcp-commit-expand">
               <span>{ctx.t("changes.commit.commit")}</span>
               <ui.Icon name="chevron-down" size="small" class="wcp-flip" />
             </span>
+            <Show when={stagedCount() > 0}>
+              <span class="wcp-commit-status" data-ready="">
+                {ctx.plural("changes.commit.staged", stagedCount())}
+              </span>
+            </Show>
           </button>
         }
       >
@@ -2754,25 +2968,15 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 type="button"
                 class="wcp-commit-toggle"
                 aria-label={ctx.t("changes.commit.collapse")}
-                onClick={() => deps.prefs.setCommitOpen(false)}
+                onClick={() => deps.prefs.setCommitOpen(boxProps.place, false)}
               >
                 <ui.Icon name="chevron-down" size="small" />
               </button>
             </ui.Tooltip>
-            <span class="wcp-commit-status" data-ready={stagedCount() > 0 ? "" : undefined}>
-              {stagedCount() > 0
-                ? ctx.plural("changes.commit.staged", stagedCount())
-                : ctx.t("changes.commit.noneStaged")}
-            </span>
-            <Show when={stagedCount() === 0 && changes.files.length > 0}>
-              <button
-                type="button"
-                class="wcp-commit-link"
-                disabled={busy() || !!committing()}
-                onClick={() => toggle(changes.files)}
-              >
-                {ctx.t("changes.commit.stageAll")}
-              </button>
+            <Show when={stagedCount() > 0}>
+              <span class="wcp-commit-status" data-ready="">
+                {ctx.plural("changes.commit.staged", stagedCount())}
+              </span>
             </Show>
             <ui.Tooltip value={ctx.t("changes.commit.draftHint")}>
               <button
@@ -2793,6 +2997,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 <span>{ctx.t(drafting() ? "changes.commit.drafting" : "changes.commit.draft")}</span>
               </button>
             </ui.Tooltip>
+            <Show when={stagedCount() === 0 && changes.files.length > 0}>
+              <button
+                type="button"
+                class="wcp-commit-link"
+                disabled={busy() || !!committing()}
+                onClick={() => toggle(changes.files)}
+              >
+                {ctx.t("changes.commit.stageAll")}
+              </button>
+            </Show>
           </div>
           <textarea
             ref={commitInputRef}
@@ -2819,7 +3033,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   aria-busy={committing() === "commit"}
                   onClick={() => void submitCommit(false)}
                 >
-                  {ctx.t(committing() === "commit" ? "changes.commit.committing" : "changes.commit.commit")}
+                  <span class="wcp-commit-label">
+                    {ctx.t(committing() === "commit" ? "changes.commit.committing" : "changes.commit.commit")}
+                  </span>
+                  <KeyHint keys={enterKeys} mac={isMac} class="wcp-commit-hint" />
                 </button>
               </span>
             </ui.Tooltip>
@@ -2832,7 +3049,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   aria-busy={committing() === "push"}
                   onClick={() => void submitCommit(true)}
                 >
-                  {ctx.t(committing() === "push" ? "changes.commit.pushing" : "changes.commit.commitAndPush")}
+                  <span class="wcp-commit-label">
+                    {ctx.t(committing() === "push" ? "changes.commit.pushing" : "changes.commit.commitAndPush")}
+                  </span>
+                  <KeyHint keys={shiftEnterKeys} mac={isMac} class="wcp-commit-hint" />
                 </button>
               </span>
             </ui.Tooltip>
@@ -2874,23 +3094,45 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     <button
                       type="button"
                       role="menuitemradio"
-                      aria-checked={!commitView() && workMode() === value}
+                      aria-checked={!readOnly() && workMode() === value}
                       class="wcp-mode-option"
                       onPointerEnter={() => setCommitsOpen(false)}
                       onClick={() => {
                         setWorkMode(value)
                         setCommitView(undefined)
+                        setTurnView(false)
                         setMenuOpen(false)
                       }}
                     >
                       <ModeLabel value={value} />
                       <span class="wcp-spacer" />
-                      <Show when={!commitView() && workMode() === value}>
+                      <Show when={!readOnly() && workMode() === value}>
                         <ui.Icon name="check-small" size="small" />
                       </Show>
                     </button>
                   )}
                 </For>
+                <Show when={deps.lastTurn}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={turnView()}
+                    class="wcp-mode-option"
+                    title={ctx.t("changes.mode.turnHint")}
+                    onPointerEnter={() => setCommitsOpen(false)}
+                    onClick={() => {
+                      setCommitView(undefined)
+                      setTurnView(true)
+                      setMenuOpen(false)
+                    }}
+                  >
+                    <TurnLabel />
+                    <span class="wcp-spacer" />
+                    <Show when={turnView()}>
+                      <ui.Icon name="check-small" size="small" />
+                    </Show>
+                  </button>
+                </Show>
                 <div class="wcp-commits-item">
                   <button
                     type="button"
@@ -3288,7 +3530,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   <ui.Icon name="copy" size="small" class="wcp-more-icon" />
                   <span class="wcp-more-label">{ctx.t("changes.copyFiles")}</span>
                 </button>
-                <Show when={!commitView() && workMode() !== "staged"}>
+                <Show when={!readOnly() && workMode() !== "staged"}>
                   <div class="wcp-more-sep" role="separator" />
                   <button
                     type="button"
@@ -3310,7 +3552,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           <FilesControl />
         </div>
         <Show
-          when={commitView() ? rangeLoaded() : changes.loaded}
+          when={turnView() ? turnFiles.loaded : commitView() ? rangeLoaded() : changes.loaded}
           fallback={
             <div class="wcp-empty wcp-empty-state">
               <Show when={!error()} fallback={error()}>
@@ -3324,7 +3566,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         >
           <Show
             when={files().length > 0}
-            fallback={<div class="wcp-empty wcp-empty-state">{ctx.t("changes.none")}</div>}
+            fallback={
+              <div class="wcp-empty wcp-empty-state">{ctx.t(turnView() ? "changes.turnNone" : "changes.none")}</div>
+            }
           >
             <Show when={unlisted() > 0}>
               <div class="wcp-unlisted" role="status">
@@ -3339,7 +3583,16 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             </Show>
             <div class="wcp-body">
               <div class="wcp-diff-wrap">
-                <section class="wcp-diff" ref={setScroller}>
+                <section
+                  class="wcp-diff"
+                  ref={setScroller}
+                  onPointerDown={(event) => {
+                    const target = event.target
+                    if (event.button !== 0 || !(target instanceof Element)) return
+                    if (!event.currentTarget.contains(target) || target.closest(".wcp-lines")) return
+                    clearLineSelection()
+                  }}
+                >
                   <Show
                     when={listed().length > 0}
                     fallback={
@@ -3387,7 +3640,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 size="small"
                                 class="wcp-chevron"
                               />
-                              <Show when={!commitView()}>
+                              <Show when={!readOnly()}>
                                 <Checkbox
                                   state={stageStateOf([file])}
                                   label={file.path}
@@ -3440,6 +3693,25 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                   </span>
                                 )}
                               </Show>
+                              <Show when={mode() !== "turn" && isSvgPath(file.path)}>
+                                <span class="wcp-svg-toggle" onClick={(event) => event.stopPropagation()}>
+                                  <ui.Tooltip
+                                    value={ctx.t(
+                                      svgPreviews[file.path] ? "changes.showSvgDiff" : "changes.showSvgPreview",
+                                    )}
+                                  >
+                                    <ui.IconButton
+                                      icon={svgPreviews[file.path] ? "code-lines" : "photo"}
+                                      size="small"
+                                      variant="ghost-muted"
+                                      label={ctx.t(
+                                        svgPreviews[file.path] ? "changes.showSvgDiff" : "changes.showSvgPreview",
+                                      )}
+                                      onClick={() => setSvgPreviews(file.path, !svgPreviews[file.path])}
+                                    />
+                                  </ui.Tooltip>
+                                </span>
+                              </Show>
                               <Show when={counts().added}>
                                 <span class="wcp-added">+{counts().added}</span>
                               </Show>
@@ -3472,21 +3744,63 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                     </ui.Tooltip>
                                   )}
                                 </Show>
-                                <span class="wcp-explain-wrap" data-targeted={fileSelection() ? "" : undefined}>
+                                <span class="wcp-explain-wrap" data-open={explainMenu() === file.path ? "" : undefined}>
                                   <ui.Button
                                     size="small"
                                     variant="ghost"
+                                    class="wcp-explain-main"
                                     disabled={!canExplain()}
-                                    onClick={() => explain(file)}
+                                    onClick={() => explainFile(file)}
                                   >
-                                    {fileSelection()
-                                      ? ctx.t("changes.explainLines", {
-                                          range: lineRangeOf(fileSelection()!).label,
-                                        })
-                                      : ctx.t("changes.explain")}
+                                    {ctx.t("changes.explain")}
                                   </ui.Button>
+                                  <button
+                                    type="button"
+                                    class="wcp-explain-caret"
+                                    disabled={!canExplain()}
+                                    aria-label={ctx.t("changes.explainMore")}
+                                    aria-haspopup="menu"
+                                    aria-expanded={explainMenu() === file.path}
+                                    onClick={() =>
+                                      setExplainMenu((open) => (open === file.path ? undefined : file.path))
+                                    }
+                                  >
+                                    <ui.Icon name="chevron-down" size="small" />
+                                  </button>
+                                  <Show when={explainMenu() === file.path}>
+                                    <div
+                                      class="wcp-more-menu wcp-explain-menu"
+                                      role="menu"
+                                      aria-label={ctx.t("changes.explainMore")}
+                                    >
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        class="wcp-more-row"
+                                        title={ctx.t("changes.askFileHint")}
+                                        onClick={() => {
+                                          setExplainMenu(undefined)
+                                          setFileAsk(file.path)
+                                        }}
+                                      >
+                                        <span class="wcp-more-label">{ctx.t("changes.comment")}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        class="wcp-more-row"
+                                        title={ctx.t("changes.attachHint")}
+                                        onClick={() => {
+                                          setExplainMenu(undefined)
+                                          sendSelection(file, "", false, true)
+                                        }}
+                                      >
+                                        <span class="wcp-more-label">{ctx.t("changes.attach")}</span>
+                                      </button>
+                                    </div>
+                                  </Show>
                                 </span>
-                                <Show when={file.unstaged && workMode() !== "staged" && !commitView()}>
+                                <Show when={file.unstaged && workMode() !== "staged" && !readOnly()}>
                                   <ui.Tooltip value={ctx.t("changes.revert")}>
                                     <ui.IconButton
                                       icon="arrow-undo-down"
@@ -3499,12 +3813,54 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 </Show>
                               </span>
                             </div>
+                            <Show when={fileAsk() === file.path}>
+                              <div class="wcp-sel-bar-row wcp-file-ask">
+                                <div class="wcp-inline-comment" data-target="agent">
+                                  <div class="wcp-inline-head">
+                                    <ui.Icon name="file-document" size="small" />
+                                    <span class="wcp-inline-head-title">
+                                      {ctx.t("changes.askFileTitle", { file: basename(file.path) })}
+                                    </span>
+                                  </div>
+                                  <textarea
+                                    ref={(el) => queueMicrotask(() => el.focus())}
+                                    class="wcp-inline-input"
+                                    rows={2}
+                                    value={fileAskText()}
+                                    placeholder={ctx.t("changes.askFilePlaceholder")}
+                                    onInput={(event) => setFileAskText(event.currentTarget.value)}
+                                    onKeyDown={(event) => {
+                                      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                                        event.preventDefault()
+                                        askAboutFile(file)
+                                      }
+                                    }}
+                                  />
+                                  <div class="wcp-inline-actions">
+                                    <span class="wcp-spacer" />
+                                    <button type="button" class="wcp-sel-btn" onClick={() => setFileAsk(undefined)}>
+                                      {ctx.t("changes.cancel")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="wcp-sel-btn wcp-sel-primary"
+                                      disabled={!fileAskText().trim() || !canExplain()}
+                                      onClick={() => askAboutFile(file)}
+                                    >
+                                      {ctx.t("changes.send")}
+                                      <KeyHint keys={enterKeys} mac={isMac} />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            </Show>
                             <Show when={!collapsedFiles[file.path]}>
                               <DiffBody
                                 directory={props.directory}
                                 file={file}
                                 mode={mode()}
                                 range={range()}
+                                patch={turnView() ? (turnPatches()[file.path] ?? "") : undefined}
                                 root={scroller()}
                                 viewport={scrollViewport}
                                 layout={layout()}
@@ -3534,6 +3890,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 onMarks={(marks) => updateMinimapMarks(file.path, marks)}
                                 forced={!!forcedFiles[file.path]}
                                 onForce={() => setForcedFiles(file.path, true)}
+                                svgPreview={!!svgPreviews[file.path]}
                                 draft={draft}
                                 setDraft={setDraft}
                                 savedGaps={{
@@ -3643,7 +4000,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   </div>
                 </div>
                 <div class="wcp-row wcp-all">
-                  <Show when={!commitView()}>
+                  <Show when={!readOnly()}>
                     <Checkbox
                       state={stageStateOf(visibleFiles())}
                       label={ctx.t("changes.stageAll")}
@@ -3683,18 +4040,236 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     </For>
                   </div>
                 </div>
-                <Show when={!commitView()}>
-                  <CommitBox />
+                <Show when={!readOnly()}>
+                  <CommitBox place="list" />
                 </Show>
               </aside>
             </div>
-            <Show when={!treeShown() && !commitView()}>
+            <Show when={!treeShown() && !readOnly()}>
               <div class="wcp-commit-dock">
-                <CommitBox />
+                <CommitBox place="dock" />
               </div>
             </Show>
           </Show>
         </Show>
+      </div>
+    )
+  }
+
+  function LfsBadge() {
+    return (
+      <span class="wcp-lfs-badge" title={ctx.t("changes.lfsHint")}>
+        LFS
+      </span>
+    )
+  }
+
+  /**
+   * An image change: side by side, or for a modified image also swipe and onion skin. `lfs` marks both sides as LFS
+   * when the file is, even where a side's bytes came from a working-tree file rather than a pointer.
+   */
+  function ImageCompare(props: {
+    image: FileImage
+    /** The paths whose extensions give each side's format. */
+    oldPath: string
+    path: string
+    lfs: boolean
+    mode: ImageMode
+    onMode: (mode: ImageMode) => void
+  }) {
+    const sides = (): ImageSideKey[] => IMAGE_SIDES.filter((side) => props.image[side])
+    const both = () => sides().length === 2
+    const mode = (): ImageMode => (both() ? props.mode : "side")
+    const [swipe, setSwipe] = createSignal(50)
+    const [opacity, setOpacity] = createSignal(50)
+    const [zoomed, setZoomed] = createSignal(false)
+    const [dims, setDims] = createStore<Partial<Record<ImageSideKey, { w: number; h: number }>>>({})
+    const [broken, setBroken] = createStore<Partial<Record<ImageSideKey, boolean>>>({})
+    for (const side of IMAGE_SIDES) {
+      createEffect(
+        on(
+          () => props.image[side]?.data,
+          () => {
+            setDims(side, undefined)
+            setBroken(side, false)
+          },
+          { defer: true },
+        ),
+      )
+    }
+    createEffect(on(mode, () => setZoomed(false), { defer: true }))
+
+    const pathOf = (side: ImageSideKey) => (side === "old" ? props.oldPath : props.path)
+    const src = (side: ImageSideKey) => {
+      const data = props.image[side]?.data
+      if (!data || broken[side]) return undefined
+      return `data:${imageMime(pathOf(side)) ?? "application/octet-stream"};base64,${data}`
+    }
+    const note = (side: ImageSideKey) => {
+      const reason = props.image[side]?.reason
+      return ctx.t(
+        reason === "lfsMissing"
+          ? "changes.lfsMissing"
+          : reason === "tooLarge"
+            ? "changes.imageTooLarge"
+            : "changes.imageUnreadable",
+      )
+    }
+    const label = (side: ImageSideKey) =>
+      ctx.t(
+        both()
+          ? side === "old"
+            ? "changes.imageBefore"
+            : "changes.imageAfter"
+          : side === "old"
+            ? "changes.imageDeleted"
+            : "changes.imageAdded",
+      )
+
+    // Zoomed side-by-side panes scroll together, so the same region stays in view on both.
+    const layers: Partial<Record<ImageSideKey, HTMLDivElement>> = {}
+    let syncing = false
+    const syncScroll = (from: ImageSideKey) => {
+      if (syncing || mode() !== "side" || !zoomed()) return
+      const source = layers[from]
+      const target = layers[from === "old" ? "new" : "old"]
+      if (!source || !target) return
+      syncing = true
+      target.scrollLeft = source.scrollLeft
+      target.scrollTop = source.scrollTop
+      requestAnimationFrame(() => (syncing = false))
+    }
+
+    const layer = (side: ImageSideKey, style?: () => JSX.CSSProperties) => (
+      <div
+        class="wcp-image-layer"
+        style={style?.()}
+        ref={(element) => (layers[side] = element)}
+        onScroll={() => syncScroll(side)}
+      >
+        <Show when={src(side)} fallback={<span class="wcp-image-note">{note(side)}</span>}>
+          {(url) => {
+            // Icons and other tiny images scale up to be readable; raster ones keep hard pixel edges.
+            const small = () => {
+              const size = dims[side]
+              return !!size && Math.max(size.w, size.h) <= SMALL_IMAGE_PX
+            }
+            return (
+              <img
+                src={url()}
+                alt={`${label(side)}: ${basename(pathOf(side))}`}
+                decoding="async"
+                draggable={false}
+                data-measuring={dims[side] ? undefined : ""}
+                data-small={small() ? "" : undefined}
+                data-pixelated={small() && !isSvgPath(pathOf(side)) ? "" : undefined}
+                style={dims[side] ? { "--wcp-nw": `${dims[side]!.w}px`, "--wcp-nh": `${dims[side]!.h}px` } : undefined}
+                onLoad={(event) =>
+                  setDims(side, { w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })
+                }
+                onError={() => setBroken(side, true)}
+              />
+            )
+          }}
+        </Show>
+      </div>
+    )
+
+    return (
+      <div class="wcp-image-diff">
+        <div class="wcp-image-stage">
+          <Switch>
+            <Match when={mode() === "side"}>
+              <For each={sides()}>
+                {(side) => (
+                  <div
+                    class="wcp-image-frame"
+                    data-side={side}
+                    data-zoomed={zoomed() ? "" : undefined}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={zoomed()}
+                    title={ctx.t(zoomed() ? "changes.imageZoomOut" : "changes.imageZoomIn")}
+                    onClick={() => setZoomed((value) => !value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return
+                      event.preventDefault()
+                      setZoomed((value) => !value)
+                    }}
+                  >
+                    {layer(side)}
+                  </div>
+                )}
+              </For>
+            </Match>
+            <Match when={mode() === "swipe"}>
+              <div class="wcp-image-frame" data-stacked="">
+                {layer("old", () => ({ "clip-path": `inset(0 ${100 - swipe()}% 0 0)` }))}
+                {layer("new", () => ({ "clip-path": `inset(0 0 0 ${swipe()}%)` }))}
+                <div class="wcp-swipe-handle" style={{ left: `${swipe()}%` }} aria-hidden="true" />
+                <input
+                  type="range"
+                  class="wcp-swipe-range"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={swipe()}
+                  aria-label={ctx.t("changes.imageSwipeLabel")}
+                  onInput={(event) => setSwipe(Number(event.currentTarget.value))}
+                />
+              </div>
+            </Match>
+            <Match when={mode() === "onion"}>
+              <div class="wcp-image-frame" data-stacked="">
+                {layer("old")}
+                {layer("new", () => ({ opacity: String(opacity() / 100) }))}
+              </div>
+            </Match>
+          </Switch>
+        </div>
+        <div class="wcp-image-footer">
+          <For each={sides()}>
+            {(side) => (
+              <div class="wcp-image-caption" data-side={side}>
+                <Show when={props.image[side]?.lfs || props.lfs}>
+                  <LfsBadge />
+                </Show>
+                <span class="wcp-image-label">{label(side)}</span>
+                <span class="wcp-image-meta">
+                  {formatBytes(props.image[side]?.size ?? 0)}
+                  <Show when={dims[side]}>{(size) => ` · ${size().w} × ${size().h}`}</Show>
+                </span>
+                <Show when={side === "new" && both()}>
+                  <span class="wcp-spacer" />
+                  <Show when={mode() === "onion"}>
+                    <input
+                      type="range"
+                      class="wcp-onion-range"
+                      min="0"
+                      max="100"
+                      value={opacity()}
+                      aria-label={ctx.t("changes.imageOpacity")}
+                      onInput={(event) => setOpacity(Number(event.currentTarget.value))}
+                    />
+                  </Show>
+                  <div class="wcp-image-modes" role="group" aria-label={ctx.t("changes.imageModes")}>
+                    <For each={IMAGE_MODES}>
+                      {(option) => (
+                        <button
+                          type="button"
+                          aria-pressed={mode() === option.mode}
+                          onClick={() => props.onMode(option.mode)}
+                        >
+                          {ctx.t(option.label)}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
       </div>
     )
   }
@@ -3705,6 +4280,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     file: ChangedFile
     mode: DiffMode
     range: { from: string; to: string } | undefined
+    /** The whole patch, when the panel already has it rather than asking git. */
+    patch?: string
     root: HTMLElement | undefined
     viewport: () => { top: number; height: number }
     layout: "unified" | "split"
@@ -3737,6 +4314,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     /** Whether the person chose to show this diff although it starts as a summary. */
     forced: boolean
     onForce: () => void
+    /** Show an SVG file rendered rather than as a text diff. */
+    svgPreview: boolean
     /** The line comment being written; one at a time across the panel, so it survives the section unmounting. */
     draft: { text: string; to: "agent" | "pr" }
     setDraft: (draft: Partial<{ text: string; to: "agent" | "pr" }>) => void
@@ -3749,16 +4328,20 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     estimatedHeight: number
   }): JSX.Element {
     const counts = () => countsIn(props.file, props.mode)
-    const cacheKey = () =>
+    const cacheKey = () => contentKey(props.ignoreWhitespace)
+    // Images ignore the whitespace setting, so toggling it doesn't reload them.
+    const imageKey = () => contentKey(false)
+    const contentKey = (ignoreWhitespace: boolean) =>
       [
         props.directory,
         props.file.path,
         props.mode,
-        props.ignoreWhitespace ? "w" : "",
+        ignoreWhitespace ? "w" : "",
         counts().added,
         counts().deleted,
         props.file.staged ?? "",
         props.file.unstaged ?? "",
+        props.file.stamp ?? "",
         props.range?.from ?? "",
         props.range?.to ?? "",
       ].join("\n")
@@ -3788,7 +4371,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [open, setOpen] = createStore<GapState["open"]>({})
 
     const minimized = () => minimizedOf(props.file, props.mode)
-    const gated = () => !forced() && (!!minimized() || isLargeDiff(props.file, props.mode))
+    // An SVG preview needs no text diff, so the summary a large or deleted SVG starts as doesn't stand in its way.
+    const gated = () => !forced() && !props.svgPreview && (!!minimized() || isLargeDiff(props.file, props.mode))
     const gateLabel = () => {
       const { added, deleted } = counts()
       const kind = minimized()
@@ -3796,22 +4380,86 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (kind === "lockfile") return ctx.t("changes.lockfile", { added, deleted })
       return ctx.t("changes.largeDiff", { added, deleted })
     }
+    const binaryLabel = ({ oldSize, newSize, lfsMove }: FileDiff) => {
+      if (oldSize !== undefined && newSize !== undefined) {
+        const key =
+          lfsMove === "in" ? "changes.lfsMovedIn" : lfsMove === "out" ? "changes.lfsMovedOut" : "changes.binaryChanged"
+        return ctx.t(key, { from: formatBytes(oldSize), to: formatBytes(newSize) })
+      }
+      if (newSize !== undefined) return ctx.t("changes.binaryAdded", { size: formatBytes(newSize) })
+      if (oldSize !== undefined) return ctx.t("changes.binaryDeleted", { size: formatBytes(oldSize) })
+      return ctx.t("changes.binary")
+    }
+
+    // Raster images preview once git confirms the change is binary (LFS pointer diffs count); SVGs on request.
+    const showImage = createMemo(
+      () =>
+        props.mode !== "turn" &&
+        props.patch === undefined &&
+        (isSvgPath(props.file.path) ? props.svgPreview : isRasterImagePath(props.file.path) && !!diff()?.binary),
+    )
+    // The last image shown stays up, dimmed, while a newer version loads, rather than flashing to "Loading…".
+    const [image, setImage] = createSignal<{ key: string; value: FileImage }>()
+    const [imageFailed, setImageFailed] = createSignal<string>()
+    const imageStale = () => {
+      const shown = image()
+      return !!shown && shown.key !== imageKey()
+    }
+    createEffect(() => {
+      if (!showImage()) return
+      const key = imageKey()
+      const cached = getLru(imageCache, key)
+      if (cached) setImage({ key, value: cached })
+      setImageFailed(undefined)
+      const rpc = deps.rpc()
+      const range = props.range
+      const mode = props.mode
+      if (cached || !rpc || !near() || mode === "turn" || (mode === "range" && !range)) return
+      let cancelled = false
+      const unqueue = scheduleImageFetch(async () => {
+        if (cancelled) return
+        try {
+          const result = (await rpc.gitFileImage({
+            directory: props.directory,
+            path: props.file.path,
+            ...(props.file.oldPath ? { oldPath: props.file.oldPath } : {}),
+            mode,
+            untracked: props.file.unstaged === "?" && (mode === "unstaged" || mode === "all"),
+            ...(mode === "range" && range ? range : {}),
+          })) as FileImage
+          if (cancelled) return
+          putImage(key, result)
+          setImage({ key, value: result })
+        } catch (cause: unknown) {
+          if (!cancelled) setImageFailed(cause instanceof Error ? cause.message : String(cause))
+        }
+      })
+      onCleanup(() => {
+        cancelled = true
+        unqueue()
+      })
+    })
 
     // Reloads when the file, the mode, whitespace setting or its line counts change, so edits on disk show up without a click.
     createEffect(() => {
+      const patch = props.patch
+      if (patch !== undefined) {
+        setDiff((prev) =>
+          prev?.patch === patch && !prev.binary && !prev.tooLarge ? prev : { patch, binary: false, tooLarge: false },
+        )
+        setFailed(undefined)
+        return
+      }
       const range = props.range
+      const mode = props.mode
       const key = cacheKey()
       const cached = getLru(diffCache, key)
       if (cached) {
-        setDiff((prev) =>
-          prev && prev.patch === cached.patch && prev.binary === cached.binary && prev.tooLarge === cached.tooLarge
-            ? prev
-            : cached,
-        )
+        setDiff((prev) => (prev && sameDiff(prev, cached) ? prev : cached))
         setFailed(undefined)
       }
       const rpc = deps.rpc()
-      if (!rpc || !near() || gated() || (props.mode === "range" && !range)) return
+      if (!rpc || !near() || gated() || props.svgPreview || mode === "turn" || (mode === "range" && !range)) return
       let cancelled = false
       const unqueue = scheduleDiffFetch(async () => {
         if (cancelled) return
@@ -3820,19 +4468,15 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             directory: props.directory,
             path: props.file.path,
             ...(props.file.oldPath ? { oldPath: props.file.oldPath } : {}),
-            mode: props.mode,
-            untracked: props.file.unstaged === "?" && (props.mode === "unstaged" || props.mode === "all"),
+            mode,
+            untracked: props.file.unstaged === "?" && (mode === "unstaged" || mode === "all"),
             ignoreWhitespace: props.ignoreWhitespace,
-            ...(props.mode === "range" && range ? range : {}),
+            ...(mode === "range" && range ? range : {}),
           })
           if (cancelled) return
           const next = result as FileDiff
           putLru(diffCache, key, next, DIFF_CACHE_MAX)
-          setDiff((prev) =>
-            prev && prev.patch === next.patch && prev.binary === next.binary && prev.tooLarge === next.tooLarge
-              ? prev
-              : next,
-          )
+          setDiff((prev) => (prev && sameDiff(prev, next) ? prev : next))
           setFailed(undefined)
         } catch (cause: unknown) {
           if (!cancelled) setFailed(cause instanceof Error ? cause.message : String(cause))
@@ -3843,8 +4487,35 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         unqueue()
       })
     })
+    const imageView = () => (
+      <Show when={!imageFailed()} fallback={<div class="wcp-empty wcp-image-placeholder">{imageFailed()}</div>}>
+        <Show
+          when={image()?.value}
+          fallback={<div class="wcp-empty wcp-image-placeholder">{ctx.t("changes.loading")}</div>}
+        >
+          {(value) => (
+            <Show
+              when={value().old || value().new}
+              fallback={<div class="wcp-empty wcp-image-placeholder">{ctx.t("changes.imageUnreadable")}</div>}
+            >
+              <div class="wcp-image-wrap" data-stale={imageStale() ? "" : undefined}>
+                <ImageCompare
+                  image={value()}
+                  oldPath={props.file.oldPath && imageMime(props.file.oldPath) ? props.file.oldPath : props.file.path}
+                  path={props.file.path}
+                  lfs={!!diff()?.lfs && !diff()?.lfsMove}
+                  mode={deps.prefs.imageMode()}
+                  onMode={deps.prefs.setImageMode}
+                />
+              </div>
+            </Show>
+          )}
+        </Show>
+      </Show>
+    )
 
-    const lines = createMemo(() => parsePatch(diff()?.patch ?? ""))
+    // An SVG shown as a preview has no lines to lay out, highlight or mark on the minimap.
+    const lines = createMemo(() => parsePatch(props.svgPreview ? "" : (diff()?.patch ?? "")))
     const blocks = createMemo(() => blocksOf(lines(), props.contextLines))
     const inline = createMemo(() => inlineDiffsOf(lines()))
     const moved = createMemo(() => movedBlocksOf(lines()))
@@ -3900,7 +4571,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     // Partial staging only applies to modified tracked files without `-w` (whitespace-ignored patches don't match real file bytes).
     const partialCaps = createMemo((): { stage?: "stage" | "unstage"; discard: boolean } => {
-      if (props.mode === "range" || props.ignoreWhitespace) return { discard: false }
+      if (props.mode === "range" || props.mode === "turn" || props.ignoreWhitespace) return { discard: false }
       if (props.mode === "unstaged") {
         return props.file.unstaged === "M" ? { stage: "stage", discard: true } : { discard: false }
       }
@@ -4776,12 +5447,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   onClick={() => void submitComment()}
                 >
                   {toPr() ? ctx.t(posting() ? "changes.prPosting" : "changes.prPost") : ctx.t("changes.send")}
-                  <kbd class="wcp-inline-hint">
-                    {ctx.desktop?.os === "macos" ||
-                    (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
-                      ? "⌘↵"
-                      : "Ctrl+Enter"}
-                  </kbd>
+                  <KeyHint keys={submitKeys(isMacPlatform(ctx.desktop?.os))} mac={isMacPlatform(ctx.desktop?.os)} />
                 </button>
               </div>
             </div>
@@ -4972,87 +5638,99 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 </div>
               }
             >
-              <Show when={!failed()} fallback={<div class="wcp-empty">{failed()}</div>}>
-                <Show
-                  when={diff()}
-                  fallback={
-                    <div class="wcp-placeholder wcp-empty" style={placeholderStyle()}>
-                      {ctx.t("changes.loading")}
-                    </div>
-                  }
-                >
-                  {(value) => (
-                    <Show
-                      when={!value().binary && !value().tooLarge}
-                      fallback={
-                        <div class="wcp-empty">{ctx.t(value().binary ? "changes.binary" : "changes.tooLarge")}</div>
-                      }
-                    >
+              <Show when={!showImage()} fallback={imageView()}>
+                <Show when={!failed()} fallback={<div class="wcp-empty">{failed()}</div>}>
+                  <Show
+                    when={diff()}
+                    fallback={
+                      <div class="wcp-placeholder wcp-empty" style={placeholderStyle()}>
+                        {ctx.t("changes.loading")}
+                      </div>
+                    }
+                  >
+                    {(value) => (
                       <Show
-                        when={lines().length > 0 || !props.ignoreWhitespace}
+                        when={!value().binary && !value().tooLarge}
                         fallback={
-                          <div class="wcp-empty wcp-empty-inline">
-                            <span>{ctx.t("changes.whitespaceOnly")}</span>
-                            <button
-                              type="button"
-                              class="wcp-empty-action"
-                              onClick={() => deps.prefs.setIgnoreWhitespace(false)}
-                            >
-                              {ctx.t("changes.showWhitespace")}
-                            </button>
-                          </div>
+                          <Show
+                            when={value().binary}
+                            fallback={<div class="wcp-empty">{ctx.t("changes.tooLarge")}</div>}
+                          >
+                            <div class="wcp-empty wcp-binary">
+                              <Show when={value().lfs}>
+                                <LfsBadge />
+                              </Show>
+                              <span>{binaryLabel(value())}</span>
+                            </div>
+                          </Show>
                         }
                       >
-                        <div
-                          class="wcp-lines"
-                          ref={setLinesEl}
-                          style={gutterStyle()}
-                          data-wrap={props.wrap ? "" : undefined}
-                          data-split={props.layout === "split" ? "" : undefined}
-                          onPointerDown={onLinesPointerDown}
-                          onPointerMove={onLinesPointerMove}
-                          onPointerLeave={() => setHoveredHunk(-1)}
+                        <Show
+                          when={lines().length > 0 || !props.ignoreWhitespace}
+                          fallback={
+                            <div class="wcp-empty wcp-empty-inline">
+                              <span>{ctx.t("changes.whitespaceOnly")}</span>
+                              <button
+                                type="button"
+                                class="wcp-empty-action"
+                                onClick={() => deps.prefs.setIgnoreWhitespace(false)}
+                              >
+                                {ctx.t("changes.showWhitespace")}
+                              </button>
+                            </div>
+                          }
                         >
-                          <Show
-                            when={!wrapChunked()}
-                            fallback={
-                              <>
-                                <Show when={chunkWindow().top > 0}>
-                                  <div
-                                    class="wcp-vspacer"
-                                    style={{ height: `${chunkWindow().top}px` }}
-                                    aria-hidden="true"
-                                  />
-                                </Show>
-                                <For each={visibleChunks()}>
-                                  {(chunk) => (
-                                    <div class="wcp-wrap-chunk" data-chunk={chunk.index} ref={bindChunk}>
-                                      <For each={chunk.rows}>{(row) => renderRow(row)}</For>
-                                    </div>
-                                  )}
-                                </For>
-                                <Show when={chunkWindow().bottom > 0}>
-                                  <div
-                                    class="wcp-vspacer"
-                                    style={{ height: `${chunkWindow().bottom}px` }}
-                                    aria-hidden="true"
-                                  />
-                                </Show>
-                              </>
-                            }
+                          <div
+                            class="wcp-lines"
+                            ref={setLinesEl}
+                            style={gutterStyle()}
+                            data-wrap={props.wrap ? "" : undefined}
+                            data-split={props.layout === "split" ? "" : undefined}
+                            onPointerDown={onLinesPointerDown}
+                            onPointerMove={onLinesPointerMove}
+                            onPointerLeave={() => setHoveredHunk(-1)}
                           >
-                            <Show when={topSpacer() > 0}>
-                              <div class="wcp-vspacer" style={{ height: `${topSpacer()}px` }} aria-hidden="true" />
+                            <Show
+                              when={!wrapChunked()}
+                              fallback={
+                                <>
+                                  <Show when={chunkWindow().top > 0}>
+                                    <div
+                                      class="wcp-vspacer"
+                                      style={{ height: `${chunkWindow().top}px` }}
+                                      aria-hidden="true"
+                                    />
+                                  </Show>
+                                  <For each={visibleChunks()}>
+                                    {(chunk) => (
+                                      <div class="wcp-wrap-chunk" data-chunk={chunk.index} ref={bindChunk}>
+                                        <For each={chunk.rows}>{(row) => renderRow(row)}</For>
+                                      </div>
+                                    )}
+                                  </For>
+                                  <Show when={chunkWindow().bottom > 0}>
+                                    <div
+                                      class="wcp-vspacer"
+                                      style={{ height: `${chunkWindow().bottom}px` }}
+                                      aria-hidden="true"
+                                    />
+                                  </Show>
+                                </>
+                              }
+                            >
+                              <Show when={topSpacer() > 0}>
+                                <div class="wcp-vspacer" style={{ height: `${topSpacer()}px` }} aria-hidden="true" />
+                              </Show>
+                              <For each={visibleRows()}>{(row) => renderRow(row)}</For>
+                              <Show when={bottomSpacer() > 0}>
+                                <div class="wcp-vspacer" style={{ height: `${bottomSpacer()}px` }} aria-hidden="true" />
+                              </Show>
                             </Show>
-                            <For each={visibleRows()}>{(row) => renderRow(row)}</For>
-                            <Show when={bottomSpacer() > 0}>
-                              <div class="wcp-vspacer" style={{ height: `${bottomSpacer()}px` }} aria-hidden="true" />
-                            </Show>
-                          </Show>
-                        </div>
+                          </div>
+                        </Show>
                       </Show>
-                    </Show>
-                  )}
+                    )}
+                  </Show>
                 </Show>
               </Show>
             </Show>

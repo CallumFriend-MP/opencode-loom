@@ -76,7 +76,7 @@ window.mountPrReview = function ({
         </div>
         <div data-body="convo" hidden><div class="wpr-tab-head">${action("Mark all read", "data-mark-all", "check")}${action("Comment", "data-compose", "plus")}</div>
           <form class="wpr-reply-box wpr-convo-compose" data-convo-form hidden><textarea class="wpr-reply-input" aria-label="PR conversation comment" placeholder="Comment on pull request…"></textarea>
-          <div class="wpr-reply-foot"><span class="wpr-spacer"></span><button type="button" class="wpr-reply-ghost" data-cancel>Cancel</button><button class="wpr-reply-btn wpr-reply-primary" type="submit" disabled>Post comment</button></div></form><div class="wpr-convo-section" data-convo-list></div></div>
+          <div class="wpr-reply-foot"><span class="wpr-spacer"></span><button type="button" class="wpr-reply-ghost" data-cancel>Cancel</button><button class="wpr-reply-btn wpr-reply-primary" type="submit" disabled>Post comment${desktopPreview.keyHint()}</button></div></form><div class="wpr-convo-section" data-convo-list></div></div>
       </div><aside class="wpr-rail" aria-label="Files with comments" hidden><div class="wpr-rail-head">Files with comments</div></aside></div>
       <span class="review-feedback" role="status"></span>
     </div><div data-view="changes" class="review-changes" hidden></div>`
@@ -236,7 +236,7 @@ window.mountPrReview = function ({
       <div data-comments></div>
       <form class="wpr-reply-box" data-reply-form="${t.id}" hidden><textarea class="wpr-reply-input" aria-label="Reply to thread on line ${t.line}" placeholder="Write a reply on GitHub…"></textarea>
         <div class="wpr-reply-foot"><span class="sp"></span><button type="button" class="wpr-reply-ghost" data-cancel>Cancel</button><button type="submit" class="wpr-reply-btn" data-and-resolve disabled>Reply &amp; resolve</button>
-        <button type="submit" class="wpr-reply-btn wpr-reply-primary" disabled>Post reply</button></div></form>
+        <button type="submit" class="wpr-reply-btn wpr-reply-primary" disabled>Post reply${desktopPreview.keyHint()}</button></div></form>
       <div class="wpr-thread-foot">${action("Reply", `data-reply="${t.id}"`, "comment")}${action("", `data-resolve="${t.id}"`)}<span class="wpr-foot-sep"></span>${action("Fix", `data-pr-fix="${t.id}"`, "edit")}
          ${action("Ask", `data-pr-ask="${t.id}" data-review-ask`, "comment")}${action("Attach", "data-attach-thread", "quote")}</div></div>`
     syncOpenButtons(el)
@@ -997,6 +997,7 @@ window.mountPrReview = function ({
       })
       const input = dialog.querySelector("textarea"),
         submit = dialog.querySelector("[data-confirm]")
+      submit.insertAdjacentHTML("beforeend", desktopPreview.keyHint())
       input.oninput = () => {
         submit.disabled = !input.value.trim()
       }

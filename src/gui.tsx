@@ -393,6 +393,9 @@ const AGENT_PRS_HANDLED_KEPT = 2_000
 // An agent's PR offer older than this is no longer opened or offered, e.g. for a session first visited weeks later.
 const AGENT_PR_FRESH_MS = 7 * 24 * 60 * 60_000
 const CHANGES_VIEWS_KEPT = 100
+// Context lines around the agent turn's hunks. The server sends every file's patch at once, so whole-file context
+// (as the git views load per file) could make one response very large.
+const TURN_CONTEXT = 20
 const PR_SEEN_KEPT = 100
 const CONVO_READ_KEPT = 300
 const REVIEW_FOLDERS_KEPT = 50
@@ -607,7 +610,13 @@ export default Plugin.define({
       { layout: "unified", wrap: false, ignoreWhitespace: false },
     ),
     changesContext: Store.global(Schema.Struct({ lines: Schema.Number }), { lines: 3 }),
-    changesCommit: Store.global(Schema.Struct({ open: Schema.Boolean }), { open: true }),
+    changesImage: Store.global(Schema.Struct({ mode: Schema.Literals(["side", "swipe", "onion"]) }), {
+      mode: "side",
+    }),
+    // `open` is the commit box in the file list; `docked` the one under the diffs when the list is hidden.
+    changesCommit: Store.global(Schema.Struct({ open: Schema.Boolean, docked: Schema.optional(Schema.Boolean) }), {
+      open: true,
+    }),
     // The PR panel's "Files with comments" list, shown or hidden for every PR.
     prFilesRail: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     // Per PR (`owner/repo#number`): when its comments were last marked seen, and comments seen individually since
@@ -677,6 +686,7 @@ export default Plugin.define({
             session: Schema.String,
             mode: Schema.Literals(["unstaged", "staged", "all"]),
             commit: Schema.String,
+            turn: Schema.optional(Schema.Boolean),
           }),
         ),
       }),
@@ -962,7 +972,6 @@ export default Plugin.define({
       "pr.filesRail": "Files with comments",
       "pr.showFilesRail": "Show files with comments",
       "pr.hideFilesRail": "Hide files with comments",
-      "pr.shortcutPost": "{{key}} to post",
       "pr.updatedAgo": "updated {{time}}",
       "pr.unresolved": "Unresolved comments",
       "pr.allResolved": "No unresolved review threads.",
@@ -1264,6 +1273,10 @@ export default Plugin.define({
       "pr.openDiff": "Open the PR's commits in Changes",
       "changes.mode.staged": "Staged",
       "changes.mode.all": "Uncommitted",
+      "changes.mode.turn": "Last agent turn",
+      "changes.mode.turnHint": "Files the agent changed in its most recent turn in this session",
+      "changes.turnNone": "The agent's last turn changed no files",
+      "changes.turnUnavailable": "Not connected to the OpenCode server",
       "changes.collapseAll": "Collapse all files",
       "changes.expandAll": "Expand all files",
       "changes.expand": "Expand",
@@ -1294,7 +1307,6 @@ export default Plugin.define({
       "changes.showDiff": "Show diff",
       "changes.commit.staged.one": "1 staged",
       "changes.commit.staged.other": "{{count}} staged",
-      "changes.commit.noneStaged": "Stage files to commit",
       "changes.commit.placeholder": "Commit message",
       "changes.commit.draft": "Draft",
       "changes.commit.drafting": "Drafting…",
@@ -1317,6 +1329,11 @@ export default Plugin.define({
       "changes.commentHint": "Send a question or instruction about these lines to the agent in this session",
       "changes.commentPlaceholder": "Ask about these lines",
       "changes.attach": "Attach",
+      "changes.attachHint": "Quote in the message box without sending",
+      "changes.askFileTitle": "Ask agent about {{file}}",
+      "changes.askFileHint": "The file's changes are attached, and the agent in this session gets your question.",
+      "changes.askFilePlaceholder": "Ask about this file",
+      "changes.explainMore": "More ways to ask the agent",
       "changes.attached": "Attached {{target}} to chat",
       "changes.send": "Send to agent",
       "changes.prComment": "Comment on PR #{{number}}",
@@ -1387,6 +1404,29 @@ export default Plugin.define({
       "changes.none": "No changes",
       "changes.noneInMode": "No changes in this view.",
       "changes.binary": "Binary file",
+      "changes.binaryChanged": "Binary file · {{from}} → {{to}}",
+      "changes.binaryAdded": "Binary file added · {{size}}",
+      "changes.binaryDeleted": "Binary file deleted · {{size}}",
+      "changes.lfsHint": "Stored with Git LFS",
+      "changes.lfsMissing": "LFS object not downloaded",
+      "changes.imageTooLarge": "Too large to preview",
+      "changes.imageUnreadable": "Can't display this image",
+      "changes.lfsMovedIn": "Moved into Git LFS · {{from}} → {{to}}",
+      "changes.lfsMovedOut": "Moved out of Git LFS · {{from}} → {{to}}",
+      "changes.imageModes": "Image comparison",
+      "changes.imageSide": "Side by side",
+      "changes.imageSwipe": "Swipe",
+      "changes.imageOnion": "Onion skin",
+      "changes.imageSwipeLabel": "Swipe between before and after",
+      "changes.imageOpacity": "After image opacity",
+      "changes.imageZoomIn": "Click to view at actual size",
+      "changes.imageZoomOut": "Click to fit",
+      "changes.imageBefore": "Before",
+      "changes.imageAfter": "After",
+      "changes.imageAdded": "Added",
+      "changes.imageDeleted": "Deleted",
+      "changes.showSvgPreview": "Show preview",
+      "changes.showSvgDiff": "Show diff",
       "changes.tooLarge": "This diff is too large to show",
       "changes.unmodified": "{{count}} unmodified lines",
       "changes.expandDown": "Show more lines below",
@@ -1396,7 +1436,6 @@ export default Plugin.define({
       "changes.copied": "Copied",
       "changes.copiedRange": "Copied {{range}}",
       "changes.explain": "Explain",
-      "changes.explainLines": "Explain {{range}}",
       "changes.explainPrompt":
         "In a short paragraph, explain what changed in this file and why it matters, the way a teammate would walk me through a diff. I'll ask if I want more detail. Don't edit any files.",
       "changes.explainLinesPrompt":
@@ -3624,26 +3663,72 @@ export default Plugin.define({
           }),
         contextLines: () => ctx.stores.changesContext.value.lines,
         setContextLines: (lines) => ctx.stores.changesContext.set({ lines }),
-        commitOpen: () => ctx.stores.changesCommit.value.open,
-        setCommitOpen: (open) => ctx.stores.changesCommit.set({ open }),
+        imageMode: () => ctx.stores.changesImage.value.mode,
+        setImageMode: (mode) => ctx.stores.changesImage.set({ mode }),
+        commitOpen: (place) =>
+          place === "dock" ? (ctx.stores.changesCommit.value.docked ?? true) : ctx.stores.changesCommit.value.open,
+        setCommitOpen: (place, open) =>
+          ctx.stores.changesCommit.set({
+            ...ctx.stores.changesCommit.value,
+            ...(place === "dock" ? { docked: open } : { open }),
+          }),
       },
       view: {
         get: (session) => {
           const saved = ctx.stores.changesModes.value.list.find((item) => item.session === session)
-          return saved ? { mode: saved.mode, commit: saved.commit || undefined } : undefined
+          return saved ? { mode: saved.mode, commit: saved.commit || undefined, turn: saved.turn } : undefined
         },
         set: (session, view) => {
           const list = ctx.stores.changesModes.value.list
           const last = list[list.length - 1]
           const commit = view.commit ?? ""
-          if (last?.session === session && last.mode === view.mode && last.commit === commit) return
+          const turn = view.turn || undefined
+          if (last?.session === session && last.mode === view.mode && last.commit === commit && last.turn === turn)
+            return
           ctx.stores.changesModes.update((draft) => {
             const index = draft.list.findIndex((item) => item.session === session)
             if (index !== -1) draft.list.splice(index, 1)
-            draft.list.push({ session, mode: view.mode, commit })
+            draft.list.push({ session, mode: view.mode, commit, ...(turn ? { turn } : {}) })
             if (draft.list.length > CHANGES_VIEWS_KEPT) draft.list.splice(0, draft.list.length - CHANGES_VIEWS_KEPT)
             return undefined
           })
+        },
+      },
+      lastTurn: {
+        load: async (sessionID) => {
+          const ref = server()
+          if (!ref) throw new Error(ctx.t("changes.turnUnavailable"))
+          const diffs = await ref.client.session.diff({ sessionID, context: TURN_CONTEXT })
+          // An entry marked `more` stands for a listing cut short, not a file.
+          return diffs.flatMap((diff) =>
+            diff.more
+              ? []
+              : [
+                  {
+                    path: diff.file,
+                    status:
+                      diff.status === "added"
+                        ? ("A" as const)
+                        : diff.status === "deleted"
+                          ? ("D" as const)
+                          : ("M" as const),
+                    added: diff.additions,
+                    deleted: diff.deletions,
+                    patch: diff.patch,
+                  },
+                ],
+          )
+        },
+        watch: (sessionID, changed) => {
+          const data = server()?.data
+          if (!data) return () => {}
+          const ofSession = (event: { data: { sessionID: string } }) => event.data.sessionID === sessionID && changed()
+          const stops = [
+            data.on("session.step.ended", ofSession),
+            data.on("session.idle", ofSession),
+            data.on("session.revert.committed", ofSession),
+          ]
+          return () => stops.forEach((stop) => stop())
         },
       },
       openIn: openInAction,
@@ -3920,6 +4005,13 @@ export default Plugin.define({
             }
             const shownIds = createMemo(() => shown().map((session) => session.id))
             const hidden = () => (search.filtering() ? 0 : Math.max(0, rest().length - limit()))
+            const hiddenSessions = createMemo(() => {
+              if (hidden() === 0) return []
+              const visible = new Set(shownIds())
+              return rest().filter((session) => !visible.has(session.id))
+            })
+            const hiddenWaiting = () => hiddenSessions().some((session) => needsAttention(session.id))
+            const hiddenUnread = () => hiddenSessions().filter(unread).length
             const unreadCount = () => sessions().filter(unread).length
             const anyRunning = () => sessions().some((session) => running(session.id))
             const anyWaiting = () => sessions().some((session) => needsAttention(session.id))
@@ -4030,6 +4122,18 @@ export default Plugin.define({
                         >
                           {ctx.t("showMore", { count: hidden() })}
                         </button>
+                        <Switch>
+                          <Match when={hiddenWaiting()}>
+                            <span class="wts-attention" title={ctx.t("waiting")}>
+                              <ui.Icon name="circle-exclamation" size="small" />
+                            </span>
+                          </Match>
+                          <Match when={hiddenUnread() > 0}>
+                            <span class="wts-unread-count" title={ctx.t("unreadCount", { count: hiddenUnread() })}>
+                              <span class="wts-dot wts-dot-unread" />
+                            </span>
+                          </Match>
+                        </Switch>
                       </Show>
                       <Show when={limit() > sessionStep()}>
                         <button type="button" class="wts-more-button" onClick={() => setLimits(key, sessionStep())}>
