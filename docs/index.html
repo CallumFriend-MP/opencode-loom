@@ -1191,6 +1191,12 @@
       .prdot.attention {
         background: #f85149;
       }
+      .prdot.unresolved {
+        background: #4f94f4;
+      }
+      .prdot.waiting {
+        background: #d29922;
+      }
       .prdot.running {
         background: #d29922;
         animation: prpulse 1.4s ease-in-out infinite;
@@ -1266,6 +1272,10 @@
       }
       .prtip-f .wait i {
         color: #d29922;
+        opacity: 1;
+      }
+      .prtip-f .new i {
+        color: #4f94f4;
         opacity: 1;
       }
       .counts {
@@ -3418,6 +3428,15 @@
         flex: none;
         color: var(--g11);
       }
+      .ps-legend .pr-sym {
+        width: 84px;
+        grid-auto-flow: column;
+        justify-content: center;
+        gap: 10px;
+      }
+      .ps-legend .pr-sym .prico {
+        margin: 0;
+      }
       .ps-legend b {
         display: block;
         font: 400 17px var(--mono);
@@ -4002,6 +4021,8 @@
             >
           </div>
         </div>
+        <div class="app win sidebar-specimen" data-present="pr-sidebar" style="justify-self: center"></div>
+        <div class="ps-legend" data-present="pr-legend" aria-label="PR icon markers"></div>
         <div class="stage" data-present="settings">
           <div class="example-tools">
             <span>Sidebar preview + selected settings</span>
@@ -4145,6 +4166,42 @@
                     <select class="asel" data-set="openIn" aria-labelledby="l-open"></select>
                   </div>
                 </div>
+                <div class="set-sec-t">Linear</div>
+                <div class="set-card">
+                  <div class="set-row">
+                    <div class="lab">
+                      <b>Linear account</b
+                      ><span
+                        >Signed in as Sam Rivera (sam@example.com). Connected through the “Linear” MCP server with OAuth
+                        (OpenCode's sign-in).</span
+                      >
+                    </div>
+                    <button type="button" class="gbtn" data-linear-signin>Sign in again</button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-sprint">Sprint pull requests</b
+                      ><span
+                        >In the PRs tab, list in-progress tickets in your Linear teams' current cycles that have an open
+                        pull request linked.</span
+                      >
+                    </div>
+                    <button
+                      type="button"
+                      class="tog"
+                      role="switch"
+                      data-set="sprint"
+                      aria-labelledby="l-sprint"
+                    ></button>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <b>Teams in the Sprint list</b
+                      ><span data-teams-summary>2 of 2 teams shown in the Sprint list.</span>
+                    </div>
+                    <button type="button" class="gbtn" data-choose-teams>Choose</button>
+                  </div>
+                </div>
                 <div class="set-sec-t">Agent prompts</div>
                 <div class="set-card" id="prompt-sample">
                   <div class="set-row">
@@ -4177,11 +4234,18 @@
         <div class="keylist" data-present="keys" aria-label="Try a Sessions lookup">
           <button type="button" data-pop-example="pr"><b>Find the checkout for a PR</b><kbd>#481</kbd></button>
           <button type="button" data-pop-example="active"><b>Put waiting agents first</b><kbd>Active</kbd></button>
+          <button type="button" data-pop-example="sprint">
+            <b>See your sprint's pull requests</b><kbd>Sprint</kbd>
+          </button>
           <button type="button" data-pop-example="alias">
             <b>Start a session with a model alias</b><kbd>New</kbd>
           </button>
           <p>Loom asks for an alias by default once you’ve added one. With no aliases, the session opens directly.</p>
           <p>Use the eye beside the keyboard icon to choose which tabs to show. Sessions remembers your choices.</p>
+          <p>
+            With a Linear MCP server connected, <strong>Sprint</strong> lists the tickets in your teams’ current cycles
+            that have an open pull request linked.
+          </p>
         </div>
         <div class="stage center" data-present="pop" style="padding: 40px 28px">
           <div
@@ -4201,6 +4265,30 @@
             </div>
             <p>Choose which tabs to show in Sessions. At least one tab stays visible.</p>
             <div class="wts-tab-visibility"></div>
+          </dialog>
+          <dialog class="app pop-visibility" id="set-teams" aria-labelledby="set-teams-title">
+            <div class="pop-visibility-head">
+              <h2 id="set-teams-title">Teams in the Sprint list</h2>
+              <form method="dialog">
+                <button type="submit" class="ibtn" aria-label="Close">
+                  <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg>
+                </button>
+              </form>
+            </div>
+            <p>
+              Turn off the teams whose tickets you don't want in the PRs tab's Sprint list. Teams you join later are
+              shown.
+            </p>
+            <div class="wts-tab-visibility">
+              <label
+                ><span class="wts-stack"><span>Payments</span><span class="wts-subtext">PAY · Cycle 24</span></span
+                ><input type="checkbox" data-team="PAY"
+              /></label>
+              <label
+                ><span class="wts-stack"><span>Web</span><span class="wts-subtext">WEB · Cycle 9</span></span
+                ><input type="checkbox" data-team="WEB"
+              /></label>
+            </div>
           </dialog>
         </div>
         <div
@@ -4318,9 +4406,10 @@
               <p>
                 <strong>Fix CI</strong> and <strong>Fix conflicts</strong> hand failures to the agent. A branch that has
                 fallen behind its base offers <strong>Update with merge</strong> or
-                <strong>Update with rebase</strong> on GitHub, or <strong>Ask agent</strong> to merge it locally. In the
-                live #481 review, refresh and open <strong>Conversation</strong>: the coverage bot edited its report to
-                add a warning.
+                <strong>Update with rebase</strong> on GitHub, or <strong>Ask agent</strong> to merge it locally: as a
+                blocker when the repo requires an up-to-date branch, otherwise from a quiet <strong>Update</strong> next
+                to the diff stats. In the live #481 review, refresh and open <strong>Conversation</strong>: the coverage
+                bot edited its report to add a warning.
               </p>
             </li>
             <li>
@@ -4632,6 +4721,14 @@
                 </td>
               </tr>
               <tr>
+                <td>Linear MCP server</td>
+                <td class="opt">Optional</td>
+                <td>
+                  Only for the PRs tab's Sprint list. Loom uses the Linear server you've already connected in OpenCode
+                  and needs no key of its own.
+                </td>
+              </tr>
+              <tr>
                 <td>Platform</td>
                 <td class="opt">macOS tested</td>
                 <td>Shortcuts use Ctrl in place of ⌘ on Windows and Linux. So far Loom has only been used on macOS.</td>
@@ -4735,7 +4832,7 @@
         })
         // Shown in the shortcuts tooltip and the footer while the PRs tab is open.
         const POP_PR_KEYS =
-          '<div class="krow"><kbd>←</kbd><kbd>→</kbd>Mine / Review requested</div><div class="krow"><kbd>⇧↵</kbd>/<kbd>⌥↵</kbd>open without checkout</div>'
+          '<div class="krow"><kbd>←</kbd><kbd>→</kbd>switch PR list</div><div class="krow"><kbd>⇧↵</kbd>/<kbd>⌥↵</kbd>open without checkout</div>'
         const POP_HINTS = (pr = "") =>
           `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>1–4</kbd>jump to tab</div><div class="krow"><kbd>F6</kbd>choose visible tabs</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>back</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>W</kbd>close</div>`
         const POP_FOOT = (pr = "") =>
@@ -5008,6 +5105,7 @@
             },
             {
               name: "checkout-api-fx-rounding",
+              worktree: true,
               branch: "fix/fx-rounding",
               pr: "draft",
               prn: 479,
@@ -5020,6 +5118,7 @@
             },
             {
               name: "checkout-api-partial-refunds",
+              worktree: true,
               branch: reviewFixtures.refunds.branch,
               pr: "open",
               prn: reviewFixtures.refunds.number,
@@ -5027,6 +5126,7 @@
               review: reviewFixtures.refunds.review.toUpperCase().replaceAll(" ", "_"),
               checks: reviewFixtures.refunds.checks.every((c) => c.passed) ? "SUCCESS" : "FAILURE",
               merge: "BLOCKED",
+              unresolved: reviewFixtures.refunds.threads.filter((t) => !t.done).length,
               down: 0,
               up: 2,
               changed: 5,
@@ -5093,16 +5193,31 @@
           if (f.checks === "PENDING") facts.push(["wait", "Checks running"])
           if (f.merge === "CLEAN") facts.push(["good", "Ready to merge"])
           if (f.merge === "DIRTY") facts.push(["bad", "Conflicts"])
-          if (f.merge === "BLOCKED") facts.push(["neutral", "Blocked"])
+          if (f.merge === "BEHIND") facts.push(["neutral", "Behind base, blocks merging"])
+          const blockExplained =
+            f.review === "REVIEW_REQUIRED" ||
+            f.review === "CHANGES_REQUESTED" ||
+            (f.checks && f.checks !== "SUCCESS") ||
+            f.unresolved
+          if (f.merge === "BLOCKED" && !blockExplained) facts.push(["neutral", "Blocked by a branch rule"])
+          if (f.unresolved)
+            facts.push(["new", `${f.unresolved} unresolved review thread${f.unresolved === 1 ? "" : "s"}`])
+          if (f.unread) facts.push(["new", `${f.unread} unread conversation comment${f.unread === 1 ? "" : "s"}`])
           return facts
         }
+        // Most urgent first; blue only ever means open review threads or unread comments.
         function prReadiness(f) {
           if (f.pr !== "open") return ""
           if (f.review === "CHANGES_REQUESTED" || f.checks === "FAILURE" || f.merge === "DIRTY") return "attention"
+          if (f.unresolved || f.unread) return "unresolved"
           if (f.checks === "PENDING") return "running"
-          if (f.merge === "CLEAN" && f.review !== "REVIEW_REQUIRED") return "ready"
+          // Reviews count as done when approved, or when the repo requires none (no review decision).
+          const reviewed = f.review !== "REVIEW_REQUIRED"
+          if (f.merge === "BEHIND" || (f.merge === "BLOCKED" && reviewed)) return "waiting"
+          if (f.merge === "CLEAN" && reviewed) return "ready"
           return ""
         }
+        const PR_DOT_ORDER = ["attention", "unresolved", "running", "waiting", "ready"]
         function prIcon(f) {
           if (!f.pr) return ""
           const label = { draft: "Draft", open: "Open", merged: "Merged" }[f.pr]
@@ -5111,6 +5226,7 @@
             bad: "✕",
             wait: '<span class="spin" style="margin:0;width:8px;height:8px;display:inline-block"></span>',
             neutral: "•",
+            new: "•",
           }
           const facts = prFacts(f)
           const tip = `<div class="prtip"><div class="prtip-h"><span class="prtip-n">#${f.prn}</span><span class="prtip-s ${f.pr}">${label}</span></div><div class="prtip-t">${esc(f.prt)}</div>${facts.length ? `<div class="prtip-f">${facts.map(([tone, text]) => `<span class="${tone}"><i>${glyph[tone]}</i>${text}</span>`).join("")}</div>` : ""}</div>`
@@ -5225,7 +5341,7 @@
             })
             .join("")
           if (!groups && !prs.length) return ""
-          const worst = ["attention", "running", "ready"].find((tone) => prs.some((f) => prReadiness(f) === tone))
+          const worst = PR_DOT_ORDER.find((tone) => prs.some((f) => prReadiness(f) === tone))
           const prMarks = folded.has("pr")
             ? `<span class="sgroup" data-tip="${esc(prs.map((f) => `#${f.prn} ${f.prt}`).join(", "))}"><span class="prmark">${ic("pr")}${worst ? `<span class="prdot ${worst}"></span>` : ""}</span>${prs.length}</span>`
             : prs.map(prIcon).join("")
@@ -5617,6 +5733,18 @@
                     toast(`Hid ${esc(f.name)}. Show it again under Settings › Loom › Hidden folders.`)
                   },
                 ],
+                ...(f.worktree
+                  ? [
+                      [
+                        "Delete worktree",
+                        () => {
+                          f.hidden = true
+                          rerender()
+                          toast(`Deleted worktree ${esc(f.name)}. Its branch stays; its sessions are archived.`)
+                        },
+                      ],
+                    ]
+                  : []),
               ])
             }
             const pg = row.dataset.pg != null ? +row.dataset.pg : null
@@ -7336,6 +7464,9 @@
           order: "name",
           per: 5,
           openIn: "cursor",
+          sprint: true,
+          teamPAY: true,
+          teamWEB: true,
         }
         const setM = clone(BASE)
         setM.folders[2].sessions[2].status = "waiting"
@@ -7398,7 +7529,26 @@
             }
           }
         }
+        const teamsDialog = $("#set-teams")
+        const syncTeams = () => {
+          const teams = $$("[data-team]", teamsDialog)
+          teams.forEach((input) => (input.checked = setCfg[`team${input.dataset.team}`]))
+          $("[data-teams-summary]", setPanel).textContent =
+            `${teams.filter((input) => input.checked).length} of ${teams.length} teams shown in the Sprint list.`
+        }
+        syncTeams()
+        teamsDialog.addEventListener("change", (e) => {
+          setCfg[`team${e.target.dataset.team}`] = e.target.checked
+          syncTeams()
+          paintPop()
+        })
         setPanel.addEventListener("click", (e) => {
+          if (e.target.closest("[data-choose-teams]")) {
+            syncTeams()
+            return teamsDialog.showModal()
+          }
+          if (e.target.closest("[data-linear-signin]"))
+            return toast("In Loom this opens Linear in your browser to grant access, then reconnects the MCP server.")
           const t = e.target.closest(".tog")
           if (!t) return
           setCfg[t.dataset.set] = !setCfg[t.dataset.set]
@@ -7593,6 +7743,13 @@
           },
         ]
         const REQ = [reviewPickerRow(reviewFixtures.flags, "")]
+        // Tickets in the team's current Linear cycle with linked PRs; they open like the same PRs elsewhere.
+        const SPRINT = [
+          { ...PRS[0], ticket: "PAY-412", status: "In Review", assignee: "Sam Rivera", state: "open" },
+          { ...REQ[0], ticket: "PAY-418", status: "In Progress", assignee: "Alex Kim", state: "open" },
+          { ...PRS[2], ticket: "PAY-421", status: "In Progress", assignee: "Sam Rivera", state: "open" },
+          { ...PRS[1], ticket: "WEB-207", status: "In Review", assignee: "Jo Park", state: "open" },
+        ]
         const TABS = ["All", "Active", "New", "PRs"]
         const TAB_VISIBILITY_KEY = "loom-demo-hidden-tabs"
         let hiddenTabs = ""
@@ -7742,16 +7899,29 @@
           const linked = demoPrFromLink(q)
           if (linked)
             return `<button type="button" class="row prrow" data-nav data-prn="${linked.number}">${ic("pr")} Review #${linked.number} · ${esc(linked.title)}</button>`
-          const src = P.prf === "mine" ? PRS : REQ
-          const l = src.filter((p) => (p.t + " " + p.repo + " #" + p.n + " " + (p.by || "")).toLowerCase().includes(q))
+          // Settings › Linear decides whether Sprint shows and which teams' tickets it lists.
+          const sprintRows = SPRINT.filter((p) => setCfg[`team${p.ticket.split("-")[0]}`])
+          if (!setCfg.sprint && P.prf === "sprint") P.prf = "mine"
+          const sprint = P.prf === "sprint"
+          const src = P.prf === "mine" ? PRS : sprint ? sprintRows : REQ
+          const l = src.filter((p) =>
+            [p.t, p.repo, "#" + p.n, p.by, p.ticket, p.status, p.assignee].join(" ").toLowerCase().includes(q),
+          )
           const seg = (k, label, n) =>
             `<button type="button" class="pseg-i ${P.prf === k ? "on" : ""}" data-prf="${k}">${label}<span>${n}</span></button>`
-          const h = `<div class="prbar"><span class="pseg">${seg("mine", "Mine", PRS.length)}${seg("req", "Review requested", REQ.length)}</span><span class="sp"></span><span data-tip="2 GitHub repos">updated just now</span><button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic("refresh")}</button></div>`
+          const cycles = [setCfg.teamPAY && "PAY Cycle 24", setCfg.teamWEB && "WEB Cycle 9"].filter(Boolean).join(", ")
+          const updated = sprint
+            ? `<span data-tip="${cycles ? `${cycles}, ends Dec 17` : ""}">updated just now</span>`
+            : '<span data-tip="2 GitHub repos">updated just now</span>'
+          const h = `<div class="prbar"><span class="pseg">${seg("mine", "Mine", PRS.length)}${seg("req", "Review requested", REQ.length)}${setCfg.sprint ? seg("sprint", "Sprint", sprintRows.length) : ""}</span><span class="sp"></span>${updated}<button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic("refresh")}</button></div>`
+          if (sprint && !sprintRows.length)
+            return h + emptyHTML("No tickets in your teams' current cycles have an open pull request linked.")
           if (!l.length) return h + emptyHTML("No matching pull requests", clearBtn)
-          return (
-            h +
-            `<div class="wts-pr-list">${l.map((p) => desktopPreview.prRow(p, `data-nav data-prn="${p.n}"`)).join("")}</div>`
-          )
+          const row = (p) =>
+            sprint
+              ? desktopPreview.sprintRow(p, `data-nav data-prn="${p.n}"`)
+              : desktopPreview.prRow(p, `data-nav data-prn="${p.n}"`)
+          return h + `<div class="wts-pr-list">${l.map(row).join("")}</div>`
         }
         function revealListRow(list, row) {
           const bounds = list.getBoundingClientRect(),
@@ -7971,8 +8141,9 @@
         $$("[data-pop-example]").forEach((button) =>
           button.addEventListener("click", () => {
             const example = button.dataset.popExample
-            const tab = { pr: 3, active: 1, alias: 2 }[example]
+            const tab = { pr: 3, sprint: 3, active: 1, alias: 2 }[example]
             if (example === "pr") P.prf = "mine"
+            if (example === "sprint") P.prf = "sprint"
             P.qs[tab] = example === "pr" ? `#${reviewFixtures.refunds.number}` : ""
             P.step = example === "alias" ? newList()[0]?.name : null
             P.aq = ""
@@ -8028,9 +8199,11 @@
             e.preventDefault()
             return
           }
-          // On the PRs tab, Left and Right first move between Mine and Review requested, then on to the next tab.
-          const toward = e.key === "ArrowLeft" ? "mine" : e.key === "ArrowRight" ? "req" : null
-          if (toward && !P.step && P.tab === 3 && P.prf !== toward && !(inInput && e.target.value)) {
+          // On the PRs tab, Left and Right first move through its lists, then on to the next tab.
+          const lists = setCfg.sprint ? ["mine", "req", "sprint"] : ["mine", "req"]
+          const at = lists.indexOf(P.prf)
+          const toward = e.key === "ArrowLeft" ? lists[at - 1] : e.key === "ArrowRight" ? lists[at + 1] : null
+          if (toward && !P.step && P.tab === 3 && !(inInput && e.target.value)) {
             e.preventDefault()
             P.prf = toward
             P.hl = -1
@@ -8168,6 +8341,16 @@
             parts: ["status-sidebar", "legend"],
           },
           {
+            id: "tour-pr-icon",
+            siteId: "pr-icon",
+            chapter: "PR icon",
+            title: "Every shade of pull request.",
+            w: 1080,
+            cue: "",
+            split: true,
+            parts: ["pr-sidebar", "pr-legend"],
+          },
+          {
             id: "tour-settings",
             siteId: "settings",
             chapter: "Settings",
@@ -8182,7 +8365,7 @@
             title: "A PR number is a search term.",
             parts: ["keys", "pop"],
             split: true,
-            cue: `Press <kbd>Shift+Tab</kbd> in Desktop’s message box to open Sessions. Try the eye beside the keyboard icon (or <kbd>F6</kbd>) to hide a tab, then press <kbd>Tab</kbd> to cycle through the tabs you kept.`,
+            cue: `Press <kbd>Shift+Tab</kbd> in Desktop’s message box to open Sessions. Try the eye beside the keyboard icon (or <kbd>F6</kbd>) to hide a tab, then press <kbd>Tab</kbd> to cycle through the tabs you kept. On <strong>PRs</strong>, <kbd>→</kbd> reaches <strong>Sprint</strong>: your Linear cycle’s tickets with open pull requests.`,
           },
           {
             id: "tour-review-flow",
@@ -8256,13 +8439,17 @@
             launchReviewDemo(authorCase)
             return showAuthorReview(authorCase)
           }
-          const folder = BASE.folders.find((f) => f.prn === number)
+          const folder = [...BASE.folders, ...Object.values(PR_CASES)].find((f) => f.prn === number)
           if (!folder) return
+          const status = [
+            { draft: "Draft", open: "Open", merged: "Merged" }[folder.pr],
+            ...prFacts(folder).map(([, text]) => text),
+          ].join(" · ")
           desktopPreview.open(document.activeElement, {
             title: `Sidebar example · #${number}`,
             description: "PR header excerpt",
             body: `<div class="wpr-head"><div class="wpr-title-row"><span class="wpr-state-icon" data-kind="${folder.pr}">${ic(folder.pr === "merged" ? "pr-merged" : "pr")}</span><h4 class="wpr-title">${esc(folder.prt)}</h4></div>
-    <div class="wpr-meta-stack"><span class="wpr-branch-inline">${esc(folder.branch)} → main</span><span class="wpr-muted">${folder.pr === "draft" ? "Draft" : "Merged"}</span></div></div>`,
+    <div class="wpr-meta-stack"><span class="wpr-branch-inline">${esc(folder.branch)} → main</span><span class="wpr-muted">${esc(status)}</span></div></div>`,
           })
         }
         function launchReviewDemo(key) {
@@ -8309,6 +8496,110 @@
         glanceM.folders[1].sessions[3].status = "unread"
         const glanceEl = $('[data-present="status-sidebar"]')
         mountSidebar(glanceEl, glanceM, { time: false })
+        const prCase = (name, branch, prn, prt, pr) => ({
+          name,
+          branch,
+          prn,
+          prt,
+          pr: "open",
+          down: 0,
+          up: 0,
+          changed: 0,
+          collapsed: true,
+          sessions: [{ title: prt, time: "1h" }],
+          ...pr,
+        })
+        const prFolder = (number) => {
+          const f = BASE.folders.find((f) => f.prn === number)
+          return { ...f, collapsed: true, sessions: [{ title: f.prt, time: "1h" }] }
+        }
+        const PR_CASES = {
+          changes: prFolder(reviewFixtures.refunds.number),
+          failing: prCase("ledger-flake", "fix/ledger-flake", 486, "test(ledger): stop the midnight flake", {
+            review: "REVIEW_REQUIRED",
+            checks: "FAILURE",
+            merge: "BLOCKED",
+          }),
+          conflicts: prCase("multi-currency", "feat/multi-currency", 474, "feat(fx): settle in the payer currency", {
+            review: "APPROVED",
+            checks: "SUCCESS",
+            merge: "DIRTY",
+          }),
+          threads: prCase("refund-webhooks", "feat/refund-webhooks", 488, "feat(webhooks): emit refund.updated", {
+            review: "REVIEW_REQUIRED",
+            checks: "SUCCESS",
+            merge: "BLOCKED",
+            unresolved: 2,
+          }),
+          running: prCase("bump-sdk", "chore/bump-sdk", 490, "chore(deps): bump the payments SDK", {
+            review: "APPROVED",
+            checks: "PENDING",
+            merge: "BLOCKED",
+          }),
+          behind: prCase("receipt-pdf", "feat/receipt-pdf", 477, "feat(receipts): attach a PDF copy", {
+            review: "APPROVED",
+            checks: "SUCCESS",
+            merge: "BEHIND",
+          }),
+          ruled: prCase("payout-cap", "feat/payout-cap", 485, "feat(payouts): cap daily payouts", {
+            review: "APPROVED",
+            checks: "SUCCESS",
+            merge: "BLOCKED",
+          }),
+          ready: prCase(
+            "receipt-id",
+            reviewFixtures.ready.branch,
+            reviewFixtures.ready.number,
+            reviewFixtures.ready.title,
+            { review: "APPROVED", checks: "SUCCESS", merge: "CLEAN" },
+          ),
+          noReview: prCase("docs-typos", "docs/typos", 491, "docs: fix typos in the refunds guide", {
+            checks: "SUCCESS",
+            merge: "CLEAN",
+          }),
+          review: prCase("audit-log", "feat/audit-log", 489, "feat(audit): log refund approvals", {
+            review: "REVIEW_REQUIRED",
+            checks: "SUCCESS",
+            merge: "BLOCKED",
+          }),
+          draft: prFolder(reviewFixtures.draft.number),
+          merged: prFolder(1124),
+        }
+        mountSidebar(
+          $('[data-present="pr-sidebar"]'),
+          { pinned: [], folders: clone(Object.values(PR_CASES)) },
+          {
+            time: false,
+          },
+        )
+        const PR_LEGEND = [
+          [["changes", "failing", "conflicts"], "Red", "Changes requested, a failing check or merge conflicts."],
+          [
+            ["threads"],
+            "Blue",
+            "Open review threads or unread conversation comments, and nothing red. Blue means only this.",
+          ],
+          [["running"], "Amber, pulsing", "Checks are running."],
+          [
+            ["behind", "ruled"],
+            "Amber",
+            "Merging is blocked: the repo requires an up-to-date branch and the base moved on, or a rule still blocks a PR whose reviews are done.",
+          ],
+          [
+            ["ready", "noReview"],
+            "Green",
+            "Approved (or the repo requires no review), checks passed and nothing blocks the merge.",
+          ],
+          [["review", "draft", "merged"], "No dot", "Waiting for review, a draft (grey icon) or merged (purple icon)."],
+        ]
+        $('[data-present="pr-legend"]').innerHTML = PR_LEGEND.map(
+          ([keys, name, text]) =>
+            `<div><span class="sym app pr-sym">${keys.map((key) => prIcon(PR_CASES[key])).join("")}</span><span><b>${name}</b>${text}</span></div>`,
+        ).join("")
+        $('[data-present="pr-legend"]').addEventListener("click", (e) => {
+          const icon = e.target.closest('[data-act="pr"]')
+          if (icon) openDemoPr(Number(icon.dataset.prNumber))
+        })
         setInterval(() => {
           tickModel(glanceM)
           paintTimers(glanceEl, glanceM)

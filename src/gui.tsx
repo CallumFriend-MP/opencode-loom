@@ -29,6 +29,7 @@ import {
   Style,
   TitlebarItem,
   type PanelTab,
+  type Persisted,
   type SessionRef,
 } from "@opencode/plugin/gui"
 import type { OpenCodeClient } from "@opencode/client"
@@ -53,6 +54,12 @@ import {
   type ReviewCheckout,
   type ReviewPrItem,
   type ReviewPrSearch,
+  type SprintPullRequest,
+  type SprintPullRequests,
+  type SprintTicket,
+  type LinearTeamInfo,
+  type LinearAuth,
+  type LinearSignIn,
 } from "./rpc"
 import changes from "./icons/changes.svg?raw"
 import collapseH from "./icons/collapse-h.svg?raw"
@@ -83,6 +90,8 @@ const GIT_REFRESH_MS = 10_000
 const GIT_FULL_REFRESH_MS = 60_000
 const DIALOG_TABS = ["all", "active", "new", "prs"] as const
 type DialogTab = (typeof DIALOG_TABS)[number]
+// The PRs tab's lists, in the order Left and Right move through them.
+type PrView = "mine" | "requested" | "sprint"
 
 // Events that add, remove or move sessions in the list.
 const SESSION_LIST_EVENTS = [
@@ -384,6 +393,20 @@ const basename = (path: string) =>
     .split(/[\\/]/)
     .pop() || path
 
+const isInside = (root: string, path: string) => {
+  const trim = (value: string) => value.replace(/[\\/]+$/, "")
+  const base = trim(root)
+  const inner = trim(path)
+  return inner === base || inner.startsWith(`${base}/`) || inner.startsWith(`${base}\\`)
+}
+
+// The client throws the server's declared errors as plain objects, e.g. `{ _tag, data: { message } }`.
+const serverError = (cause: unknown): { message: string; forceRequired: boolean } => {
+  const data = (cause as { data?: { message?: unknown; forceRequired?: unknown } } | undefined)?.data
+  if (data && typeof data.message === "string") return { message: data.message, forceRequired: !!data.forceRequired }
+  return { message: cause instanceof Error ? cause.message : String(cause), forceRequired: false }
+}
+
 // The two largest units, e.g. "45s", "1m 05s", "1h 23m", "1d 2h".
 const RUN_GRACE_MS = 2_000
 const ATTENTION_DELAY_MS = 1_200
@@ -409,6 +432,8 @@ const BRANCH_PRS_REFRESH_MS = 30_000
 const BRANCH_PRS_STARTUP_MS = 3_000
 // How long the PRs tab must stay selected before it loads, so Tab cycling past it doesn't run gh.
 const PRS_TAB_DELAY_MS = 300
+// How often a missing Linear MCP server is looked for again, so connecting one later shows the Sprint list.
+const LINEAR_RECHECK_MS = 5 * 60_000
 const POPUP_HINT_USES = 3
 const DAY_MS = 24 * 60 * 60 * 1000
 // "Idle after" choices in the sidebar filter, in days.
@@ -440,6 +465,26 @@ const relativeTime = (time: number, now: number) => {
   const days = Math.round(hours / 24)
   if (days < 30) return `${days}d`
   return `${Math.round(days / 30)}mo`
+}
+
+// The host turns a global store's `value` undefined once the plugin is disposed, while panels it renders can still
+// re-run one last time; each handle here keeps answering with its last loaded value instead.
+function heldStores<S extends Record<string, Persisted<object, object>>>(stores: S): S {
+  const held = Object.entries(stores).map(([name, handle]) => {
+    let last = handle.value
+    const wrapped: Persisted<object, object> = {
+      get value() {
+        const current = handle.value
+        if (current !== undefined) last = current
+        return last
+      },
+      ready: () => handle.ready(),
+      update: (mutate) => handle.update(mutate),
+      set: (next) => handle.set(next),
+    }
+    return [name, wrapped] as const
+  })
+  return Object.fromEntries(held) as S
 }
 
 export default Plugin.define({
@@ -516,6 +561,8 @@ export default Plugin.define({
             review: Schema.optional(Schema.String),
             checks: Schema.optional(Schema.String),
             mergeState: Schema.optional(Schema.String),
+            unresolved: Schema.optional(Schema.Number),
+            othersCommentedAt: Schema.optional(Schema.Number),
           }),
         ),
       }),
@@ -588,6 +635,10 @@ export default Plugin.define({
     // What happens when the agent creates a pull request: open it in the session's PR panel, offer it in a pill above
     // the message box, or nothing. A PR the agent is asked to show always opens.
     agentPrs: Store.global(Schema.Struct({ mode: Schema.Literals(["open", "suggest", "off"]) }), { mode: "open" }),
+    // The PRs tab's Sprint list, offered while a Linear MCP server is connected.
+    sprintPrs: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    // Linear team ids left out of the Sprint list; teams the user joins later show by default.
+    sprintTeams: Store.global(Schema.Struct({ hidden: Schema.Array(Schema.String) }), { hidden: [] }),
     // Agent PR offers already dealt with (opened, picked from the pill, or dismissed), by session and offer time.
     agentPrsHandled: Store.global(
       Schema.Struct({ list: Schema.Array(Schema.Struct({ session: Schema.String, at: Schema.Number })) }),
@@ -644,6 +695,12 @@ export default Plugin.define({
     // Per PR: unread conversation comments as of the PR panel's last load, for the PRs tab and PR tooltips.
     convoUnread: Store.global(
       Schema.Struct({ list: Schema.Array(Schema.Struct({ key: Schema.String, count: Schema.Number })) }),
+      { list: [] },
+    ),
+    // Per PR: the newest conversation comment the PR panel has loaded (0 when it had none), so the sidebar can tell
+    // when someone commented on a PR since, or on one never opened there.
+    convoLatest: Store.global(
+      Schema.Struct({ list: Schema.Array(Schema.Struct({ key: Schema.String, at: Schema.Number })) }),
       { list: [] },
     ),
     // The folder each project's last PR review used, offered first next time.
@@ -740,7 +797,7 @@ export default Plugin.define({
       "hints.review": "review here",
       "hints.jump": "jump to tab",
       "hints.menu": "actions",
-      "hints.prFilter": "Mine / Review requested",
+      "hints.prFilter": "Switch PR list",
       "hints.noCheckout": "open without checkout",
       "hints.hide": "Hide",
       "dialog.tabCount.active.one": "1 session needs a look",
@@ -765,6 +822,14 @@ export default Plugin.define({
       "prs.mine": "Mine",
       "prs.requested": "Review requested",
       "prs.noneRequested": "No pull requests are waiting on your review.",
+      "prs.sprint": "Sprint",
+      "prs.sprintLoading": "Loading sprint tickets from Linear…",
+      "prs.sprintNone": "No tickets in your teams' current cycles have an open pull request linked.",
+      "prs.sprintNoCycles": "None of your Linear teams has a current cycle.",
+      "prs.sprintUnavailable": "Connect a Linear MCP server in OpenCode to see your sprint's pull requests here.",
+      "prs.sprintFailed": "Couldn't load sprint tickets: {{message}}",
+      "prs.sprintCycles": "{{cycles}}, ends {{date}}",
+      "prs.openTicket": "Open {{id}} in Linear",
       "prs.refreshFailed": "Refresh failed: {{message}}",
       "prs.retry": "Retry",
       "prs.copyLogin": "Copy “gh auth login”",
@@ -774,8 +839,6 @@ export default Plugin.define({
       "prs.by": "by {{author}}",
       "prs.notCheckedOut": "not checked out",
       "prs.opensNoCheckout": "opens in {{folder}} without checkout",
-      "prs.checksFailing": "failing",
-      "prs.checksRunningShort": "running",
       "prs.repos.one": "{{count}} GitHub repo",
       "prs.repos.other": "{{count}} GitHub repos",
       "prs.missing": "Install the GitHub CLI (gh) to see your pull requests here.",
@@ -796,9 +859,10 @@ export default Plugin.define({
       "prs.comments.other": "{{count}} comments",
       "prs.unresolved.one": "{{count}} unresolved review thread",
       "prs.unresolved.other": "{{count}} unresolved review threads",
-      "prs.open": "{{count}} open",
-      "prs.unreadComments.one": "{{count}} unread comment",
-      "prs.unreadComments.other": "{{count}} unread comments",
+      "prs.behindBlocks": "Behind base, blocks merging",
+      "prs.newComments": "New conversation comments",
+      "prs.unreadComments.one": "{{count}} unread conversation comment",
+      "prs.unreadComments.other": "{{count}} unread conversation comments",
       "pr.title": "Pull request",
       "pr.more": "More options",
       "pr.tab.threads": "Threads",
@@ -825,6 +889,12 @@ export default Plugin.define({
         "Resolve the merge conflicts between this pull request and {{base}}.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Fetch and merge the latest {{base}} into it. Merge rather than rebase unless the repo clearly expects rebasing, and ask me before any force-push.\n3. Resolve each conflict so both sides' changes keep working. If you can't tell what the right result is, stop and ask.\n4. Run the relevant checks, commit the merge, and push.",
       "pr.blocker.behind": "Behind base",
       "pr.behindNotice": "{{base}} has new commits",
+      "pr.behindUpdate": "Update",
+      "pr.behindCount.one": "{{base}} has 1 new commit",
+      "pr.behindCount.other": "{{base}} has {{count}} new commits",
+      "pr.behindNotRequired.one": "{{base}} has 1 new commit. Not required to merge.",
+      "pr.behindNotRequired.other": "{{base}} has {{count}} new commits. Not required to merge.",
+      "pr.askMergeBaseMenu": "Ask agent to merge {{base}} locally",
       "pr.updateWithMerge": "Update with merge",
       "pr.updateWithRebase": "Update with rebase",
       "pr.updateWithMergeHint":
@@ -931,6 +1001,10 @@ export default Plugin.define({
       "pr.reviewer.approved": "Approved",
       "pr.reviewer.changes": "Changes requested",
       "pr.reviewer.pending": "Review requested",
+      "pr.reviewer.when": "{{state}} {{age}} ago",
+      "pr.reviewer.justNow": "{{state}} just now",
+      "pr.reviewer.teamPending": "Review requested from the team",
+      "pr.reviewer.open": "Click to open on GitHub",
       "pr.new": "New",
       "pr.newThread": "New thread",
       "pr.newCount": "{{count}} new",
@@ -962,7 +1036,7 @@ export default Plugin.define({
       "pr.conflicts": "Conflicts",
       "pr.readyToMerge": "Ready to merge",
       "pr.behindBase": "Behind base",
-      "pr.blocked": "Blocked",
+      "pr.blocked": "Blocked by a branch rule",
       "pr.author": "Author",
       "pr.bot": "Bot",
       "pr.files.one": "1 file",
@@ -1030,6 +1104,52 @@ export default Plugin.define({
       "settings.agentPrs.open": "Open in a PR tab",
       "settings.agentPrs.suggest": "Offer above the message box",
       "settings.agentPrs.off": "Do nothing",
+      "settings.linear": "Linear",
+      "settings.linearTeams": "Teams in the Sprint list",
+      "settings.linearTeamsDescription":
+        "Turn off the teams whose tickets you don't want in the PRs tab's Sprint list. Teams you join later are shown.",
+      "settings.linearTeamCycle": "{{key}} · {{cycle}}",
+      "settings.linearTeamNoCycle": "{{key}} · No current cycle",
+      "settings.linearTeamsLoading": "Loading your Linear teams…",
+      "settings.linearTeamsNone": "You aren't a member of any Linear team.",
+      "settings.linearUnavailable": "Connect a Linear MCP server in OpenCode to choose teams.",
+      "settings.linearTeamsFailed": "Couldn't load your Linear teams: {{message}}",
+      "settings.linearTeamsRefresh": "Refresh",
+      "settings.linearTeamsChoose": "Choose",
+      "settings.linearTeamsSummary": "{{shown}} of {{total}} teams shown in the Sprint list.",
+      "settings.linearAccount": "Linear account",
+      "settings.linearAccountDescription":
+        "Which Linear MCP server and sign-in Loom uses, who you're signed in as, and a way to sign in again.",
+      "settings.linearAuthLoading": "Checking how Loom reaches Linear…",
+      "settings.linearAuth.viewer": "Signed in as {{viewer}}.",
+      "settings.linearAuth.connected": "Connected through the “{{server}}” MCP server with {{method}}.",
+      "settings.linearAuth.credential": "OpenCode credential: {{account}}.",
+      "settings.linearAuth.needsAuth": "The “{{server}}” MCP server needs you to sign in to Linear.",
+      "settings.linearAuth.pending": "Connecting to the “{{server}}” MCP server…",
+      "settings.linearAuth.disabled": "The “{{server}}” MCP server is turned off in OpenCode.",
+      "settings.linearAuth.failed": "The “{{server}}” MCP server couldn't connect: {{message}}",
+      "settings.linearMethod.oauth": "OAuth (OpenCode's sign-in)",
+      "settings.linearMethod.key": "an API key",
+      "settings.linearMethod.external": "an external sign-in",
+      "settings.linearMethod.env": "the {{name}} environment variable",
+      "settings.linearMethod.none": "its own configuration, without an OpenCode sign-in",
+      "linear.signIn": "Sign in",
+      "linear.signInAgain": "Sign in again",
+      "linear.signInWaiting": "Approve access in the browser, then come back here.",
+      "linear.signInOpen": "Open browser again",
+      "linear.signInCancel": "Cancel",
+      "linear.signInCode": "Code or redirect URL",
+      "linear.signInCodeHint":
+        "If the browser shows a code, or can't get back to OpenCode, paste the code or the page's address here.",
+      "linear.signInSubmit": "Submit",
+      "linear.signedIn": "Signed in to Linear",
+      "linear.signInFailed": "Linear sign-in failed",
+      "linear.signInExpired": "The Linear sign-in expired. Start it again.",
+      "linear.signInUnavailable": "This Linear MCP server doesn't offer a sign-in in OpenCode.",
+      "prs.sprintNeedsAuth": "Sign in to Linear to see your sprint's pull requests.",
+      "settings.sprintPrs": "Sprint pull requests",
+      "settings.sprintPrsDescription":
+        "In the PRs tab, list in-progress tickets in your Linear teams' current cycles that have an open pull request linked. Needs a Linear MCP server connected in OpenCode.",
       "agentPr.label": "PR #{{number}}",
       "agentPr.title": "The agent opened {{repo}}#{{number}}",
       "agentPr.labelMany": "{{count}} PRs",
@@ -1178,6 +1298,23 @@ export default Plugin.define({
       markUnread: "Mark as unread",
       markRead: "Mark as read",
       hideFolder: "Hide folder",
+      "worktree.delete": "Delete worktree",
+      "worktree.deleteTitle": "Delete the worktree “{{folder}}”?",
+      "worktree.deleteDescription": "Removes {{path}} from disk.",
+      "worktree.deleteKeepsBranch": "The branch {{branch}} stays.",
+      "worktree.deleteDetached": "It isn't on a branch, so commits made here that no branch contains will be lost.",
+      "worktree.dirtyTitle": "Delete {{folder}} with its changes?",
+      "worktree.dirtyDescription": "It has uncommitted changes or untracked files. Deleting it loses them.",
+      "worktree.deleteAnyway": "Delete anyway",
+      "worktree.deleteChanges.one": "1 uncommitted change will be lost.",
+      "worktree.deleteChanges.other": "{{count}} uncommitted changes will be lost.",
+      "worktree.deleteSessions.one": "Its session is archived.",
+      "worktree.deleteSessions.other": "Its {{count}} sessions are archived.",
+      "worktree.deleteRunning": "A session in it is still running.",
+      "worktree.deleteConfirm": "Delete",
+      "worktree.deleting": "Deleting {{folder}}…",
+      "worktree.deleted": "Deleted worktree {{folder}}",
+      "worktree.deleteFailed": "Couldn't delete {{folder}}",
       "git.pull": "Pull",
       "git.push": "Push",
       "git.switch": "Switch branch",
@@ -1514,12 +1651,13 @@ export default Plugin.define({
     },
   },
   setup(ctx) {
+    const stores = heldStores(ctx.stores)
     ctx.add(Style, css)
     ctx.add(Style, changesCss)
 
     const server = () => ctx.servers.get(SERVER)
     // Until the server's list arrives, the sidebar draws the one saved at the end of the last load.
-    const snapshot = ctx.stores.snapshot.value
+    const snapshot = stores.snapshot.value
     const [sessions, setSessions] = createSignal<SessionRow[] | undefined>(
       snapshot.sessions.length > 0
         ? snapshot.sessions.map((row) => ({
@@ -1576,7 +1714,7 @@ export default Plugin.define({
         const text = JSON.stringify(next)
         if (text === savedSnapshot) return
         savedSnapshot = text
-        ctx.stores.snapshot.set(next)
+        stores.snapshot.set(next)
       }, SNAPSHOT_DELAY_MS)
     }
     const [error, setError] = createSignal<unknown>()
@@ -1603,16 +1741,24 @@ export default Plugin.define({
       // The worktree list can include the main checkout, which is the project's own folder.
       directories: [...new Set([project.canonical, ...directories])],
     })
-    const withWorktrees = (client: OpenCodeClient, list: ProjectInfo[]): Promise<ProjectRow[]> =>
-      Promise.all(
+    // Only worktrees with a strategy can be removed; the others in the list are folders OpenCode searches for checkouts.
+    const withWorktrees = async (client: OpenCodeClient, list: ProjectInfo[]) => {
+      const removable: string[] = []
+      const rows = await Promise.all(
         list.map(async (project) => {
           const worktrees = await client.worktree.list({ projectID: project.id }).catch(() => [])
+          for (const worktree of worktrees) {
+            if (worktree.strategy && worktree.directory !== project.canonical) removable.push(worktree.directory)
+          }
           return projectRow(
             project,
             worktrees.map((worktree) => worktree.directory),
           )
         }),
       )
+      return { rows, removable }
+    }
+    const [removableWorktrees, setRemovableWorktrees] = createSignal<ReadonlySet<string>>(new Set())
 
     type SessionInfo = Awaited<ReturnType<OpenCodeClient["session"]["get"]>>
     const sessionRow = (info: SessionInfo): SessionRow => ({
@@ -1676,7 +1822,10 @@ export default Plugin.define({
         } while (cursor && rows.length < MAX_SESSIONS)
         const loadedProjects = await projectRows
         if (current !== generation) return
-        if (loadedProjects) setProjects(loadedProjects)
+        if (loadedProjects) {
+          setProjects(loadedProjects.rows)
+          setRemovableWorktrees(new Set(loadedProjects.removable))
+        }
         const shown = sessionsById()
         setSessions(
           rows.map((row) => {
@@ -1755,7 +1904,7 @@ export default Plugin.define({
       Object.fromEntries(snapshot.git.map((state) => [state.directory, { ...state }])),
     )
     const gitDirectories = createMemo(() => {
-      const hidden = new Set(ctx.stores.folders.value.hidden)
+      const hidden = new Set(stores.folders.value.hidden)
       return [
         ...new Set([
           ...projects().flatMap((project) => project.directories),
@@ -1880,7 +2029,7 @@ export default Plugin.define({
     const fetchRemotes = async () => {
       const ref = server()
       const directories = gitDirectories()
-      const minutes = ctx.stores.fetch.value.minutes
+      const minutes = stores.fetch.value.minutes
       if (!ref || minutes <= 0 || directories.length === 0 || document.hidden || !document.hasFocus()) return
       try {
         const { fetched } = (await ref.client.rpc(Loom).gitFetch({ directories, periodMs: minutes * 60_000 })) as {
@@ -2025,41 +2174,77 @@ export default Plugin.define({
       clearTimeout(branchPrTimer)
       clearInterval(branchPrInterval)
     })
-    const markBranchPrMerged = (target: { repo: string; number: number }) => {
+    // Applies what the PR panel just loaded to the folders showing that PR, ahead of the sidebar's next refresh.
+    const patchBranchPr = (
+      target: { repo: string; number: number },
+      stale: (pr: BranchPullRequest) => boolean,
+      patch: Partial<BranchPullRequest>,
+    ) => {
       const repo = target.repo.toLowerCase()
       const current = branchPrs()
-      const stale = Object.entries(current).filter(
-        ([, pr]) => pr.repo.toLowerCase() === repo && pr.number === target.number && pr.state !== "merged",
+      const matches = Object.entries(current).filter(
+        ([, pr]) => pr.repo.toLowerCase() === repo && pr.number === target.number && stale(pr),
       )
-      if (stale.length === 0) return
-      // Drops any sidebar load already in flight, which may have been answered before the merge.
+      if (matches.length === 0) return
+      // Drops any sidebar load already in flight, which may have been answered before the panel's load.
       branchPrsGen++
-      setBranchPrs({ ...current, ...Object.fromEntries(stale.map(([dir, pr]) => [dir, { ...pr, state: "merged" }])) })
+      setBranchPrs({ ...current, ...Object.fromEntries(matches.map(([dir, pr]) => [dir, { ...pr, ...patch }])) })
       saveSnapshot()
     }
+    const markBranchPrMerged = (target: { repo: string; number: number }) =>
+      patchBranchPr(target, (pr) => pr.state !== "merged", { state: "merged" })
+    const setBranchPrUnresolved = (target: { repo: string; number: number }, unresolved: number) =>
+      patchBranchPr(target, (pr) => pr.unresolved !== unresolved, { unresolved })
     const branchPr = (directory: string) => {
       const current = branchPrs()[directory]
       return current && current.branch === branch(directory) ? current : undefined
     }
-    // How close an open PR is to merging, for the mark beside its icon: ready (approved and mergeable), attention
-    // (changes requested, failing checks or conflicts), running (checks in progress), or none worth showing.
-    const prReadiness = (pr: BranchPullRequest): "ready" | "attention" | "running" | undefined => {
+    // The panel keys PRs by the repo name of whatever opened it, and a folder's remote URL may differ in case. Lists are
+    // in write order, so the last match is the latest.
+    const prEntries = <T extends { key: string }>(list: readonly T[], key: string) =>
+      list.filter((entry) => entry.key.toLowerCase() === key.toLowerCase())
+    const dropPrEntries = (list: { key: string }[], key: string) => {
+      for (let index = list.length - 1; index >= 0; index--)
+        if (list[index]!.key.toLowerCase() === key.toLowerCase()) list.splice(index, 1)
+    }
+    const prEntry = <T extends { key: string }>(list: readonly T[], repo: string, number: number) =>
+      prEntries(list, `${repo}#${number}`).at(-1)
+    const unreadOf = (repo: string, number: number) => prEntry(stores.convoUnread.value.list, repo, number)?.count ?? 0
+    // Someone else commented after the PR panel last loaded this PR, or on a PR never loaded there.
+    const commentedSince = (pr: BranchPullRequest) => {
+      if (!pr.othersCommentedAt || !stores.convoLatest.ready()) return false
+      const loaded = prEntry(stores.convoLatest.value.list, pr.repo, pr.number)?.at
+      return loaded === undefined || pr.othersCommentedAt > loaded
+    }
+    // The one mark beside an open PR's icon, most urgent first: attention (changes requested, failing checks or
+    // conflicts), unresolved (open review threads or unread conversation comments), running (checks in progress),
+    // waiting (blocked though reviews are satisfied; GitHub reports BEHIND only when an up-to-date branch is required
+    // and nothing else blocks), ready (mergeable with reviews satisfied), or none worth showing. Reviews are satisfied
+    // when approved, or when the repo requires none and GitHub reports no review decision.
+    type PrReadiness = "attention" | "unresolved" | "running" | "waiting" | "ready"
+    const prReadiness = (pr: BranchPullRequest): PrReadiness | undefined => {
       if (pr.state !== "open") return undefined
       if (pr.review === "CHANGES_REQUESTED" || pr.checks === "FAILURE" || pr.checks === "ERROR") return "attention"
       if (pr.mergeState === "DIRTY") return "attention"
+      if ((pr.unresolved ?? 0) > 0 || unreadOf(pr.repo, pr.number) > 0 || commentedSince(pr)) return "unresolved"
       if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return "running"
-      if (pr.mergeState === "CLEAN" && pr.review !== "REVIEW_REQUIRED") return "ready"
+      const reviewed = pr.review !== "REVIEW_REQUIRED"
+      if (pr.mergeState === "BEHIND" || (pr.mergeState === "BLOCKED" && reviewed)) return "waiting"
+      if (pr.mergeState === "CLEAN" && reviewed) return "ready"
       return undefined
     }
     type PrFact = { label: string; tone: "good" | "bad" | "wait" | "neutral" | "new" }
-    const unreadOf = (repo: string, number: number) =>
-      ctx.stores.convoUnread.value.list.find((entry) => entry.key === `${repo}#${number}`)?.count ?? 0
     const prStateLabel = (pr: BranchPullRequest) =>
       ctx.t(pr.state === "draft" ? "prs.draft" : pr.state === "merged" ? "pr.merged" : "pr.open")
     // What GitHub reported about an open PR's review, checks and merging, one fact each.
     const prFacts = (pr: BranchPullRequest): PrFact[] => {
       const unread = pr.state === "merged" ? 0 : unreadOf(pr.repo, pr.number)
-      const unreadFact: PrFact[] = unread > 0 ? [{ label: ctx.plural("prs.unreadComments", unread), tone: "new" }] : []
+      const unreadFact: PrFact[] =
+        unread > 0
+          ? [{ label: ctx.plural("prs.unreadComments", unread), tone: "new" }]
+          : pr.state !== "merged" && commentedSince(pr)
+            ? [{ label: ctx.t("prs.newComments"), tone: "new" }]
+            : []
       if (pr.state !== "open") return unreadFact
       const facts: PrFact[] = []
       if (pr.review === "APPROVED") facts.push({ label: ctx.t("prs.approved"), tone: "good" })
@@ -2072,8 +2257,15 @@ export default Plugin.define({
         facts.push({ label: ctx.t("prs.checksRunning"), tone: "wait" })
       if (pr.mergeState === "CLEAN") facts.push({ label: ctx.t("pr.readyToMerge"), tone: "good" })
       if (pr.mergeState === "DIRTY") facts.push({ label: ctx.t("pr.conflicts"), tone: "bad" })
-      if (pr.mergeState === "BEHIND") facts.push({ label: ctx.t("pr.behindBase"), tone: "neutral" })
-      if (pr.mergeState === "BLOCKED") facts.push({ label: ctx.t("pr.blocked"), tone: "neutral" })
+      if (pr.mergeState === "BEHIND") facts.push({ label: ctx.t("prs.behindBlocks"), tone: "neutral" })
+      // GitHub doesn't say which rule blocks, so the line shows only when no other fact accounts for it.
+      const blockExplained =
+        pr.review === "REVIEW_REQUIRED" ||
+        pr.review === "CHANGES_REQUESTED" ||
+        (!!pr.checks && pr.checks !== "SUCCESS") ||
+        !!pr.unresolved
+      if (pr.mergeState === "BLOCKED" && !blockExplained) facts.push({ label: ctx.t("pr.blocked"), tone: "neutral" })
+      if (pr.unresolved) facts.push({ label: ctx.plural("prs.unresolved", pr.unresolved), tone: "new" })
       return [...facts, ...unreadFact]
     }
     // One line for screen readers; the tooltip shows the same as a card.
@@ -2110,7 +2302,7 @@ export default Plugin.define({
     // "#123" also matches the folder whose checked-out branch has pull request 123.
     const folderMatches = (directory: string, needle: string) =>
       basename(directory).toLowerCase().includes(needle) ||
-      (ctx.stores.branchLine.value.shown && (branch(directory) ?? "").toLowerCase().includes(needle)) ||
+      (stores.branchLine.value.shown && (branch(directory) ?? "").toLowerCase().includes(needle)) ||
       (/^#\d+$/.test(needle) && branchPr(directory)?.number === Number(needle.slice(1)))
     const sessionMatches = (session: SessionRow, needle: string) =>
       !needle || session.title.toLowerCase().includes(needle) || folderMatches(session.directory, needle)
@@ -2173,7 +2365,7 @@ export default Plugin.define({
       }
 
       let list = [...groups.values()]
-      const hidden = new Set(ctx.stores.folders.value.hidden)
+      const hidden = new Set(stores.folders.value.hidden)
       if (hidden.size > 0) {
         for (const project of list) {
           project.worktrees = project.worktrees.filter((worktree) => !hidden.has(worktree.directory))
@@ -2209,9 +2401,9 @@ export default Plugin.define({
       return list
     }
 
-    const collapsed = (key: string) => ctx.stores.tree.value.collapsed.includes(key)
+    const collapsed = (key: string) => stores.tree.value.collapsed.includes(key)
     const toggleCollapsed = (key: string) =>
-      ctx.stores.tree.update((draft) => {
+      stores.tree.update((draft) => {
         const index = draft.collapsed.indexOf(key)
         if (index === -1) draft.collapsed.push(key)
         else draft.collapsed.splice(index, 1)
@@ -2219,8 +2411,8 @@ export default Plugin.define({
       })
     const expandDirectory = (directory: string) => {
       const suffix = `\n${directory}`
-      if (!ctx.stores.tree.value.collapsed.some((key) => key.endsWith(suffix))) return
-      ctx.stores.tree.update((draft) => {
+      if (!stores.tree.value.collapsed.some((key) => key.endsWith(suffix))) return
+      stores.tree.update((draft) => {
         for (let index = draft.collapsed.length - 1; index >= 0; index--) {
           if (draft.collapsed[index].endsWith(suffix)) draft.collapsed.splice(index, 1)
         }
@@ -2346,13 +2538,13 @@ export default Plugin.define({
     }
     const activeID = () => ctx.sessions.current()?.id
 
-    const markedUnread = (id: string) => ctx.stores.marks.value.unread.includes(id)
+    const markedUnread = (id: string) => stores.marks.value.unread.includes(id)
     const serverUnread = (session: SessionRow) =>
       session.idle !== undefined && (session.viewed === undefined || session.idle > session.viewed)
     const unread = (session: SessionRow) =>
       session.id !== activeID() && (markedUnread(session.id) || serverUnread(session))
     const setMarked = (id: string, value: boolean) =>
-      ctx.stores.marks.update((draft) => {
+      stores.marks.update((draft) => {
         const index = draft.unread.indexOf(id)
         if (value && index === -1) draft.unread.push(id)
         if (!value && index !== -1) draft.unread.splice(index, 1)
@@ -2478,7 +2670,7 @@ export default Plugin.define({
     const leaveTarget = (session: SessionRow, history: readonly string[] = visited) => {
       const order = folderOrder(session.directory)
       const index = order.findIndex((row) => row.id === session.id)
-      const after = ctx.stores.afterArchive.value.go
+      const after = stores.afterArchive.value.go
       const listed = new Set((sessions() ?? []).map((row) => row.id))
       const previous =
         after === "previous" ? [...history].reverse().find((id) => id !== session.id && listed.has(id)) : undefined
@@ -2567,10 +2759,10 @@ export default Plugin.define({
       setMenuIndex(menuFromKeyboard ? items.findIndex((entry) => entry !== "separator") : -1)
       setMenu({ x: event.clientX, y: event.clientY, items })
     }
-    const pinnedLocally = (id: string) => ctx.stores.pins.value.local.includes(id)
-    const pinnedGlobally = (id: string) => ctx.stores.pins.value.global.includes(id)
+    const pinnedLocally = (id: string) => stores.pins.value.local.includes(id)
+    const pinnedGlobally = (id: string) => stores.pins.value.global.includes(id)
     const setPin = (id: string, scope: "local" | "global" | undefined) =>
-      ctx.stores.pins.update((draft) => {
+      stores.pins.update((draft) => {
         for (const list of [draft.local, draft.global]) {
           const index = list.indexOf(id)
           if (index !== -1) list.splice(index, 1)
@@ -2615,9 +2807,9 @@ export default Plugin.define({
       { label: ctx.t("archive"), run: () => void archive(session) },
     ]
 
-    const hiddenFolders = () => ctx.stores.folders.value.hidden
+    const hiddenFolders = () => stores.folders.value.hidden
     const setHidden = (directory: string, value: boolean) =>
-      ctx.stores.folders.update((draft) => {
+      stores.folders.update((draft) => {
         const index = draft.hidden.indexOf(directory)
         if (value && index === -1) draft.hidden.push(directory)
         if (!value && index !== -1) draft.hidden.splice(index, 1)
@@ -2950,11 +3142,11 @@ export default Plugin.define({
     }
     const availableOpenApps = createMemo(() => {
       const installed = installedApps()
-      const selected = ctx.stores.openIn.value.app
+      const selected = stores.openIn.value.app
       if (!installed) return desktopApps
       return desktopApps.filter((app) => installed.has(app.id) || app.id === selected)
     })
-    const selectedOpenApp = () => desktopApps.find((app) => app.id === ctx.stores.openIn.value.app)
+    const selectedOpenApp = () => desktopApps.find((app) => app.id === stores.openIn.value.app)
     const openInApp = async (path: string, app: OpenApp) => {
       const desktop = ctx.desktop
       if (!desktop) return
@@ -3010,7 +3202,7 @@ export default Plugin.define({
         ctx.toast.show({
           variant: "error",
           title: ctx.t("review.worktreeFailed"),
-          description: cause instanceof Error ? cause.message : String(cause),
+          description: serverError(cause).message,
         })
         return undefined
       }
@@ -3061,12 +3253,12 @@ export default Plugin.define({
     }
     const reviewFolderOf = (source: string) => {
       const project = projects().find((item) => item.directories.includes(source))
-      return project ? ctx.stores.reviewFolders.value.list.find((item) => item.project === project.id) : undefined
+      return project ? stores.reviewFolders.value.list.find((item) => item.project === project.id) : undefined
     }
     const rememberReviewFolder = (source: string, directory: string) => {
       const project = projects().find((item) => item.directories.includes(source))
       if (!project) return
-      ctx.stores.reviewFolders.update((draft) => {
+      stores.reviewFolders.update((draft) => {
         const index = draft.list.findIndex((item) => item.project === project.id)
         if (index !== -1) draft.list.splice(index, 1)
         draft.list.push({ project: project.id, directory })
@@ -3315,7 +3507,7 @@ export default Plugin.define({
     const openReview = async (directory: string, pr: ReviewPrItem, checkout: ReviewCheckout) => {
       const reviewBranch = checkout.branch ?? pr.branch
       const base = checkout.base ?? pr.base
-      ctx.stores.reviewBases.update((draft) => {
+      stores.reviewBases.update((draft) => {
         const index = draft.list.findIndex((item) => item.directory === directory && item.branch === reviewBranch)
         if (index !== -1) draft.list.splice(index, 1)
         draft.list.push({ directory, branch: reviewBranch, base })
@@ -3346,8 +3538,7 @@ export default Plugin.define({
       if (!current) return undefined
       const pr = branchPrs()[directory]
       if (pr && pr.branch === current && pr.state !== "merged" && pr.base) return pr.base
-      return ctx.stores.reviewBases.value.list.find((item) => item.directory === directory && item.branch === current)
-        ?.base
+      return stores.reviewBases.value.list.find((item) => item.directory === directory && item.branch === current)?.base
     }
 
     const folderMenu = (directory: string): MenuEntry[] => {
@@ -3374,7 +3565,136 @@ export default Plugin.define({
         { label: ctx.t("git.switch"), run: () => void switchBranch(directory) },
         "separator",
         { label: ctx.t("hideFolder"), run: () => setHidden(directory, true) },
+        ...(linkedWorktree(directory)
+          ? [{ label: ctx.t("worktree.delete"), run: () => void deleteWorktree(directory) }]
+          : []),
       ]
+    }
+
+    const deletingWorktrees = new Set<string>()
+    const linkedWorktree = (directory: string) =>
+      removableWorktrees().has(directory) && !deletingWorktrees.has(directory)
+        ? projects().find((item) => item.directories.includes(directory))
+        : undefined
+
+    // Unarchived top-level sessions in the worktree or a folder under it, including ones past the sidebar's limit.
+    const worktreeSessions = async (client: OpenCodeClient, projectID: string, directory: string) => {
+      const found = (sessions() ?? []).filter((session) => isInside(directory, session.directory))
+      let cursor: string | undefined
+      try {
+        do {
+          const page = await client.session.list(
+            cursor
+              ? { cursor, limit: PAGE_SIZE }
+              : { limit: PAGE_SIZE, project: projectID, parentID: null, archived: false },
+          )
+          for (const info of page.data) {
+            if (info.parentID || info.time.archived) continue
+            const row = sessionRow(info)
+            if (isInside(directory, row.directory)) found.push(row)
+          }
+          cursor = page.cursor.next ?? undefined
+        } while (cursor)
+      } catch {
+        // The loaded sessions still cover the folder as the sidebar shows it.
+      }
+      return [...new Map(found.map((session) => [session.id, session])).values()]
+    }
+
+    const deleteWorktree = async (directory: string) => {
+      const ref = server()
+      const project = linkedWorktree(directory)
+      if (!ref || !project) return
+      deletingWorktrees.add(directory)
+      try {
+        await removeWorktree(ref.client, project.id, project.canonical, directory)
+      } finally {
+        deletingWorktrees.delete(directory)
+      }
+    }
+
+    // Branches survive `git worktree remove`; commits only a detached HEAD reaches don't. The worktree's sessions are
+    // archived so the folder leaves the list with it.
+    const removeWorktree = async (client: OpenCodeClient, projectID: string, canonical: string, directory: string) => {
+      const folder = basename(directory)
+      const inFolder = await worktreeSessions(client, projectID, directory)
+      const git = gitStates()[directory]
+      const changes = git?.changes ?? 0
+      const ok = await ctx.dialogs.confirm({
+        title: ctx.t("worktree.deleteTitle", { folder }),
+        description: [
+          ctx.t("worktree.deleteDescription", { path: directory }),
+          git?.branch
+            ? ctx.t("worktree.deleteKeepsBranch", { branch: git.branch })
+            : git
+              ? ctx.t("worktree.deleteDetached")
+              : "",
+          changes > 0 ? ctx.plural("worktree.deleteChanges", changes) : "",
+          inFolder.length > 0 ? ctx.plural("worktree.deleteSessions", inFolder.length) : "",
+          inFolder.some((session) => running(session.id)) ? ctx.t("worktree.deleteRunning") : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        confirm: ctx.t("worktree.deleteConfirm"),
+        danger: true,
+      })
+      if (!ok) return
+      const attempt = async (force: boolean) => {
+        const pending = ctx.toast.show({
+          variant: "loading",
+          title: ctx.t("worktree.deleting", { folder }),
+          persistent: true,
+        })
+        try {
+          await client.worktree.remove({ projectID, directory, force })
+          return undefined
+        } catch (cause) {
+          return serverError(cause)
+        } finally {
+          pending.dismiss()
+        }
+      }
+      // git refuses a worktree with changes until forced. The count above may be stale, so the server decides; the
+      // first confirmation already covered changes it knew of.
+      let failure = await attempt(false)
+      if (failure?.forceRequired) {
+        const forced =
+          changes > 0 ||
+          (await ctx.dialogs.confirm({
+            title: ctx.t("worktree.dirtyTitle", { folder }),
+            description: ctx.t("worktree.dirtyDescription"),
+            confirm: ctx.t("worktree.deleteAnyway"),
+            danger: true,
+          }))
+        if (!forced) return
+        failure = await attempt(true)
+      }
+      if (failure) {
+        ctx.toast.show({
+          variant: "error",
+          title: ctx.t("worktree.deleteFailed", { folder }),
+          description: failure.message,
+        })
+        return
+      }
+      const wasOpen = inFolder.some((session) => session.id === activeID())
+      // The archive event would otherwise move on to a neighbour in the deleted folder.
+      for (const session of inFolder) archivingHere.add(session.id)
+      const archived = await Promise.allSettled(inFolder.map((session) => setArchived(session.id, true)))
+      setTimeout(() => {
+        for (const session of inFolder) archivingHere.delete(session.id)
+      }, 5_000)
+      if (wasOpen) {
+        const gone = new Set(inFolder.map((session) => session.id))
+        const listed = new Set((sessions() ?? []).map((session) => session.id))
+        const previous = [...visited].reverse().find((id) => !gone.has(id) && listed.has(id))
+        if (previous) openSession(previous)
+        else void newSession(canonical)
+      }
+      scheduleLoad(true)
+      if (archived.some((result) => result.status === "rejected"))
+        ctx.toast.show({ variant: "error", title: ctx.t("archive.failed") })
+      ctx.toast.show({ variant: "success", title: ctx.t("worktree.deleted", { folder }) })
     }
 
     const ContextMenu = () => {
@@ -3571,7 +3891,7 @@ export default Plugin.define({
     let commitsSeq = 0
 
     const customPrompt = (key: PromptKey) =>
-      ctx.stores.prompts.value.list.find((item) => item.key === key)?.text.trim() || undefined
+      stores.prompts.value.list.find((item) => item.key === key)?.text.trim() || undefined
     // The built-in text, with placeholders left as {{name}} so the editor shows where values go.
     const defaultPrompt = (key: PromptKey) => {
       if (key === "changes.commitDraftPrompt") return DEFAULT_COMMIT_INSTRUCTIONS
@@ -3580,7 +3900,7 @@ export default Plugin.define({
     }
     const prompt = (key: PromptKey, vars?: PromptVars) => fillPrompt(customPrompt(key) ?? defaultPrompt(key), vars)
     const setPrompt = (key: PromptKey, text: string | undefined) =>
-      ctx.stores.prompts.update((draft) => {
+      stores.prompts.update((draft) => {
         const index = draft.list.findIndex((item) => item.key === key)
         if (index !== -1) draft.list.splice(index, 1)
         if (text?.trim() && text.trim() !== defaultPrompt(key).trim())
@@ -3589,7 +3909,7 @@ export default Plugin.define({
       })
     // Edits saved before `base` was recorded were made against an older default, so they count as outdated.
     const defaultChanged = (key: PromptKey) => {
-      const saved = ctx.stores.prompts.value.list.find((item) => item.key === key)
+      const saved = stores.prompts.value.list.find((item) => item.key === key)
       return !!saved?.text.trim() && saved.base?.trim() !== defaultPrompt(key).trim()
     }
 
@@ -3597,12 +3917,12 @@ export default Plugin.define({
     // folder the current session when it belongs to that folder, else an unused or new session there.
     // Shared by the Changes and PR panels, so expanding one keeps the other expanded in that session.
     const expandedPanels = {
-      get: (session: string) => ctx.stores.expandedSessions.value.list.includes(session),
+      get: (session: string) => stores.expandedSessions.value.list.includes(session),
       set: (session: string, expanded: boolean) => {
-        const list = ctx.stores.expandedSessions.value.list
+        const list = stores.expandedSessions.value.list
         const index = list.indexOf(session)
         if (expanded ? index === list.length - 1 && index !== -1 : index === -1) return
-        ctx.stores.expandedSessions.update((draft) => {
+        stores.expandedSessions.update((draft) => {
           const at = draft.list.indexOf(session)
           if (at !== -1) draft.list.splice(at, 1)
           if (expanded) draft.list.push(session)
@@ -3637,55 +3957,55 @@ export default Plugin.define({
         pr: ctx.icons.pr,
       },
       fileList: {
-        shown: () => ctx.stores.changesView.value.files,
-        set: (files) => ctx.stores.changesView.set({ files }),
-        width: () => ctx.stores.changesTree.value.width,
-        setWidth: (width) => ctx.stores.changesTree.set({ width }),
+        shown: () => stores.changesView.value.files,
+        set: (files) => stores.changesView.set({ files }),
+        width: () => stores.changesTree.value.width,
+        setWidth: (width) => stores.changesTree.set({ width }),
       },
       prefs: {
-        layout: () => ctx.stores.changesPrefs.value.layout,
+        layout: () => stores.changesPrefs.value.layout,
         setLayout: (layout) =>
-          ctx.stores.changesPrefs.update((draft) => {
+          stores.changesPrefs.update((draft) => {
             draft.layout = layout
             return undefined
           }),
-        wrap: () => ctx.stores.changesPrefs.value.wrap,
+        wrap: () => stores.changesPrefs.value.wrap,
         setWrap: (wrap) =>
-          ctx.stores.changesPrefs.update((draft) => {
+          stores.changesPrefs.update((draft) => {
             draft.wrap = wrap
             return undefined
           }),
-        ignoreWhitespace: () => ctx.stores.changesPrefs.value.ignoreWhitespace,
+        ignoreWhitespace: () => stores.changesPrefs.value.ignoreWhitespace,
         setIgnoreWhitespace: (ignoreWhitespace) =>
-          ctx.stores.changesPrefs.update((draft) => {
+          stores.changesPrefs.update((draft) => {
             draft.ignoreWhitespace = ignoreWhitespace
             return undefined
           }),
-        contextLines: () => ctx.stores.changesContext.value.lines,
-        setContextLines: (lines) => ctx.stores.changesContext.set({ lines }),
-        imageMode: () => ctx.stores.changesImage.value.mode,
-        setImageMode: (mode) => ctx.stores.changesImage.set({ mode }),
+        contextLines: () => stores.changesContext.value.lines,
+        setContextLines: (lines) => stores.changesContext.set({ lines }),
+        imageMode: () => stores.changesImage.value.mode,
+        setImageMode: (mode) => stores.changesImage.set({ mode }),
         commitOpen: (place) =>
-          place === "dock" ? (ctx.stores.changesCommit.value.docked ?? true) : ctx.stores.changesCommit.value.open,
+          place === "dock" ? (stores.changesCommit.value.docked ?? true) : stores.changesCommit.value.open,
         setCommitOpen: (place, open) =>
-          ctx.stores.changesCommit.set({
-            ...ctx.stores.changesCommit.value,
+          stores.changesCommit.set({
+            ...stores.changesCommit.value,
             ...(place === "dock" ? { docked: open } : { open }),
           }),
       },
       view: {
         get: (session) => {
-          const saved = ctx.stores.changesModes.value.list.find((item) => item.session === session)
+          const saved = stores.changesModes.value.list.find((item) => item.session === session)
           return saved ? { mode: saved.mode, commit: saved.commit || undefined, turn: saved.turn } : undefined
         },
         set: (session, view) => {
-          const list = ctx.stores.changesModes.value.list
+          const list = stores.changesModes.value.list
           const last = list[list.length - 1]
           const commit = view.commit ?? ""
           const turn = view.turn || undefined
           if (last?.session === session && last.mode === view.mode && last.commit === commit && last.turn === turn)
             return
-          ctx.stores.changesModes.update((draft) => {
+          stores.changesModes.update((draft) => {
             const index = draft.list.findIndex((item) => item.session === session)
             if (index !== -1) draft.list.splice(index, 1)
             draft.list.push({ session, mode: view.mode, commit, ...(turn ? { turn } : {}) })
@@ -3758,10 +4078,10 @@ export default Plugin.define({
 
     const ui = ctx.ui
     const [limits, setLimits] = createStore<Record<string, number>>({})
-    const sessionStep = () => ctx.stores.perFolder.value.count
-    createEffect(() => setMarqueeEnabled(ctx.stores.marquee.value.enabled))
+    const sessionStep = () => stores.perFolder.value.count
+    createEffect(() => setMarqueeEnabled(stores.marquee.value.enabled))
     createEffect(() => {
-      const px = ctx.stores.folderSize.value.px
+      const px = stores.folderSize.value.px
       setFolderFontSize(px)
       const style = document.documentElement.style
       style.setProperty("--wts-folder-size", `${px}px`)
@@ -3829,7 +4149,7 @@ export default Plugin.define({
               </Show>
               <Switch
                 fallback={
-                  <Show when={props.folder || !search.sidebar || ctx.stores.activityTime.value.shown}>
+                  <Show when={props.folder || !search.sidebar || stores.activityTime.value.shown}>
                     <span class="wts-muted">
                       {props.folder ? basename(row().directory) : relativeTime(row().updated, labelNow())}
                     </span>
@@ -3931,8 +4251,7 @@ export default Plugin.define({
 
     const GitLine = (props: { directory: string; onPick?: () => void }) => {
       const state = () => gitStates()[props.directory]
-      const visible = () =>
-        ctx.stores.gitLine.value.shown && (!!state()?.behind || !!state()?.ahead || !!state()?.changes)
+      const visible = () => stores.gitLine.value.shown && (!!state()?.behind || !!state()?.ahead || !!state()?.changes)
       const then = (action: () => void) => () => {
         props.onPick?.()
         action()
@@ -4053,10 +4372,10 @@ export default Plugin.define({
                           <span class="wts-stack">
                             <ScrollingText text={basename(directory())} />
                             <span class="wts-meta">
-                              <Show when={ctx.stores.branchLine.value.shown || ctx.stores.gitLine.value.shown}>
+                              <Show when={stores.branchLine.value.shown || stores.gitLine.value.shown}>
                                 <BranchPrIcon directory={directory()} onPick={props.onPick} />
                               </Show>
-                              <Show when={ctx.stores.branchLine.value.shown && branch(directory())}>
+                              <Show when={stores.branchLine.value.shown && branch(directory())}>
                                 {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
                               </Show>
                               <GitLine directory={directory()} onPick={props.onPick} />
@@ -4152,7 +4471,7 @@ export default Plugin.define({
 
     // Alphabetical by folder name, or most recent session activity first (folders without sessions last, alphabetical).
     const flatOf = (list: ProjectGroup[] | undefined) => {
-      const recent = ctx.stores.folderOrder.value.by === "recent"
+      const recent = stores.folderOrder.value.by === "recent"
       return (list ?? [])
         .flatMap((project) =>
           project.worktrees.map((worktree) => ({ key: `${project.id}\n${worktree.directory}`, project, worktree })),
@@ -4227,9 +4546,9 @@ export default Plugin.define({
     const sessionFilterOn = () => SHOW_KINDS.some((kind) => !sessionShow()[kind])
     const stripKindOf = (session: SessionRow): StripKind | undefined =>
       needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
-    const hideIdle = () => ctx.stores.idleSessions.value.hide
+    const hideIdle = () => stores.idleSessions.value.hide
     const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
-    const idleAfterDays = () => ctx.stores.idleAfter.value.days
+    const idleAfterDays = () => stores.idleAfter.value.days
     // Idle: nothing waiting, running or unread, not pinned, and inactive for at least the chosen time.
     const idleSession = (session: SessionRow) =>
       !stripKindOf(session) &&
@@ -4254,7 +4573,7 @@ export default Plugin.define({
       const pr = branchPr(directory)
       return !pr || pr.state === "merged"
     }
-    const hideIdleFolders = () => ctx.stores.idleFolders.value.hide
+    const hideIdleFolders = () => stores.idleFolders.value.hide
     const sidebarFiltered = () => sessionFilterOn() || hideIdle() || hideIdleFolders()
     // The strip group the filter currently equals, when it shows exactly one of its states.
     const stripFilter = (): StripKind | undefined => {
@@ -4265,8 +4584,8 @@ export default Plugin.define({
       setSessionShow(kind ? { waiting: false, running: false, unread: false, other: false, [kind]: true } : ALL_SHOWN)
     const resetSidebarFilter = () => {
       setSessionShow(ALL_SHOWN)
-      ctx.stores.idleSessions.set({ hide: false })
-      ctx.stores.idleFolders.set({ hide: false })
+      stores.idleSessions.set({ hide: false })
+      stores.idleFolders.set({ hide: false })
     }
     const stripSessions = (kind: StripKind) => allActiveSessions().filter((session) => stripKindOf(session) === kind)
     // One entry per open or draft PR, at the first folder that has its branch checked out.
@@ -4337,7 +4656,7 @@ export default Plugin.define({
         return set
       })
       const worstPr = () =>
-        (["attention", "running", "ready"] as const).find((state) =>
+        (["attention", "unresolved", "running", "waiting", "ready"] as const).find((state) =>
           stripPrs().some((item) => prReadiness(item.pr) === state),
         )
       const visible = () => counts().waiting + counts().running + counts().unread + counts().pr > 0
@@ -4578,7 +4897,7 @@ export default Plugin.define({
                   label={ctx.t("filter.hideIdle")}
                   count={counts()?.idle}
                   checked={hideIdle()}
-                  onToggle={() => ctx.stores.idleSessions.set({ hide: !hideIdle() })}
+                  onToggle={() => stores.idleSessions.set({ hide: !hideIdle() })}
                 />
                 <div class="wts-filter-age" role="radiogroup" aria-label={ctx.t("filter.idleAfter")}>
                   <For each={IDLE_AFTER_DAYS}>
@@ -4590,8 +4909,8 @@ export default Plugin.define({
                           aria-checked={idleAfterDays() === days}
                           class="wts-filter-age-chip"
                           onClick={() => {
-                            ctx.stores.idleAfter.set({ days })
-                            ctx.stores.idleSessions.set({ hide: true })
+                            stores.idleAfter.set({ days })
+                            stores.idleSessions.set({ hide: true })
                           }}
                         >
                           {ctx.t(`filter.idleAfter.${days}`)}
@@ -4605,7 +4924,7 @@ export default Plugin.define({
                   label={ctx.t("filter.hideIdleFolders")}
                   count={counts()?.idleFolders}
                   checked={hideIdleFolders()}
-                  onToggle={() => ctx.stores.idleFolders.set({ hide: !hideIdleFolders() })}
+                  onToggle={() => stores.idleFolders.set({ hide: !hideIdleFolders() })}
                 />
                 <div class="wts-filter-sub">{ctx.t("filter.idleFoldersHint")}</div>
               </div>
@@ -4728,7 +5047,7 @@ export default Plugin.define({
             }
           >
             <Show
-              when={ctx.stores.layout.value.by === "sessions"}
+              when={stores.layout.value.by === "sessions"}
               fallback={
                 <For each={search.flatWorktreeKeys()}>
                   {(key) => (
@@ -4889,7 +5208,7 @@ export default Plugin.define({
               <SidebarFilter />
             </Show>
           </div>
-          <Show when={search.sidebar && ctx.stores.activityStrip.value.shown}>
+          <Show when={search.sidebar && stores.activityStrip.value.shown}>
             <ActivityStrip />
           </Show>
           <Show
@@ -4974,14 +5293,14 @@ export default Plugin.define({
       render: (props) => <gitChanges.View sessionID={props.session.id} directory={props.session.directory} />,
     })
     const setPrTarget = (session: string, target: { repo: string; number: number }) =>
-      ctx.stores.prTabs.update((draft) => {
+      stores.prTabs.update((draft) => {
         const index = draft.list.findIndex((item) => item.session === session)
         if (index !== -1) draft.list.splice(index, 1)
         draft.list.push({ session, ...target })
         if (draft.list.length > PR_TABS_KEPT) draft.list.splice(0, draft.list.length - PR_TABS_KEPT)
         return undefined
       })
-    const prTargetOf = (sessionID: string) => ctx.stores.prTabs.value.list.find((item) => item.session === sessionID)
+    const prTargetOf = (sessionID: string) => stores.prTabs.value.list.find((item) => item.session === sessionID)
     const prPanel = createPrPanel(ctx, {
       prompt,
       expanded: expandedPanels,
@@ -4992,26 +5311,38 @@ export default Plugin.define({
       gitStateOf: (directory) => gitStates()[directory],
       pull: (directory) => void pull(directory),
       onMerged: markBranchPrMerged,
-      seenReady: () => ctx.stores.prSeen.ready(),
+      onThreads: setBranchPrUnresolved,
+      seenReady: () => stores.prSeen.ready(),
       seenOf: (key) => {
-        const item = ctx.stores.prSeen.value.list.find((entry) => entry.key === key)
+        const item = stores.prSeen.value.list.find((entry) => entry.key === key)
         return item ? { at: item.at, known: item.own } : undefined
       },
       setSeen: (key, seen) =>
-        ctx.stores.prSeen.update((draft) => {
+        stores.prSeen.update((draft) => {
           const index = draft.list.findIndex((entry) => entry.key === key)
           if (index !== -1) draft.list.splice(index, 1)
           draft.list.push({ key, at: seen.at, own: [...seen.known] })
           if (draft.list.length > PR_SEEN_KEPT) draft.list.splice(0, draft.list.length - PR_SEEN_KEPT)
           return undefined
         }),
-      convoReadOf: (key) => ctx.stores.convoRead.value.list.find((entry) => entry.key === key)?.read ?? [],
+      convoReadOf: (key) => stores.convoRead.value.list.find((entry) => entry.key === key)?.read ?? [],
+      convoReady: () => stores.convoRead.ready() && stores.convoUnread.ready() && stores.convoLatest.ready(),
+      setConvoLatest: (key, at) => {
+        const known = prEntries(stores.convoLatest.value.list, key)
+        if (known.length === 1 && known[0]!.key === key && known[0]!.at === at) return
+        stores.convoLatest.update((draft) => {
+          dropPrEntries(draft.list, key)
+          draft.list.push({ key, at })
+          if (draft.list.length > PR_SEEN_KEPT) draft.list.splice(0, draft.list.length - PR_SEEN_KEPT)
+          return undefined
+        })
+      },
       setConvoUnread: (key, count) => {
-        const known = ctx.stores.convoUnread.value.list.find((entry) => entry.key === key)
-        if (known ? known.count === count : count === 0) return
-        ctx.stores.convoUnread.update((draft) => {
-          const index = draft.list.findIndex((entry) => entry.key === key)
-          if (index !== -1) draft.list.splice(index, 1)
+        const known = prEntries(stores.convoUnread.value.list, key)
+        if (known.length === 0 ? count === 0 : known.length === 1 && known[0]!.key === key && known[0]!.count === count)
+          return
+        stores.convoUnread.update((draft) => {
+          dropPrEntries(draft.list, key)
           if (count > 0) draft.list.push({ key, count })
           if (draft.list.length > PR_SEEN_KEPT) draft.list.splice(0, draft.list.length - PR_SEEN_KEPT)
           return undefined
@@ -5019,7 +5350,7 @@ export default Plugin.define({
       },
       // Applied to the stored list rather than replacing it, so two panels on the same PR don't undo each other.
       changeConvoRead: (key, change) =>
-        ctx.stores.convoRead.update((draft) => {
+        stores.convoRead.update((draft) => {
           const index = draft.list.findIndex((entry) => entry.key === key)
           const before = index === -1 ? [] : draft.list.splice(index, 1)[0]!.read
           const added = change.read ?? []
@@ -5032,20 +5363,20 @@ export default Plugin.define({
           return undefined
         }),
       filesRail: {
-        shown: () => ctx.stores.prFilesRail.value.shown,
-        set: (shown) => ctx.stores.prFilesRail.set({ shown }),
+        shown: () => stores.prFilesRail.value.shown,
+        set: (shown) => stores.prFilesRail.set({ shown }),
       },
-      mergeMethodOf: (repo) => ctx.stores.mergeMethods.value.list.find((item) => item.repo === repo)?.method,
+      mergeMethodOf: (repo) => stores.mergeMethods.value.list.find((item) => item.repo === repo)?.method,
       setMergeMethod: (repo, method) =>
-        ctx.stores.mergeMethods.update((draft) => {
+        stores.mergeMethods.update((draft) => {
           const index = draft.list.findIndex((item) => item.repo === repo)
           if (index !== -1) draft.list.splice(index, 1)
           draft.list.push({ repo, method })
           return undefined
         }),
-      updateMethodOf: (repo) => ctx.stores.updateMethods.value.list.find((item) => item.repo === repo)?.method,
+      updateMethodOf: (repo) => stores.updateMethods.value.list.find((item) => item.repo === repo)?.method,
       setUpdateMethod: (repo, method) =>
-        ctx.stores.updateMethods.update((draft) => {
+        stores.updateMethods.update((draft) => {
           const index = draft.list.findIndex((item) => item.repo === repo)
           if (index !== -1) draft.list.splice(index, 1)
           draft.list.push({ repo, method })
@@ -5130,11 +5461,11 @@ export default Plugin.define({
         return next
       })
     const isHandled = (sessionID: string, at: number) =>
-      ctx.stores.agentPrsHandled.value.list.some((entry) => entry.session === sessionID && entry.at === at)
+      stores.agentPrsHandled.value.list.some((entry) => entry.session === sessionID && entry.at === at)
     // Entries are kept as long as their offer could still be pending, so a dealt-with PR never comes back.
     const markHandled = (sessionID: string, offers: readonly AgentPr[]) => {
       if (offers.length === 0) return
-      ctx.stores.agentPrsHandled.update((draft) => {
+      stores.agentPrsHandled.update((draft) => {
         const cutoff = Date.now() - AGENT_PR_FRESH_MS
         const kept = draft.list.filter((entry) => entry.at >= cutoff)
         draft.list.splice(0, draft.list.length, ...kept)
@@ -5223,7 +5554,7 @@ export default Plugin.define({
     // "open" mode, gets a PR tab; "suggest" leaves it to the pill; "off" drops it. A session without a tab waits until
     // it gets one, which is when the user goes to it.
     createEffect(() => {
-      const mode = ctx.stores.agentPrs.value.mode
+      const mode = stores.agentPrs.value.mode
       // Until the layout is mounted and the session's location is known, every tab reads as closed, which would put
       // the PR over whatever the session's PR tab shows.
       if (!ctx.layout.ready()) return
@@ -5242,7 +5573,7 @@ export default Plugin.define({
     ctx.add(ComposerPill, {
       id: "agent-pr",
       show: (input) => {
-        if (ctx.stores.agentPrs.value.mode !== "suggest") return undefined
+        if (stores.agentPrs.value.mode !== "suggest") return undefined
         const sessionID = input.session.id
         const offers = pendingOffers(sessionID).filter((offer) => offer.auto)
         const last = offers[offers.length - 1]
@@ -5337,7 +5668,7 @@ export default Plugin.define({
     // dialogs, menus and lists. The message box and plain page focus are taken over; the open pop-up cycles its tabs.
     const shiftTab = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-      if (event.isComposing || dialog || menu() || !ctx.stores.shiftTab.value.enabled) return
+      if (event.isComposing || dialog || menu() || !stores.shiftTab.value.enabled) return
       const target = event.target instanceof Element ? event.target : undefined
       if (
         target?.closest('input, select, textarea, [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"]')
@@ -5353,7 +5684,7 @@ export default Plugin.define({
     // The tree's pop-up, for drafts, Home and anywhere the left sidebar isn't showing it.
     // Sessions that want a look: waiting for you first, then running, then unread; newest first within each.
     const visibleTabs = createMemo(() => {
-      const tabs = DIALOG_TABS.filter((tab) => !ctx.stores.popupTabVisibility.value.hidden.includes(tab))
+      const tabs = DIALOG_TABS.filter((tab) => !stores.popupTabVisibility.value.hidden.includes(tab))
       return tabs.length ? tabs : ["all" as const]
     })
 
@@ -5458,13 +5789,13 @@ export default Plugin.define({
         }, 100)
       })
 
-    if (ctx.stores.settings.value.modelPicker) {
-      ctx.stores.afterCreate.set({ do: "picker" })
-      ctx.stores.settings.set({ modelPicker: false })
+    if (stores.settings.value.modelPicker) {
+      stores.afterCreate.set({ do: "picker" })
+      stores.settings.set({ modelPicker: false })
     }
     const aliases = createAliases(ctx, {
       data: () => server()?.data,
-      list: () => ctx.stores.aliases.value.list,
+      list: () => stores.aliases.value.list,
       // The distinct models of the most recently active sessions, newest first.
       recent: () => {
         const seen = new Set<string>()
@@ -5480,9 +5811,9 @@ export default Plugin.define({
           .slice(0, RECENT_MODELS)
       },
       set: (list) => {
-        ctx.stores.aliases.set({ list })
+        stores.aliases.set({ list })
         // A deleted alias stops being remembered, so the step asks again.
-        ctx.stores.rememberAlias.update((draft) => {
+        stores.rememberAlias.update((draft) => {
           for (const source of ["sidebar", "popup"] as const) {
             const value = draft[source]
             if (value.startsWith("alias:") && !list.some((alias) => `alias:${alias.id}` === value)) draft[source] = ""
@@ -5494,18 +5825,18 @@ export default Plugin.define({
     const [aliasFolder, setAliasFolder] = createSignal<string>()
     // Set when the step opened the pop-up itself (from the sidebar), so Escape closes it rather than showing the tabs.
     const [aliasOpenedPopup, setAliasOpenedPopup] = createSignal(false)
-    const wantsAliasStep = () => ctx.stores.afterCreate.value.do === "alias" && ctx.stores.aliases.value.list.length > 0
+    const wantsAliasStep = () => stores.afterCreate.value.do === "alias" && stores.aliases.value.list.length > 0
     // The sidebar's + and the pop-up each keep their own "don't ask again" choice.
     const aliasSource = (): AliasSource => (aliasOpenedPopup() ? "sidebar" : "popup")
     const rememberedChoice = (source: AliasSource) => {
-      const value = ctx.stores.rememberAlias.value[source]
+      const value = stores.rememberAlias.value[source]
       return value ? aliases.decode(value) : undefined
     }
 
     const startSession = async (directory: string) => {
       const id = await newSession(directory)
       if (!id) return
-      if (ctx.stores.afterCreate.value.do === "picker") openModelPicker(id)
+      if (stores.afterCreate.value.do === "picker") openModelPicker(id)
     }
     // `close` closes whatever the folder was picked from, when the session is created straight away.
     const pickFolder = (directory: string, close?: () => void) => {
@@ -5569,7 +5900,7 @@ export default Plugin.define({
                     <ui.Icon name="folder" size="small" class="wts-folder-icon" />
                     <span class="wts-stack">
                       <ScrollingText text={basename(directory)} />
-                      <Show when={ctx.stores.branchLine.value.shown && branch(directory)}>
+                      <Show when={stores.branchLine.value.shown && branch(directory)}>
                         {(current) => (
                           <span class="wts-meta">
                             <BranchPrIcon directory={directory} onPick={props.onPick} />
@@ -5606,9 +5937,291 @@ export default Plugin.define({
     const [prsLoadedAt, setPrsLoadedAt] = createSignal(0)
     // A failed refresh keeps the last good list and reports here instead.
     const [prsRefreshError, setPrsRefreshError] = createSignal<string>()
-    const [prFilter, setPrFilter] = createSignal<"mine" | "requested">("mine")
+    const [prFilter, setPrFilter] = createSignal<PrView>("mine")
     // A server from before Review requested existed sends no `requested`; the switch stays hidden until it does.
     const prsHaveRequested = () => prs()?.status === "ok" && !!prs()?.repos.length && prs()?.requested !== undefined
+
+    // Tickets in the user's current Linear cycles with linked PRs, read through their Linear MCP server. Only loaded
+    // while the Sprint list is shown; the server caches Linear's side, so a refresh mostly re-reads GitHub.
+    const [sprint, setSprint] = createSignal<SprintPullRequests>()
+    const [sprintLoading, setSprintLoading] = createSignal(false)
+    const [sprintLoadedAt, setSprintLoadedAt] = createSignal(0)
+    // When a load last started, successful or not; 0 makes the list due.
+    const [sprintTriedAt, setSprintTriedAt] = createSignal(0)
+    const [sprintRefreshError, setSprintRefreshError] = createSignal<string>()
+    const [linearReady, setLinearReady] = createSignal<boolean>()
+    let linearCheckedAt = 0
+    const checkLinear = () => {
+      const rpc = gitRpc()
+      if (!rpc || !stores.sprintPrs.value.shown || linearReady()) return
+      if (Date.now() - linearCheckedAt < LINEAR_RECHECK_MS) return
+      linearCheckedAt = Date.now()
+      ;(rpc.linearAvailable({}) as Promise<{ available: boolean }>)
+        .then((result) => setLinearReady(result.available))
+        // A server from before the Sprint list has no such method.
+        .catch(() => setLinearReady(false))
+    }
+    const prSegments = createMemo((): PrView[] => [
+      "mine",
+      ...(prsHaveRequested() ? (["requested"] as const) : []),
+      ...(prs()?.status === "ok" && stores.sprintPrs.value.shown && linearReady() ? (["sprint"] as const) : []),
+    ])
+    const prView = () => (prSegments().includes(prFilter()) ? prFilter() : "mine")
+    // The user's Linear teams, once Settings has listed them; until then hidden teams drop out on the next load.
+    const [linearTeamList, setLinearTeamList] = createSignal<LinearTeamInfo[]>()
+    const hiddenTeamsKey = () => stores.sprintTeams.value.hidden.join(",")
+    const hiddenTeamKeys = createMemo(() => {
+      const hidden = new Set(stores.sprintTeams.value.hidden)
+      return new Set((linearTeamList() ?? []).filter((team) => hidden.has(team.id)).map((team) => team.key))
+    })
+    // A changed choice of teams makes the list due, so it reloads while shown.
+    let lastHiddenTeams = hiddenTeamsKey()
+    createEffect(() => {
+      const key = hiddenTeamsKey()
+      if (key === lastHiddenTeams) return
+      lastHiddenTeams = key
+      setSprintTriedAt(0)
+    })
+    // How Loom reaches Linear, for Settings; loaded when Settings shows it and after each sign-in.
+    const [linearAuthInfo, setLinearAuthInfo] = createSignal<LinearAuth>()
+    // Bumped after a sign-in, so open views load Linear's teams and status again.
+    const [linearAuthVersion, setLinearAuthVersion] = createSignal(0)
+    const loadLinearAuth = async () => {
+      const rpc = gitRpc()
+      if (!rpc) return
+      const auth = (await rpc.linearAuth({}).catch(() => undefined)) as LinearAuth | undefined
+      if (auth) setLinearAuthInfo(auth)
+    }
+    // The MCP server's own OAuth sign-in, as OpenCode runs it for MCP servers: the browser asks the user to grant
+    // access, and OpenCode reconnects the server once it has the new credential.
+    type SignInState = {
+      attemptID: string
+      url: string
+      deadline: number
+      code: boolean
+      error?: string
+      busy?: boolean
+    }
+    const [linearSignIn, setLinearSignIn] = createSignal<SignInState>()
+    let signInTimer: ReturnType<typeof setTimeout> | undefined
+    const SIGN_IN_POLL_MS = 1_000
+    const SIGN_IN_FALLBACK_MS = 10 * 60_000
+    // OpenCode reconnects the server in the background, so its tools and status are looked at again a few times.
+    const SIGN_IN_RECHECKS_MS = [1_500, 4_000, 10_000]
+    const afterLinearSignIn = () => {
+      setLinearReady(undefined)
+      linearCheckedAt = 0
+      setSprintTriedAt(0)
+      setLinearAuthVersion((version) => version + 1)
+      for (const delay of SIGN_IN_RECHECKS_MS)
+        setTimeout(() => {
+          linearCheckedAt = 0
+          checkLinear()
+          void loadLinearAuth()
+          setSprintTriedAt(0)
+        }, delay)
+    }
+    const finishLinearSignIn = (status: { status: string; message?: string }) => {
+      clearTimeout(signInTimer)
+      setLinearSignIn(undefined)
+      if (status.status === "complete") {
+        ctx.toast.show({ variant: "success", title: ctx.t("linear.signedIn") })
+        return afterLinearSignIn()
+      }
+      ctx.toast.show({
+        variant: "error",
+        title: ctx.t(status.status === "expired" ? "linear.signInExpired" : "linear.signInFailed"),
+        ...(status.message ? { description: status.message } : {}),
+      })
+    }
+    const pollLinearSignIn = (attemptID: string) => {
+      clearTimeout(signInTimer)
+      signInTimer = setTimeout(async () => {
+        const current = linearSignIn()
+        const rpc = gitRpc()
+        if (!rpc || current?.attemptID !== attemptID) return
+        const status = (await rpc.linearSignInStatus({ attemptID }).catch(() => ({ status: "pending" }))) as {
+          status: string
+          message?: string
+        }
+        if (linearSignIn()?.attemptID !== attemptID) return
+        if (status.status !== "pending") return finishLinearSignIn(status)
+        if (Date.now() > current.deadline) return finishLinearSignIn({ status: "expired" })
+        pollLinearSignIn(attemptID)
+      }, SIGN_IN_POLL_MS)
+    }
+    const startLinearSignIn = async () => {
+      const rpc = gitRpc()
+      if (!rpc || linearSignIn()) return
+      try {
+        const attempt = (await rpc.linearSignIn({})) as LinearSignIn
+        if (attempt.status !== "ok")
+          return ctx.toast.show({ variant: "error", title: ctx.t("linear.signInUnavailable") })
+        setLinearSignIn({
+          attemptID: attempt.attemptID,
+          url: attempt.url,
+          // Some servers report expiry in seconds; anything that isn't a plausible epoch in ms gets a fixed window.
+          deadline: attempt.expires > 1e12 ? attempt.expires : Date.now() + SIGN_IN_FALLBACK_MS,
+          code: attempt.mode === "code" || attempt.paste,
+        })
+        ctx.system.openExternal(attempt.url)
+        pollLinearSignIn(attempt.attemptID)
+      } catch (cause) {
+        ctx.toast.show({ variant: "error", title: ctx.t("linear.signInFailed"), description: String(cause) })
+      }
+    }
+    const submitLinearCode = async (code: string) => {
+      const rpc = gitRpc()
+      const current = linearSignIn()
+      if (!rpc || !current || !code.trim()) return
+      setLinearSignIn({ ...current, busy: true, error: undefined })
+      const result = (await rpc
+        .linearSignInComplete({ attemptID: current.attemptID, code })
+        .catch((cause: unknown) => ({ ok: false, output: String(cause) }))) as GitResult
+      if (linearSignIn()?.attemptID !== current.attemptID) return
+      // Success shows through the status check, which then finishes the sign-in.
+      setLinearSignIn({ ...current, busy: false, error: result.ok ? undefined : result.output })
+    }
+    const cancelLinearSignIn = () => {
+      const current = linearSignIn()
+      clearTimeout(signInTimer)
+      setLinearSignIn(undefined)
+      if (current) void gitRpc()?.linearSignInCancel({ attemptID: current.attemptID })
+    }
+    onCleanup(() => clearTimeout(signInTimer))
+    // Sign in, or while a sign-in runs: where it stands, with a field for a pasted code when the browser shows one.
+    const LinearSignInControl = (props: { again?: boolean }) => {
+      const [code, setCode] = createSignal("")
+      return (
+        <Show
+          when={linearSignIn()}
+          fallback={
+            <ui.Button size="small" variant="ghost" onClick={() => void startLinearSignIn()}>
+              {ctx.t(props.again ? "linear.signInAgain" : "linear.signIn")}
+            </ui.Button>
+          }
+        >
+          {(current) => (
+            <span class="wts-linear-signin">
+              <span class="wts-linear-signin-row">
+                <span class="wts-spinner" aria-hidden="true" />
+                <span class="wts-muted">{ctx.t("linear.signInWaiting")}</span>
+              </span>
+              <span class="wts-linear-signin-row">
+                <ui.Button size="small" variant="ghost" onClick={() => ctx.system.openExternal(current().url)}>
+                  {ctx.t("linear.signInOpen")}
+                </ui.Button>
+                <ui.Button size="small" variant="ghost" onClick={cancelLinearSignIn}>
+                  {ctx.t("linear.signInCancel")}
+                </ui.Button>
+              </span>
+              <Show when={current().code}>
+                <form
+                  class="wts-linear-signin-row"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void submitLinearCode(code())
+                  }}
+                >
+                  <ui.TextInput
+                    label={ctx.t("linear.signInCode")}
+                    placeholder={ctx.t("linear.signInCode")}
+                    value={code()}
+                    onInput={setCode}
+                  />
+                  <ui.Button size="small" type="submit" disabled={!code().trim() || current().busy}>
+                    {ctx.t("linear.signInSubmit")}
+                  </ui.Button>
+                </form>
+                <span class="wts-muted wts-linear-signin-hint">
+                  {current().error ?? ctx.t("linear.signInCodeHint")}
+                </span>
+              </Show>
+            </span>
+          )}
+        </Show>
+      )
+    }
+    const prKey = (pr: { repo: string; number: number }) => `${pr.repo.toLowerCase()}#${pr.number}`
+    // While the server refreshes behind a result it already had, the list asks again every SPRINT_POLL_MS (without
+    // starting another refresh) until it's done, but only while the Sprint list is on screen.
+    const SPRINT_POLL_MS = 1_500
+    let sprintPoll: ReturnType<typeof setTimeout> | undefined
+    let sprintWatchers = 0
+    onCleanup(() => clearTimeout(sprintPoll))
+    // PRs whose review decision and checks were asked for since the last full load; polls only ask for new ones.
+    let statusAsked = new Set<string>()
+    const loadSprint = async (force = false, poll = false) => {
+      const rpc = gitRpc()
+      if (!rpc || sprintLoading()) return
+      clearTimeout(sprintPoll)
+      setSprintLoading(true)
+      if (!poll) {
+        setSprintTriedAt(Date.now())
+        statusAsked = new Set()
+      }
+      const teamsKey = hiddenTeamsKey()
+      const failed = (result: SprintPullRequests) => {
+        if (result.status === "unavailable") setLinearReady(false)
+        if (sprint()?.status === "ok" && result.status === "error") {
+          setSprintRefreshError(result.message?.split("\n")[0] ?? "")
+          return
+        }
+        setSprintRefreshError(undefined)
+        setSprint(result)
+      }
+      try {
+        const result = (await rpc.linearSprintPrs({
+          directories: gitDirectories(),
+          force,
+          hiddenTeams: [...stores.sprintTeams.value.hidden],
+          poll,
+        })) as SprintPullRequests
+        if (result.status !== "ok") return failed(result)
+        // Review decisions and checks already known, from the last load or the other lists, show until fresh ones
+        // arrive, so a refresh doesn't flicker.
+        const known = new Map<string, PullRequest>()
+        for (const pr of [...(prs()?.prs ?? []), ...(prs()?.requested ?? [])]) known.set(prKey(pr), pr)
+        for (const ticket of sprint()?.tickets ?? []) for (const pr of ticket.prs) known.set(prKey(pr), pr)
+        const keep = (pr: SprintPullRequest) => {
+          const old = known.get(prKey(pr))
+          return old ? { ...pr, review: old.review, checks: old.checks } : pr
+        }
+        setSprintRefreshError(result.refreshError?.split("\n")[0])
+        setSprint({ ...result, tickets: result.tickets.map((ticket) => ({ ...ticket, prs: ticket.prs.map(keep) })) })
+        setSprintLoadedAt(result.at ?? Date.now())
+        if (result.refreshing && sprintWatchers > 0)
+          sprintPoll = setTimeout(() => void loadSprint(false, true), SPRINT_POLL_MS)
+        const ids = [
+          ...new Set(result.tickets.flatMap((ticket) => ticket.prs.flatMap((pr) => (pr.id ? [pr.id] : [])))),
+        ].filter((id) => !statusAsked.has(id))
+        if (ids.length === 0) return
+        for (const id of ids) statusAsked.add(id)
+        const statuses = (await rpc.githubPullRequestStatuses({ ids }).catch(() => undefined)) as
+          PullRequestStatuses | undefined
+        if (!statuses) return
+        setSprint((current) =>
+          current?.status === "ok"
+            ? {
+                ...current,
+                tickets: current.tickets.map((ticket) => ({
+                  ...ticket,
+                  prs: ticket.prs.map((pr) => {
+                    const status = pr.id ? statuses.statuses[pr.id] : undefined
+                    return status ? { ...pr, ...status } : pr
+                  }),
+                })),
+              }
+            : current,
+        )
+      } catch (cause) {
+        failed({ status: "error", message: String(cause), cycles: [], tickets: [], folders: {} })
+      } finally {
+        setSprintLoading(false)
+        // Teams changed while this load ran: it's out of date already.
+        if (hiddenTeamsKey() !== teamsKey) setSprintTriedAt(0)
+      }
+    }
     const loadPrs = async () => {
       const rpc = gitRpc()
       if (!rpc || prsLoading()) return
@@ -5709,13 +6322,14 @@ export default Plugin.define({
             : undefined
 
     // The folder checked out on the PR's branch; Review PR names a fork's branch after its owner.
+    const foldersOf = (repo: string) => prs()?.folders[repo] ?? sprint()?.folders[repo] ?? []
     const prCheckedOut = (pr: PullRequest) =>
-      (prs()?.folders[pr.repo] ?? []).find((item) => {
+      foldersOf(pr.repo).find((item) => {
         const current = gitStates()[item]?.branch
         return current === pr.branch || (pr.fork && pr.author && current === `${pr.author}/${pr.branch}`)
       })
     const prFolder = (pr: PullRequest) => {
-      const folders = prs()?.folders[pr.repo] ?? []
+      const folders = foldersOf(pr.repo)
       const root = projects().find((project) => folders.includes(project.canonical))?.canonical
       return prCheckedOut(pr) ?? root ?? folders[0]
     }
@@ -5921,15 +6535,57 @@ export default Plugin.define({
         if (Date.now() - prsLoadedAt() > PRS_STALE_MS) void loadPrs()
       }, PRS_TAB_DELAY_MS)
       const timer = setInterval(() => {
-        if (!document.hidden && document.hasFocus()) void loadPrs()
+        if (document.hidden || !document.hasFocus()) return
+        void loadPrs()
+        if (filter() === "sprint") void loadSprint()
       }, PRS_REFRESH_MS)
       onCleanup(() => {
         clearTimeout(start)
         clearInterval(timer)
       })
-      const hasRequested = prsHaveRequested
-      const filter = () => (hasRequested() ? prFilter() : "mine")
-      const listed = () => (filter() === "requested" ? prs()?.requested : prs()?.prs) ?? []
+      checkLinear()
+      const filter = prView
+      // Like the tab itself, the Sprint list loads only once it has stayed selected for a moment.
+      createEffect(() => {
+        if (filter() !== "sprint") return
+        sprintWatchers++
+        // Coming back while the server was still filling the list in picks the polling up again.
+        if (untrack(() => sprint()?.status === "ok" && !!sprint()?.refreshing) && !untrack(sprintLoading)) {
+          clearTimeout(sprintPoll)
+          sprintPoll = setTimeout(() => void loadSprint(false, true), SPRINT_POLL_MS)
+        }
+        onCleanup(() => {
+          sprintWatchers--
+          if (sprintWatchers === 0) clearTimeout(sprintPoll)
+        })
+      })
+      createEffect(() => {
+        if (filter() !== "sprint" || sprintLoading()) return
+        if (Date.now() - sprintTriedAt() <= PRS_STALE_MS) return
+        const wait = setTimeout(() => void loadSprint(), PRS_TAB_DELAY_MS)
+        onCleanup(() => clearTimeout(wait))
+      })
+      const listed = () => (filter() === "requested" ? prs()?.requested : filter() === "mine" ? prs()?.prs : []) ?? []
+      // One row per open linked PR, most recently updated first.
+      const sprintRows = createMemo(() =>
+        (sprint()?.status === "ok" ? sprint()!.tickets : [])
+          .filter((ticket) => !hiddenTeamKeys().has(ticket.team))
+          .flatMap((ticket) => ticket.prs.map((pr) => ({ ticket, pr })))
+          .sort((a, b) => b.pr.updated - a.pr.updated),
+      )
+      const visibleSprint = createMemo(() => {
+        const needle = prQuery().trim().toLowerCase()
+        if (!needle) return sprintRows()
+        return sprintRows().filter(({ ticket, pr }) =>
+          `${ticket.id} ${ticket.title} ${ticket.status} ${ticket.assignee ?? ""} ${pr.repo} #${pr.number} ${pr.title} ${pr.branch} ${pr.author ?? ""}`
+            .toLowerCase()
+            .includes(needle),
+        )
+      })
+      const refresh = () => (filter() === "sprint" ? loadSprint(true) : loadPrs())
+      const refreshing = () =>
+        filter() === "sprint" ? sprintLoading() || (sprint()?.status === "ok" && !!sprint()?.refreshing) : prsLoading()
+      const refreshError = () => (filter() === "sprint" ? sprintRefreshError() : prsRefreshError())
       const visible = createMemo(() => {
         const needle = prQuery().trim().toLowerCase()
         return listed().filter(
@@ -5939,8 +6595,8 @@ export default Plugin.define({
         )
       })
       const retry = () => (
-        <ui.Button size="small" variant="ghost" disabled={prsLoading()} onClick={() => void loadPrs()}>
-          <Show when={prsLoading()}>
+        <ui.Button size="small" variant="ghost" disabled={refreshing()} onClick={() => void refresh()}>
+          <Show when={refreshing()}>
             <span class="wts-spinner" aria-hidden="true" />
           </Show>
           {ctx.t("prs.retry")}
@@ -5985,29 +6641,178 @@ export default Plugin.define({
             message: ctx.t("prs.failed", { message: result.message?.split("\n")[0] ?? "" }),
             actions: retry(),
           }
+        if (filter() === "sprint") return sprintStatus()
         if (result.repos.length === 0) return { message: ctx.t("prs.noRepos") }
         if (listed().length === 0)
           return { message: ctx.t(filter() === "requested" ? "prs.noneRequested" : "prs.none") }
         if (visible().length === 0) return { message: ctx.t("prs.noMatch"), actions: <ClearSearch set={setPrQuery} /> }
         return undefined
       }
+      const sprintStatus = (): { message: JSX.Element; actions?: JSX.Element } | undefined => {
+        const result = sprint()
+        if (!result)
+          return {
+            message: (
+              <>
+                <ui.Loader size="small" /> {ctx.t("prs.sprintLoading")}
+              </>
+            ),
+          }
+        if (result.status === "unavailable") return { message: ctx.t("prs.sprintUnavailable"), actions: retry() }
+        if (result.status === "needs-auth")
+          return {
+            message: ctx.t("prs.sprintNeedsAuth"),
+            actions: (
+              <Show
+                when={linearSignIn()}
+                fallback={
+                  <>
+                    {<LinearSignInControl />}
+                    {retry()}
+                  </>
+                }
+              >
+                <LinearSignInControl />
+              </Show>
+            ),
+          }
+        if (result.status === "missing") return { message: ctx.t("prs.missing"), actions: retry() }
+        if (result.status === "logged-out")
+          return {
+            message: ctx.t("prs.loggedOut"),
+            actions: (
+              <>
+                {copyLogin()}
+                {retry()}
+              </>
+            ),
+          }
+        if (result.status === "error")
+          return {
+            message: ctx.t("prs.sprintFailed", { message: result.message?.split("\n")[0] ?? "" }),
+            actions: retry(),
+          }
+        if (result.cycles.length === 0) return { message: ctx.t("prs.sprintNoCycles") }
+        if (sprintRows().length === 0) return { message: ctx.t("prs.sprintNone") }
+        if (visibleSprint().length === 0)
+          return { message: ctx.t("prs.noMatch"), actions: <ClearSearch set={setPrQuery} /> }
+        return undefined
+      }
+      const sprintCycles = () => {
+        const cycles = (sprint()?.cycles ?? []).filter((cycle) => !hiddenTeamKeys().has(cycle.team))
+        if (cycles.length === 0) return ""
+        const ends = Math.min(...cycles.map((cycle) => cycle.endsAt))
+        return ctx.t("prs.sprintCycles", {
+          cycles: cycles.map((cycle) => `${cycle.team} ${cycle.name}`.trim()).join(", "),
+          date: new Date(ends).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+        })
+      }
       const updated = () => {
-        const at = prsLoadedAt()
+        const at = filter() === "sprint" ? sprintLoadedAt() : prsLoadedAt()
         if (!at) return ""
         const time = relativeTime(at, labelNow())
         return time === "now" ? ctx.t("prs.updatedNow") : ctx.t("prs.updated", { time })
       }
+      // Icon only; the badge's tooltip and label name the state.
       const checks = (pr: PullRequest): JSX.Element =>
         pr.checks === "SUCCESS" ? (
           "✓"
         ) : pr.checks === "FAILURE" || pr.checks === "ERROR" ? (
-          `✕ ${ctx.t("prs.checksFailing")}`
+          "✕"
         ) : (
-          <>
-            <span class="wts-spinner" aria-hidden="true" />
-            {ctx.t("prs.checksRunningShort")}
-          </>
+          <span class="wts-spinner" aria-hidden="true" />
         )
+      const prMeta = (pr: PullRequest) => (
+        <span class="wts-pr-meta">
+          {/* Unresolved review threads, as a yellow count; with none, only unread comments show, as a dot. The total
+              comment count is in the tooltip. */}
+          <Show when={pr.unresolved > 0 || unreadOf(pr.repo, pr.number) > 0}>
+            <span
+              class="wts-pr-count"
+              classList={{ "wts-pr-open": pr.unresolved > 0 }}
+              title={[
+                pr.unresolved > 0 && ctx.plural("prs.unresolved", pr.unresolved),
+                pr.comments > 0 && ctx.plural("prs.comments", pr.comments),
+                unreadOf(pr.repo, pr.number) > 0 && ctx.plural("prs.unreadComments", unreadOf(pr.repo, pr.number)),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            >
+              <Show when={unreadOf(pr.repo, pr.number) > 0}>
+                <span class="wts-pr-unread" aria-hidden="true" />
+              </Show>
+              <ui.Icon name="comment" size="small" />
+              <Show when={pr.unresolved > 0}>{pr.unresolved}</Show>
+            </span>
+          </Show>
+          <Show when={checksLabel(pr)}>
+            {(label) => (
+              <span class="wts-pr-checks" data-checks={pr.checks} title={label()} role="img" aria-label={label()}>
+                {checks(pr)}
+              </span>
+            )}
+          </Show>
+        </span>
+      )
+      // The user's own PR opens as in Mine and anyone else's as in Review requested.
+      const openSprintPr = (pr: SprintPullRequest, event: MouseEvent) => {
+        if (wantsNoCheckout(event) && !prCheckedOut(pr) && prFolder(pr)) return void openPrPanel(prFolder(pr), pr)
+        if ((prs()?.prs ?? []).some((mine) => prKey(mine) === prKey(pr))) return void openPr(pr)
+        openRequestedPr(pr)
+      }
+      const SprintRow = (props: { ticket: SprintTicket; pr: SprintPullRequest }) => {
+        const pr = () => props.pr
+        const folder = () => prCheckedOut(pr())
+        const skipsCheckout = () => !folder() && !!prFolder(pr())
+        return (
+          <button
+            type="button"
+            role="option"
+            class="wts-row wts-pr-row wts-sprint-row"
+            title={`${props.ticket.id} · ${pr().repo} #${pr().number}`}
+            onClick={(event) => openSprintPr(pr(), event)}
+            onContextMenu={(event) =>
+              openMenu(event, [
+                {
+                  label: ctx.t("prs.openTicket", { id: props.ticket.id }),
+                  run: () => ctx.system.openExternal(props.ticket.url),
+                },
+                { label: ctx.t("agentPr.github"), run: () => ctx.system.openExternal(pr().url) },
+              ])
+            }
+          >
+            <span class="wts-stack">
+              <ScrollingText text={props.ticket.title} ellipsis="end" />
+              <span class="wts-subtext wts-pr-line">
+                <span class="wts-sprint-ticket">{props.ticket.id}</span>
+                <span class="wts-sprint-status" data-state={props.ticket.statusType}>
+                  {props.ticket.status}
+                </span>
+                <span>
+                  {pr().repo.split("/").pop()} #{pr().number}
+                </span>
+                <Show when={pr().draft}>
+                  <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
+                </Show>
+                <Show when={reviewLabel(pr())}>
+                  {(label) => (
+                    <span class="wts-pr-review" data-review={pr().review}>
+                      {label()}
+                    </span>
+                  )}
+                </Show>
+                <Show when={props.ticket.assignee}>{(assignee) => <span>{assignee()}</span>}</Show>
+                <Show when={noCheckoutKey() && skipsCheckout()}>
+                  <span class="wts-pr-folder" data-tone="info" title={prFolder(pr())}>
+                    · {ctx.t("prs.opensNoCheckout", { folder: basename(prFolder(pr())!) })}
+                  </span>
+                </Show>
+              </span>
+            </span>
+            {prMeta(pr())}
+          </button>
+        )
+      }
       return (
         <div class="wts">
           <div class="wts-search">
@@ -6022,9 +6827,9 @@ export default Plugin.define({
           {/* Until a list has loaded, the empty state's spinner or Retry stands in for the bar. */}
           <Show when={prs()?.status === "ok"}>
             <div class="wts-pr-bar">
-              <Show when={hasRequested()}>
+              <Show when={prSegments().length > 1}>
                 <span class="wts-pr-seg" role="radiogroup" aria-label={ctx.t("dialog.prs")}>
-                  <For each={["mine", "requested"] as const}>
+                  <For each={prSegments()}>
                     {(value) => (
                       <button
                         type="button"
@@ -6033,17 +6838,25 @@ export default Plugin.define({
                         aria-checked={filter() === value}
                         onClick={() => setPrFilter(value)}
                       >
-                        {ctx.t(value === "mine" ? "prs.mine" : "prs.requested")}
-                        <span class="wts-pr-seg-count">
-                          {(value === "mine" ? prs()?.prs : prs()?.requested)?.length ?? 0}
-                        </span>
+                        {ctx.t(value === "mine" ? "prs.mine" : value === "requested" ? "prs.requested" : "prs.sprint")}
+                        {/* The Sprint list isn't loaded until it's picked, so it has no count before then. */}
+                        <Show when={value !== "sprint" || sprint()?.status === "ok"}>
+                          <span class="wts-pr-seg-count">
+                            {value === "sprint"
+                              ? sprintRows().length
+                              : ((value === "mine" ? prs()?.prs : prs()?.requested)?.length ?? 0)}
+                          </span>
+                        </Show>
                       </button>
                     )}
                   </For>
                 </span>
               </Show>
               <span class="wts-spacer" />
-              <span class="wts-muted wts-pr-updated" title={ctx.plural("prs.repos", prs()?.repos.length ?? 0)}>
+              <span
+                class="wts-muted wts-pr-updated"
+                title={filter() === "sprint" ? sprintCycles() : ctx.plural("prs.repos", prs()?.repos.length ?? 0)}
+              >
                 {updated()}
               </span>
               <ui.Tooltip value={ctx.t("prs.refresh")}>
@@ -6051,16 +6864,16 @@ export default Plugin.define({
                   icon="refresh"
                   size="small"
                   variant="ghost-muted"
-                  busy={prsLoading()}
+                  busy={refreshing()}
                   label={ctx.t("prs.refresh")}
-                  onClick={() => void loadPrs()}
+                  onClick={() => void refresh()}
                 />
               </ui.Tooltip>
             </div>
           </Show>
-          <Show when={prsRefreshError() !== undefined && prs()?.status === "ok"}>
+          <Show when={refreshError() !== undefined && prs()?.status === "ok"}>
             <div class="wts-pr-banner" role="alert">
-              <span class="wts-pr-banner-text">{ctx.t("prs.refreshFailed", { message: prsRefreshError() ?? "" })}</span>
+              <span class="wts-pr-banner-text">{ctx.t("prs.refreshFailed", { message: refreshError() ?? "" })}</span>
               {retry()}
             </div>
           </Show>
@@ -6122,92 +6935,72 @@ export default Plugin.define({
               </Show>
             }
           >
-            <div class="wts-list wts-active-list wts-pr-list" role="listbox" aria-label={ctx.t("dialog.prs")}>
-              <For each={visible()}>
-                {(pr) => {
-                  const folder = () => prCheckedOut(pr)
-                  // With ⇧/⌥ held, a PR that isn't checked out opens in the repo's folder as it is.
-                  const skipsCheckout = () => !folder() && !!prFolder(pr)
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      class="wts-row wts-pr-row"
-                      title={`${pr.repo} #${pr.number}`}
-                      onClick={(event) => {
-                        if (wantsNoCheckout(event) && skipsCheckout()) return void openPrPanel(prFolder(pr), pr)
-                        if (filter() === "requested") return openRequestedPr(pr)
-                        void openPr(pr)
-                      }}
-                    >
-                      <span class="wts-stack">
-                        <ScrollingText text={pr.title} ellipsis="end" />
-                        <span class="wts-subtext wts-pr-line">
-                          <span>
-                            {pr.repo.split("/").pop()} #{pr.number}
-                          </span>
-                          <Show when={pr.draft}>
-                            <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
-                          </Show>
-                          <Show when={filter() === "requested" && pr.author}>
-                            {(author) => <span>{ctx.t("prs.by", { author: author() })}</span>}
-                          </Show>
-                          <Show when={reviewLabel(pr)}>
-                            {(label) => (
-                              <span class="wts-pr-review" data-review={pr.review}>
-                                {label()}
-                              </span>
-                            )}
-                          </Show>
-                          <Show
-                            when={noCheckoutKey() && skipsCheckout()}
-                            fallback={
-                              <span class="wts-pr-folder" title={folder()}>
-                                · {folder() ? basename(folder()!) : ctx.t("prs.notCheckedOut")}
-                              </span>
-                            }
-                          >
-                            <span class="wts-pr-folder" data-tone="info" title={prFolder(pr)}>
-                              · {ctx.t("prs.opensNoCheckout", { folder: basename(prFolder(pr)!) })}
+            <Show
+              when={filter() !== "sprint"}
+              fallback={
+                <div class="wts-list wts-active-list wts-pr-list" role="listbox" aria-label={ctx.t("prs.sprint")}>
+                  <For each={visibleSprint()}>{(row) => <SprintRow ticket={row.ticket} pr={row.pr} />}</For>
+                </div>
+              }
+            >
+              <div class="wts-list wts-active-list wts-pr-list" role="listbox" aria-label={ctx.t("dialog.prs")}>
+                <For each={visible()}>
+                  {(pr) => {
+                    const folder = () => prCheckedOut(pr)
+                    // With ⇧/⌥ held, a PR that isn't checked out opens in the repo's folder as it is.
+                    const skipsCheckout = () => !folder() && !!prFolder(pr)
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        class="wts-row wts-pr-row"
+                        title={`${pr.repo} #${pr.number}`}
+                        onClick={(event) => {
+                          if (wantsNoCheckout(event) && skipsCheckout()) return void openPrPanel(prFolder(pr), pr)
+                          if (filter() === "requested") return openRequestedPr(pr)
+                          void openPr(pr)
+                        }}
+                      >
+                        <span class="wts-stack">
+                          <ScrollingText text={pr.title} ellipsis="end" />
+                          <span class="wts-subtext wts-pr-line">
+                            <span>
+                              {pr.repo.split("/").pop()} #{pr.number}
                             </span>
-                          </Show>
-                        </span>
-                      </span>
-                      <span class="wts-pr-meta">
-                        <Show when={pr.unresolved}>
-                          <span class="wts-pr-count wts-pr-open" title={ctx.plural("prs.unresolved", pr.unresolved)}>
-                            {ctx.t("prs.open", { count: pr.unresolved })}
-                          </span>
-                        </Show>
-                        <Show when={pr.comments > 0}>
-                          <span
-                            class="wts-pr-count"
-                            title={
-                              unreadOf(pr.repo, pr.number) > 0
-                                ? `${ctx.plural("prs.comments", pr.comments)} · ${ctx.plural("prs.unreadComments", unreadOf(pr.repo, pr.number))}`
-                                : ctx.plural("prs.comments", pr.comments)
-                            }
-                          >
-                            <Show when={unreadOf(pr.repo, pr.number) > 0}>
-                              <span class="wts-pr-unread" aria-hidden="true" />
+                            <Show when={pr.draft}>
+                              <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
                             </Show>
-                            <ui.Icon name="comment" size="small" />
-                            {pr.comments}
+                            <Show when={filter() === "requested" && pr.author}>
+                              {(author) => <span>{ctx.t("prs.by", { author: author() })}</span>}
+                            </Show>
+                            <Show when={reviewLabel(pr)}>
+                              {(label) => (
+                                <span class="wts-pr-review" data-review={pr.review}>
+                                  {label()}
+                                </span>
+                              )}
+                            </Show>
+                            <Show
+                              when={noCheckoutKey() && skipsCheckout()}
+                              fallback={
+                                <span class="wts-pr-folder" title={folder()}>
+                                  · {folder() ? basename(folder()!) : ctx.t("prs.notCheckedOut")}
+                                </span>
+                              }
+                            >
+                              <span class="wts-pr-folder" data-tone="info" title={prFolder(pr)}>
+                                · {ctx.t("prs.opensNoCheckout", { folder: basename(prFolder(pr)!) })}
+                              </span>
+                            </Show>
                           </span>
-                        </Show>
-                        <Show when={checksLabel(pr)}>
-                          {(label) => (
-                            <span class="wts-pr-checks" data-checks={pr.checks} title={label()}>
-                              {checks(pr)}
-                            </span>
-                          )}
-                        </Show>
-                      </span>
-                    </button>
-                  )
-                }}
-              </For>
-            </div>
+                        </span>
+                        {prMeta(pr)}
+                      </button>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
           </Show>
         </div>
       )
@@ -6251,7 +7044,8 @@ export default Plugin.define({
       const move: Hint = [["↑", "↓"], "hints.move"]
       const open: Hint = [["↵"], "hints.open"]
       const actions: Hint = [ctx.keybinds.keys("mod+."), "hints.menu"]
-      const prFilterKeys: Hint[] = dialogTab() === "prs" && prsHaveRequested() ? [[["←", "→"], "hints.prFilter"]] : []
+      const prFilterKeys: Hint[] =
+        dialogTab() === "prs" && prSegments().length > 1 ? [[["←", "→"], "hints.prFilter"]] : []
       const prOpenKeys: Hint[] = dialogTab() === "prs" ? [noCheckoutHint()] : []
       if (essentials) return [tabs, ...prFilterKeys, move, open, ...prOpenKeys, actions]
       return [
@@ -6299,14 +7093,10 @@ export default Plugin.define({
     )
     // Shown until the keyboard has been used in the pop-up POPUP_HINT_USES times, then only the tooltip remains.
     const HintFooter = () => (
-      <Show when={ctx.stores.popupHints.value.uses < POPUP_HINT_USES}>
+      <Show when={stores.popupHints.value.uses < POPUP_HINT_USES}>
         <div class="wts-hint-footer">
           <HintItems essentials />
-          <button
-            type="button"
-            class="wts-hint-hide"
-            onClick={() => ctx.stores.popupHints.set({ uses: POPUP_HINT_USES })}
-          >
+          <button type="button" class="wts-hint-hide" onClick={() => stores.popupHints.set({ uses: POPUP_HINT_USES })}>
             {ctx.t("hints.hide")}
           </button>
         </div>
@@ -6318,7 +7108,7 @@ export default Plugin.define({
     const setDialogTab = (tab: DialogTab) => {
       if (!visibleTabs().includes(tab)) return
       setDialogTabSignal({ tab })
-      if (ctx.stores.popupLast.value.tab !== tab) ctx.stores.popupLast.set({ tab })
+      if (stores.popupLast.value.tab !== tab) stores.popupLast.set({ tab })
     }
     const TabVisibility = () => (
       <ui.Dialog title={ctx.t("dialog.tabVisibility")} description={ctx.t("dialog.tabVisibilityDescription")}>
@@ -6332,7 +7122,7 @@ export default Plugin.define({
                 onChange={(shown) => {
                   const tabs = visibleTabs()
                   if (!shown && tabs.length === 1 && tabs[0] === tab) return
-                  ctx.stores.popupTabVisibility.set({
+                  stores.popupTabVisibility.set({
                     hidden: DIALOG_TABS.filter((item) => (item === tab ? !shown : !tabs.includes(item))),
                   })
                 }}
@@ -6358,10 +7148,10 @@ export default Plugin.define({
       setActiveQuery("")
       setNewQuery("")
       setPrQuery("")
-      const start = ctx.stores.popupTab.value.open
+      const start = stores.popupTab.value.open
       const preferred =
         start === "last"
-          ? ctx.stores.popupLast.value.tab
+          ? stores.popupLast.value.tab
           : start === "active" && allActiveSessions().length
             ? "active"
             : "all"
@@ -6392,8 +7182,8 @@ export default Plugin.define({
           setAliasFolder(undefined)
           setReviewOpenedPopup(false)
           endReviewStep(undefined)
-          const uses = ctx.stores.popupHints.value.uses
-          if (usedKeyboard && uses < POPUP_HINT_USES) ctx.stores.popupHints.set({ uses: uses + 1 })
+          const uses = stores.popupHints.value.uses
+          if (usedKeyboard && uses < POPUP_HINT_USES) stores.popupHints.set({ uses: uses + 1 })
         })
         let root: HTMLDivElement | undefined
         const consume = (event: KeyboardEvent) => {
@@ -6562,17 +7352,12 @@ export default Plugin.define({
             highlight(list[next], "keys")
             return
           }
-          // On the PRs tab, Left and Right first move between Mine and Review requested, then on to the next tab.
-          const toward = event.key === "ArrowLeft" ? "mine" : event.key === "ArrowRight" ? "requested" : undefined
-          if (
-            toward &&
-            !field?.value &&
-            dialogTab() === "prs" &&
-            prsHaveRequested() &&
-            !aliasFolder() &&
-            !reviewStep() &&
-            prFilter() !== toward
-          ) {
+          // On the PRs tab, Left and Right first move through its lists, then on to the next tab.
+          const segments = prSegments()
+          const at = segments.indexOf(prView())
+          const toward =
+            event.key === "ArrowLeft" ? segments[at - 1] : event.key === "ArrowRight" ? segments[at + 1] : undefined
+          if (toward && !field?.value && dialogTab() === "prs" && !aliasFolder() && !reviewStep()) {
             consume(event)
             setPrFilter(toward)
             highlight(undefined)
@@ -6797,7 +7582,7 @@ export default Plugin.define({
                           onPick={(choice, remember) => {
                             if (remember) {
                               const source = aliasSource()
-                              ctx.stores.rememberAlias.update((draft) => {
+                              stores.rememberAlias.update((draft) => {
                                 draft[source] = aliases.encode(choice)
                               })
                             }
@@ -6906,6 +7691,173 @@ export default Plugin.define({
       ))
     }
 
+    // Which MCP server and sign-in Loom reaches Linear through, and who that is in Linear.
+    const LinearAccountRow = () => {
+      createEffect(() => {
+        linearAuthVersion()
+        void loadLinearAuth()
+      })
+      const method = (auth: LinearAuth) =>
+        auth.method === "env"
+          ? ctx.t("settings.linearMethod.env", { name: auth.account ?? "" })
+          : auth.method
+            ? ctx.t(`settings.linearMethod.${auth.method}`)
+            : ctx.t("settings.linearMethod.none")
+      const description = () => {
+        const auth = linearAuthInfo()
+        if (!auth) return ctx.t("settings.linearAuthLoading")
+        const server = auth.server ?? ""
+        if (auth.status === "none") return ctx.t("settings.linearUnavailable")
+        if (auth.status === "needs_auth") return ctx.t("settings.linearAuth.needsAuth", { server })
+        if (auth.status === "pending") return ctx.t("settings.linearAuth.pending", { server })
+        if (auth.status === "disabled") return ctx.t("settings.linearAuth.disabled", { server })
+        if (auth.status === "failed")
+          return ctx.t("settings.linearAuth.failed", { server, message: auth.message?.split("\n")[0] ?? "" })
+        const viewer = auth.viewer
+          ? ctx.t("settings.linearAuth.viewer", {
+              viewer: auth.viewer.email ? `${auth.viewer.name} (${auth.viewer.email})` : auth.viewer.name,
+            })
+          : ""
+        // A credential label that only repeats the server's name says nothing new.
+        const credential =
+          auth.account && auth.method !== "env" && auth.account !== server
+            ? ctx.t("settings.linearAuth.credential", { account: auth.account })
+            : ""
+        return [viewer, ctx.t("settings.linearAuth.connected", { server, method: method(auth) }), credential]
+          .filter(Boolean)
+          .join(" ")
+      }
+      return (
+        <ui.SettingsRow id="linear-account" title={ctx.t("settings.linearAccount")} description={description()}>
+          <Show when={linearAuthInfo()?.canSignIn || linearSignIn()}>
+            <LinearSignInControl again={linearAuthInfo()?.status === "connected"} />
+          </Show>
+        </ui.SettingsRow>
+      )
+    }
+
+    // The user's Linear teams, listed afresh when Settings or the teams dialog opens, showing the last list meanwhile.
+    type TeamsState = { status: "loading" | "ok" | "unavailable" } | { status: "error"; message: string }
+    const [teamsState, setTeamsState] = createSignal<TeamsState>({ status: "loading" })
+    const loadLinearTeams = async (fresh: boolean) => {
+      const rpc = gitRpc()
+      if (!rpc) return setTeamsState({ status: "error", message: ctx.t("prs.failed", { message: "" }) })
+      setTeamsState({ status: "loading" })
+      try {
+        const result = (await rpc.linearTeams({ fresh })) as
+          | { status: "ok"; teams: LinearTeamInfo[] }
+          | { status: "unavailable" | "needs-auth" | "error"; message?: string }
+        if (result.status !== "ok")
+          return setTeamsState(
+            result.status === "unavailable" || result.status === "needs-auth"
+              ? { status: "unavailable" }
+              : { status: "error", message: result.message?.split("\n")[0] ?? "" },
+          )
+        setLinearTeamList(result.teams)
+        setTeamsState({ status: "ok" })
+      } catch (cause) {
+        setTeamsState({ status: "error", message: String(cause) })
+      }
+    }
+    // Teams with a current cycle first, as only they can add tickets.
+    const sortedTeams = () =>
+      [...(linearTeamList() ?? [])].sort((a, b) => Number(!a.cycle) - Number(!b.cycle) || a.name.localeCompare(b.name))
+    const setTeamShown = (id: string, shown: boolean) => {
+      const hidden = stores.sprintTeams.value.hidden.filter((item) => item !== id)
+      stores.sprintTeams.set({ hidden: shown ? hidden : [...hidden, id] })
+    }
+    const teamsMessage = () => {
+      const current = teamsState()
+      if (current.status === "unavailable") return ctx.t("settings.linearUnavailable")
+      if (current.status === "error") return ctx.t("settings.linearTeamsFailed", { message: current.message })
+      if (current.status === "loading" && !linearTeamList()) return ctx.t("settings.linearTeamsLoading")
+      if (current.status === "ok" && sortedTeams().length === 0) return ctx.t("settings.linearTeamsNone")
+      return undefined
+    }
+
+    const LinearTeamsDialog = () => (
+      <ui.Dialog title={ctx.t("settings.linearTeams")} description={ctx.t("settings.linearTeamsDescription")}>
+        <div class="wts-linear-teams">
+          <Show when={teamsMessage()}>{(message) => <p class="wts-muted">{message()}</p>}</Show>
+          <Show when={teamsState().status !== "unavailable"}>
+            <For each={sortedTeams()}>
+              {(team) => (
+                // A <label> here would hand the switch's click back to it, toggling it twice.
+                <div class="wts-linear-team">
+                  <span class="wts-stack">
+                    <span class="wts-label">{team.name}</span>
+                    <span class="wts-subtext">
+                      {team.cycle
+                        ? ctx.t("settings.linearTeamCycle", { key: team.key, cycle: team.cycle })
+                        : ctx.t("settings.linearTeamNoCycle", { key: team.key })}
+                    </span>
+                  </span>
+                  <ui.Switch
+                    label={team.name}
+                    hideLabel
+                    checked={!stores.sprintTeams.value.hidden.includes(team.id)}
+                    onChange={(shown) => setTeamShown(team.id, shown)}
+                  />
+                </div>
+              )}
+            </For>
+          </Show>
+          <div class="wts-linear-teams-foot">
+            <ui.Button
+              size="small"
+              variant="ghost"
+              disabled={teamsState().status === "loading"}
+              onClick={() => void loadLinearTeams(true)}
+            >
+              <Show when={teamsState().status === "loading"}>
+                <span class="wts-spinner" aria-hidden="true" />
+              </Show>
+              {ctx.t("settings.linearTeamsRefresh")}
+            </ui.Button>
+          </div>
+        </div>
+      </ui.Dialog>
+    )
+    let teamsDialog: { close(): void } | undefined
+    const openLinearTeams = () => {
+      teamsDialog ??= ctx.dialogs.open(() => {
+        onCleanup(() => (teamsDialog = undefined))
+        return <LinearTeamsDialog />
+      })
+    }
+
+    // One row in Settings: how many teams are shown, with the choice in a dialog.
+    const LinearTeamsRow = () => {
+      createEffect(() => {
+        linearAuthVersion()
+        void loadLinearTeams(true)
+      })
+      const summary = () => {
+        const teams = sortedTeams()
+        const hidden = new Set(stores.sprintTeams.value.hidden)
+        return ctx.t("settings.linearTeamsSummary", {
+          shown: teams.filter((team) => !hidden.has(team.id)).length,
+          total: teams.length,
+        })
+      }
+      return (
+        <ui.SettingsRow
+          id="linear-teams"
+          title={ctx.t("settings.linearTeams")}
+          description={teamsMessage() ?? summary()}
+        >
+          <ui.Button
+            size="small"
+            variant="ghost"
+            disabled={teamsState().status === "unavailable" || !linearTeamList()?.length}
+            onClick={openLinearTeams}
+          >
+            {ctx.t("settings.linearTeamsChoose")}
+          </ui.Button>
+        </ui.SettingsRow>
+      )
+    }
+
     ctx.add(SettingsPage, {
       id: "settings",
       title: ctx.t("settings.title"),
@@ -6946,6 +7898,24 @@ export default Plugin.define({
           title: ctx.t("settings.agentPrs"),
           description: ctx.t("settings.agentPrsDescription"),
           keywords: "pull request pr panel agent create open automatic suggest pill gh loom",
+        },
+        {
+          id: "sprint-prs",
+          title: ctx.t("settings.sprintPrs"),
+          description: ctx.t("settings.sprintPrsDescription"),
+          keywords: "linear sprint cycle tickets issues pull request pr mcp team loom",
+        },
+        {
+          id: "linear-account",
+          title: ctx.t("settings.linearAccount"),
+          description: ctx.t("settings.linearAccountDescription"),
+          keywords: "linear account sign in login oauth mcp auth credential api key loom",
+        },
+        {
+          id: "linear-teams",
+          title: ctx.t("settings.linearTeams"),
+          description: ctx.t("settings.linearTeamsDescription"),
+          keywords: "linear teams sprint cycle hide show filter tickets loom",
         },
         {
           id: "marquee",
@@ -7053,8 +8023,8 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.leftMode")}
                 hideLabel
-                checked={ctx.stores.left.value.mode !== "off"}
-                onChange={(on) => ctx.stores.left.set({ mode: on ? "replace" : "off" })}
+                checked={stores.left.value.mode !== "off"}
+                onChange={(on) => stores.left.set({ mode: on ? "replace" : "off" })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7065,8 +8035,8 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.marquee")}
                 hideLabel
-                checked={ctx.stores.marquee.value.enabled}
-                onChange={(enabled) => ctx.stores.marquee.set({ enabled })}
+                checked={stores.marquee.value.enabled}
+                onChange={(enabled) => stores.marquee.set({ enabled })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7080,8 +8050,8 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.layout.${value}`),
                 }))}
-                value={ctx.stores.layout.value.by}
-                onChange={(by) => ctx.stores.layout.set({ by })}
+                value={stores.layout.value.by}
+                onChange={(by) => stores.layout.set({ by })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7092,8 +8062,8 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.branchLine")}
                 hideLabel
-                checked={ctx.stores.branchLine.value.shown}
-                onChange={(shown) => ctx.stores.branchLine.set({ shown })}
+                checked={stores.branchLine.value.shown}
+                onChange={(shown) => stores.branchLine.set({ shown })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7104,8 +8074,8 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.gitLine")}
                 hideLabel
-                checked={ctx.stores.gitLine.value.shown}
-                onChange={(shown) => ctx.stores.gitLine.set({ shown })}
+                checked={stores.gitLine.value.shown}
+                onChange={(shown) => stores.gitLine.set({ shown })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7116,8 +8086,8 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.activityTime")}
                 hideLabel
-                checked={ctx.stores.activityTime.value.shown}
-                onChange={(shown) => ctx.stores.activityTime.set({ shown })}
+                checked={stores.activityTime.value.shown}
+                onChange={(shown) => stores.activityTime.set({ shown })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7128,9 +8098,9 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.activityStrip")}
                 hideLabel
-                checked={ctx.stores.activityStrip.value.shown}
+                checked={stores.activityStrip.value.shown}
                 onChange={(shown) => {
-                  ctx.stores.activityStrip.set({ shown })
+                  stores.activityStrip.set({ shown })
                   if (!shown) setStripFilter(undefined)
                 }}
               />
@@ -7146,8 +8116,8 @@ export default Plugin.define({
                   value: String(px),
                   label: `${px}px`,
                 }))}
-                value={String(ctx.stores.folderSize.value.px)}
-                onChange={(value) => ctx.stores.folderSize.set({ px: Number(value) })}
+                value={String(stores.folderSize.value.px)}
+                onChange={(value) => stores.folderSize.set({ px: Number(value) })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7161,8 +8131,8 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.folderOrder.${value}`),
                 }))}
-                value={ctx.stores.folderOrder.value.by}
-                onChange={(by) => ctx.stores.folderOrder.set({ by })}
+                value={stores.folderOrder.value.by}
+                onChange={(by) => stores.folderOrder.set({ by })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7176,7 +8146,7 @@ export default Plugin.define({
                 value={String(sessionStep())}
                 onChange={(value) => {
                   setLimits(reconcile({}))
-                  ctx.stores.perFolder.set({ count: Number(value) })
+                  stores.perFolder.set({ count: Number(value) })
                 }}
               />
             </ui.SettingsRow>
@@ -7192,8 +8162,8 @@ export default Plugin.define({
                     { value: "none", label: ctx.t("settings.openIn.none") },
                     ...availableOpenApps().map((app) => ({ value: app.id, label: app.label })),
                   ]}
-                  value={ctx.stores.openIn.value.app}
-                  onChange={(app) => ctx.stores.openIn.set({ app })}
+                  value={stores.openIn.value.app}
+                  onChange={(app) => stores.openIn.set({ app })}
                 />
               </ui.SettingsRow>
             </Show>
@@ -7210,8 +8180,8 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.afterArchive.${value}`),
                 }))}
-                value={ctx.stores.afterArchive.value.go}
-                onChange={(go) => ctx.stores.afterArchive.set({ go })}
+                value={stores.afterArchive.value.go}
+                onChange={(go) => stores.afterArchive.set({ go })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7225,11 +8195,11 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.afterCreate.${value}`),
                 }))}
-                value={ctx.stores.afterCreate.value.do}
-                onChange={(value) => ctx.stores.afterCreate.set({ do: value })}
+                value={stores.afterCreate.value.do}
+                onChange={(value) => stores.afterCreate.set({ do: value })}
               />
             </ui.SettingsRow>
-            <Show when={ctx.stores.afterCreate.value.do === "alias"}>
+            <Show when={stores.afterCreate.value.do === "alias"}>
               <For each={["sidebar", "popup"] as const}>
                 {(source) => (
                   <Show when={rememberedChoice(source)}>
@@ -7245,7 +8215,7 @@ export default Plugin.define({
                           size="small"
                           variant="neutral"
                           onClick={() =>
-                            ctx.stores.rememberAlias.update((draft) => {
+                            stores.rememberAlias.update((draft) => {
                               draft[source] = ""
                             })
                           }
@@ -7279,8 +8249,8 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.popupTab.${value}`),
                 }))}
-                value={ctx.stores.popupTab.value.open}
-                onChange={(open) => ctx.stores.popupTab.set({ open })}
+                value={stores.popupTab.value.open}
+                onChange={(open) => stores.popupTab.set({ open })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7291,8 +8261,8 @@ export default Plugin.define({
               <ui.Switch
                 label={ctx.t("settings.shiftTab")}
                 hideLabel
-                checked={ctx.stores.shiftTab.value.enabled}
-                onChange={(enabled) => ctx.stores.shiftTab.set({ enabled })}
+                checked={stores.shiftTab.value.enabled}
+                onChange={(enabled) => stores.shiftTab.set({ enabled })}
               />
             </ui.SettingsRow>
           </ui.SettingsSection>
@@ -7308,8 +8278,8 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.fetch.${value}`),
                 }))}
-                value={String(ctx.stores.fetch.value.minutes)}
-                onChange={(value) => ctx.stores.fetch.set({ minutes: Number(value) })}
+                value={String(stores.fetch.value.minutes)}
+                onChange={(value) => stores.fetch.set({ minutes: Number(value) })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -7323,10 +8293,28 @@ export default Plugin.define({
                   value,
                   label: ctx.t(`settings.agentPrs.${value}`),
                 }))}
-                value={ctx.stores.agentPrs.value.mode}
-                onChange={(mode) => ctx.stores.agentPrs.set({ mode })}
+                value={stores.agentPrs.value.mode}
+                onChange={(mode) => stores.agentPrs.set({ mode })}
               />
             </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title={ctx.t("settings.linear")}>
+            <LinearAccountRow />
+            <ui.SettingsRow
+              id="sprint-prs"
+              title={ctx.t("settings.sprintPrs")}
+              description={ctx.t("settings.sprintPrsDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.sprintPrs")}
+                hideLabel
+                checked={stores.sprintPrs.value.shown}
+                onChange={(shown) => stores.sprintPrs.set({ shown })}
+              />
+            </ui.SettingsRow>
+            <Show when={stores.sprintPrs.value.shown}>
+              <LinearTeamsRow />
+            </Show>
           </ui.SettingsSection>
           <ui.SettingsSection title={ctx.t("prompts.title")}>
             <For each={EDITABLE_PROMPTS}>
@@ -7411,11 +8399,7 @@ export default Plugin.define({
     ctx.add(Slot, {
       at: "window.bottom",
       render: () => (
-        <LeftSidebarTree
-          mode={ctx.stores.left.value.mode}
-          hideNav={ctx.stores.nav.value.hidden}
-          onError={reportSidebarError}
-        >
+        <LeftSidebarTree mode={stores.left.value.mode} hideNav={stores.nav.value.hidden} onError={reportSidebarError}>
           <Tree flat />
         </LeftSidebarTree>
       ),
@@ -7423,9 +8407,9 @@ export default Plugin.define({
 
     ctx.add(Command, () => ({
       id: "toggle-nav",
-      title: ctx.t(ctx.stores.nav.value.hidden ? "command.nav.show" : "command.nav.hide"),
+      title: ctx.t(stores.nav.value.hidden ? "command.nav.show" : "command.nav.hide"),
       group: ctx.t("title"),
-      run: () => ctx.stores.nav.set({ hidden: !ctx.stores.nav.value.hidden }),
+      run: () => stores.nav.set({ hidden: !stores.nav.value.hidden }),
     }))
 
     ctx.add(Command, () => ({
@@ -7437,9 +8421,9 @@ export default Plugin.define({
 
     ctx.add(Command, () => ({
       id: "left-sidebar",
-      title: ctx.t(ctx.stores.left.value.mode === "off" ? "command.leftShow" : "command.leftHide"),
+      title: ctx.t(stores.left.value.mode === "off" ? "command.leftShow" : "command.leftHide"),
       group: ctx.t("title"),
-      run: () => ctx.stores.left.set({ mode: ctx.stores.left.value.mode === "off" ? "replace" : "off" }),
+      run: () => stores.left.set({ mode: stores.left.value.mode === "off" ? "replace" : "off" }),
     }))
 
     // Drafts and Home get a Sessions button; sessions and the Settings screen don't need one.

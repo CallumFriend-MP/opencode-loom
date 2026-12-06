@@ -14,6 +14,7 @@ import type {
   PullRequestDetails,
   PullRequests,
   PullRequestStatuses,
+  SprintPullRequest,
 } from "./rpc"
 
 const TIMEOUT_MS = 30_000
@@ -115,7 +116,7 @@ const toPullRequests = (nodes: Partial<Node>[] | undefined): PullRequest[] =>
     })
     .sort((a, b) => b.updated - a.updated)
 
-const folderRepos = async (directories: readonly string[]) => {
+export const folderRepos = async (directories: readonly string[]) => {
   const found = await Promise.all(directories.map(async (directory) => [directory, await repoOf(directory)] as const))
   const folders: Record<string, string[]> = {}
   for (const [directory, repo] of found) if (repo) folders[repo] = [...(folders[repo] ?? []), directory]
@@ -268,14 +269,115 @@ export async function pullRequestStatuses(ids: readonly string[]): Promise<PullR
   return { status: "ok", statuses }
 }
 
+// Pull requests by repo and number, light fields only, as one aliased query per batch.
+const REF_BATCH = 25
+const REF_FIELDS = `id number title url isDraft updatedAt headRefName baseRefName isCrossRepository
+  author { login } repository { nameWithOwner } comments { totalCount }
+  reviewThreads(first: 100) { nodes { isResolved comments { totalCount } } }`
+// Merged and closed PRs no longer change, so they're looked up once per process.
+const settledPrs = new Map<string, SprintPullRequest>()
+const SETTLED_KEPT = 500
+// Open PRs from the last lookups, which `reuse` takes while they're this recent.
+const openPrs = new Map<string, { at: number; pr: SprintPullRequest }>()
+const OPEN_REUSE_MS = 60_000
+
+const refQuery = (count: number) => {
+  const vars = Array.from({ length: count }, (_, i) => `$o${i}: String!, $r${i}: String!, $n${i}: Int!`).join(", ")
+  const fields = Array.from(
+    { length: count },
+    (_, i) => `p${i}: repository(owner: $o${i}, name: $r${i}) { pullRequest(number: $n${i}) { state ${REF_FIELDS} } }`,
+  ).join("\n")
+  return `query(${vars}) {\n${fields}\n}`
+}
+
+/**
+ * Open, merged and closed pull requests by repo and number, without review decisions and checks (left empty for
+ * pullRequestStatuses). PRs GitHub can't find are left out; `status` reports a failure only when nothing could load.
+ * `reuse` takes open PRs looked up in the last minute as they were, for repeat requests while a list fills in.
+ */
+export async function pullRequestsByRef(
+  refs: readonly { repo: string; number: number }[],
+  reuse = false,
+): Promise<{ status: "ok" | "missing" | "logged-out" | "error"; message?: string; prs: SprintPullRequest[] }> {
+  const keyOf = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`
+  const unique = [...new Map(refs.map((ref) => [keyOf(ref.repo, ref.number), ref])).values()]
+  const found: SprintPullRequest[] = []
+  const now = Date.now()
+  const wanted = unique.filter((ref) => {
+    const key = keyOf(ref.repo, ref.number)
+    const known = settledPrs.get(key) ?? (reuse ? openPrs.get(key) : undefined)
+    const pr = known && "pr" in known ? (now - known.at < OPEN_REUSE_MS ? known.pr : undefined) : known
+    if (pr) found.push(pr)
+    return !pr
+  })
+  const batches: (typeof wanted)[] = []
+  for (let i = 0; i < wanted.length; i += REF_BATCH) batches.push(wanted.slice(i, i + REF_BATCH))
+  const outputs = await Promise.all(
+    batches.map((batch) =>
+      run("gh", [
+        "api",
+        "graphql",
+        "-f",
+        `query=${refQuery(batch.length)}`,
+        ...batch.flatMap((ref, i) => {
+          const [owner, name] = ref.repo.split("/")
+          return ["-f", `o${i}=${owner}`, "-f", `r${i}=${name}`, "-F", `n${i}=${ref.number}`]
+        }),
+      ]),
+    ),
+  )
+  let failed: Output | undefined
+  for (const output of outputs) {
+    // Missing repos or PRs come back as errors beside the data that did resolve.
+    const parsed = (() => {
+      try {
+        return JSON.parse(output.stdout) as {
+          data?: Record<string, { pullRequest: (Partial<Node> & { state?: string }) | null } | null>
+        }
+      } catch {
+        return undefined
+      }
+    })()
+    if (!parsed?.data) {
+      failed ??= output
+      continue
+    }
+    for (const entry of Object.values(parsed.data)) {
+      const node = entry?.pullRequest
+      if (!node || typeof node.number !== "number") continue
+      const [pr] = toPullRequests([{ ...node, reviewDecision: null, commits: { nodes: [] } }])
+      if (!pr) continue
+      const state = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : "open"
+      const item = { ...pr, state } as SprintPullRequest
+      if (state !== "open") {
+        if (settledPrs.size >= SETTLED_KEPT) settledPrs.delete(settledPrs.keys().next().value!)
+        settledPrs.set(keyOf(item.repo, item.number), item)
+      } else {
+        if (openPrs.size >= SETTLED_KEPT) openPrs.delete(openPrs.keys().next().value!)
+        openPrs.set(keyOf(item.repo, item.number), { at: now, pr: item })
+      }
+      found.push(item)
+    }
+  }
+  if (failed && found.length === 0 && wanted.length > 0) {
+    const failure = ghFailed(failed, [], {})
+    return {
+      status: failure?.status ?? "error",
+      message: failure?.message ?? `${failed.stderr}\n${failed.stdout}`.trim(),
+      prs: [],
+    }
+  }
+  return { status: "ok", prs: found }
+}
+
 // Comments and review summaries, newest 50 of each; `before` pages back to older ones.
 const CONVERSATION_FIELDS = `comments(last: 50) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id author { login __typename } body createdAt lastEditedAt url }
+        nodes { id author { login __typename avatarUrl(size: 40) } body createdAt lastEditedAt url }
       }
       reviews(last: 50) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id author { login __typename } state body submittedAt lastEditedAt url }
+        nodes { id author { login __typename avatarUrl(size: 40) } state body submittedAt lastEditedAt url }
       }`
 
 type ConversationPage<T> = { pageInfo?: { hasPreviousPage: boolean; startCursor: string | null }; nodes?: T[] }
@@ -307,6 +409,7 @@ const parseConversation = (node: {
       .map((comment) => ({
         id: comment.id,
         author: comment.author?.login ?? "ghost",
+        ...(comment.author?.avatarUrl ? { avatarUrl: comment.author.avatarUrl } : {}),
         isBot: comment.author?.__typename === "Bot",
         body: comment.body,
         created: Date.parse(comment.createdAt),
@@ -318,6 +421,7 @@ const parseConversation = (node: {
       .map((review) => ({
         id: review.id,
         author: review.author?.login ?? "ghost",
+        ...(review.author?.avatarUrl ? { avatarUrl: review.author.avatarUrl } : {}),
         isBot: review.author?.__typename === "Bot",
         ...(REVIEW_ROLE[review.state] ? { role: REVIEW_ROLE[review.state] } : {}),
         body: review.body,
@@ -346,11 +450,11 @@ const OLDER_CONVERSATION_QUERY = `query($owner: String!, $name: String!, $number
     pullRequest(number: $number) {
       comments(last: 50, before: $comments) @include(if: $withComments) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id author { login __typename } body createdAt lastEditedAt url }
+        nodes { id author { login __typename avatarUrl(size: 40) } body createdAt lastEditedAt url }
       }
       reviews(last: 50, before: $reviews) @include(if: $withReviews) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id author { login __typename } state body submittedAt lastEditedAt url }
+        nodes { id author { login __typename avatarUrl(size: 40) } state body submittedAt lastEditedAt url }
       }
     }
   }
@@ -451,13 +555,13 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       headRefOid
       author { login __typename }
       latestOpinionatedReviews(first: 20) {
-        nodes { author { login } state }
+        nodes { author { login avatarUrl(size: 64) url ... on User { name } } state submittedAt }
       }
       reviewRequests(first: 20) {
         nodes {
           requestedReviewer {
-            ... on User { login }
-            ... on Team { name }
+            ... on User { login name avatarUrl(size: 64) url }
+            ... on Team { name combinedSlug avatarUrl(size: 64) url }
           }
         }
       }
@@ -500,7 +604,7 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           comments(first: 50) {
             nodes {
               databaseId
-              author { login __typename }
+              author { login __typename avatarUrl(size: 40) }
               body
               diffHunk
               createdAt
@@ -513,7 +617,7 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`
 
-type ActorNode = { login: string; __typename?: string } | null
+type ActorNode = { login: string; __typename?: string; avatarUrl?: string } | null
 
 type ThreadNode = {
   id: string
@@ -686,24 +790,52 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     (a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status] || a.name.localeCompare(b.name),
   )
 
-  const reviewerMap = new Map<string, PrReviewer["state"]>()
-  for (const review of (pr.latestOpinionatedReviews?.nodes ?? []) as { author: ActorNode; state: string }[]) {
-    const login = review.author?.login
-    if (!login || login === prAuthor) continue
-    if (review.state === "APPROVED") reviewerMap.set(login, "approved")
-    else if (review.state === "CHANGES_REQUESTED") reviewerMap.set(login, "changes")
+  const reviewerMap = new Map<string, PrReviewer>()
+  for (const review of (pr.latestOpinionatedReviews?.nodes ?? []) as {
+    author: (ActorNode & { url?: string; name?: string | null }) | null
+    state: string
+    submittedAt?: string | null
+  }[]) {
+    const author = review.author
+    if (!author?.login || author.login === prAuthor) continue
+    const state =
+      review.state === "APPROVED" ? "approved" : review.state === "CHANGES_REQUESTED" ? "changes" : undefined
+    if (!state) continue
+    reviewerMap.set(author.login, {
+      login: author.login,
+      state,
+      ...(author.name ? { name: author.name } : {}),
+      ...(author.avatarUrl ? { avatarUrl: author.avatarUrl } : {}),
+      ...(author.url ? { url: author.url } : {}),
+      ...(review.submittedAt ? { at: Date.parse(review.submittedAt) } : {}),
+    })
   }
   for (const request of (pr.reviewRequests?.nodes ?? []) as {
-    requestedReviewer: { login?: string; name?: string } | null
+    requestedReviewer: {
+      login?: string
+      name?: string | null
+      combinedSlug?: string
+      avatarUrl?: string
+      url?: string
+    } | null
   }[]) {
-    const login = request.requestedReviewer?.login ?? request.requestedReviewer?.name
-    if (!login || login === prAuthor) continue
-    reviewerMap.set(login, "pending")
+    const reviewer = request.requestedReviewer
+    const team = !reviewer?.login && !!reviewer?.combinedSlug
+    // A team is listed by its display name; its org/slug goes in the hover card.
+    const login = reviewer?.login ?? reviewer?.name ?? undefined
+    if (!reviewer || !login || login === prAuthor) continue
+    reviewerMap.set(login, {
+      login,
+      state: "pending",
+      ...(team ? { team: true, slug: reviewer.combinedSlug } : reviewer.name ? { name: reviewer.name } : {}),
+      ...(reviewer.avatarUrl ? { avatarUrl: reviewer.avatarUrl } : {}),
+      ...(reviewer.url ? { url: reviewer.url } : {}),
+    })
   }
   const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, pending: 2 }
-  const reviewers: PrReviewer[] = [...reviewerMap.entries()]
-    .map(([login, state]) => ({ login, state }))
-    .sort((a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login))
+  const reviewers: PrReviewer[] = [...reviewerMap.values()].sort(
+    (a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login),
+  )
 
   const conversation = parseConversation(pr)
   const conversationMore = conversationCursors(pr)
@@ -719,6 +851,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     diffHunk: thread.comments.nodes[0]?.diffHunk ?? "",
     comments: thread.comments.nodes.map((comment) => ({
       author: comment.author?.login ?? "ghost",
+      ...(comment.author?.avatarUrl ? { avatarUrl: comment.author.avatarUrl } : {}),
       isBot: comment.author?.__typename === "Bot",
       body: comment.body,
       created: Date.parse(comment.createdAt),
@@ -1142,6 +1275,29 @@ type BranchPrNode = {
   reviewDecision?: string | null
   mergeStateStatus?: string | null
   commits?: { nodes?: { commit?: { statusCheckRollup?: { state?: string } | null } }[] }
+  reviewThreads?: { nodes?: { isResolved?: boolean }[] }
+  comments?: { nodes?: { author?: { login?: string } | null; createdAt?: string }[] }
+  reviews?: {
+    nodes?: { author?: { login?: string } | null; state?: string; submittedAt?: string | null; body?: string }[]
+  }
+}
+
+// Enough to tell whether someone else commented since the PR panel last loaded; the panel counts exactly. Issue
+// comments can't be empty, so only reviews need their body to skip the ones the panel doesn't show.
+const BRANCH_PR_COMMENT_FIELDS =
+  "comments(last: 5) { nodes { author { login } createdAt } } reviews(last: 5) { nodes { author { login } state submittedAt body } }"
+
+const othersCommentedAt = (node: BranchPrNode, viewer: string) => {
+  const others = (author?: { login?: string } | null) => !viewer || author?.login !== viewer
+  const times = [
+    ...(node.comments?.nodes ?? []).filter((comment) => others(comment.author)).map((comment) => comment.createdAt),
+    ...(node.reviews?.nodes ?? [])
+      .filter((review) => others(review.author) && review.state !== "PENDING" && !!review.body?.trim())
+      .map((review) => review.submittedAt),
+  ]
+    .map((time) => (time ? Date.parse(time) : NaN))
+    .filter((time) => !Number.isNaN(time))
+  return times.length > 0 ? Math.max(...times) : undefined
 }
 
 /**
@@ -1187,7 +1343,7 @@ export async function branchPullRequests(
       const bAlias = `b${j++}`
       branchEntries.push({ alias: bAlias, branch, directories })
       fields.push(
-        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }`,
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } ${BRANCH_PR_COMMENT_FIELDS} } }`,
       )
     }
     blocks.push(
@@ -1197,7 +1353,7 @@ export async function branchPullRequests(
   }
   if (blocks.length === 0) return { status: "ok", prs: {} }
 
-  const query = `query { ${blocks.join(" ")} }`
+  const query = `query { viewer { login } ${blocks.join(" ")} }`
   const output = await run("gh", ["api", "graphql", "-f", `query=${query}`])
   if (output.code === "ENOENT") return { status: "missing", prs: {} }
   if (output.code !== 0) {
@@ -1207,6 +1363,7 @@ export async function branchPullRequests(
   }
 
   const data = (JSON.parse(output.stdout) as { data?: Record<string, Record<string, any> | null> }).data ?? {}
+  const viewer = (data.viewer?.login as string | undefined) ?? ""
   const prs: Record<string, BranchPullRequest> = {}
   for (const entry of meta) {
     const repoData = data[entry.alias]
@@ -1224,6 +1381,7 @@ export async function branchPullRequests(
         return rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
       })
       const best = nodes[0]
+      const commented = othersCommentedAt(best, viewer)
       const pr: BranchPullRequest = {
         repo: entry.repo,
         branch: item.branch,
@@ -1240,6 +1398,10 @@ export async function branchPullRequests(
         ...(best.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state
           ? { checks: best.commits.nodes[0].commit.statusCheckRollup.state }
           : {}),
+        ...(best.reviewThreads?.nodes
+          ? { unresolved: best.reviewThreads.nodes.filter((thread) => thread.isResolved === false).length }
+          : {}),
+        ...(commented ? { othersCommentedAt: commented } : {}),
       }
       for (const directory of item.directories) prs[directory] = pr
     }

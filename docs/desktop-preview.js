@@ -285,8 +285,18 @@ const desktopPreview = (() => {
       <span class="wts-subtext wts-pr-line"><span>${escape(p.repo.split("/").pop())} #${p.n}</span>${p.draft ? '<span class="wts-pr-draft">Draft</span>' : ""}
       ${p.by ? `<span>by ${escape(p.by)}</span>` : ""}${review ? `<span class="wts-pr-review" data-review="${escape(review)}">${escape(p.review)}</span>` : ""}
       <span class="wts-pr-folder">· ${escape(p.folder || "not checked out")}</span></span></span>
-      <span class="wts-pr-meta">${p.open ? `<span class="wts-pr-count wts-pr-open">${p.open} open</span>` : ""}${p.comments ? `<span class="wts-pr-count">${icon("comment")}${p.comments}</span>` : ""}
-      ${p.checks ? `<span class="wts-pr-checks" data-checks="${p.checks === "ok" ? "SUCCESS" : p.checks === "bad" ? "FAILURE" : "PENDING"}">${p.checks === "ok" ? "✓" : p.checks === "bad" ? "✕ failing" : "◌ running"}</span>` : ""}</span></button>`
+      <span class="wts-pr-meta">${p.open ? `<span class="wts-pr-count wts-pr-open" title="${p.open} unresolved review thread${p.open === 1 ? "" : "s"}${p.comments ? ` · ${p.comments} comments` : ""}">${icon("comment")}${p.open}</span>` : ""}
+      ${p.checks ? `<span class="wts-pr-checks" data-checks="${p.checks === "ok" ? "SUCCESS" : p.checks === "bad" ? "FAILURE" : "PENDING"}">${p.checks === "ok" ? "✓" : p.checks === "bad" ? "✕" : "◌"}</span>` : ""}</span></button>`
+  }
+  // A Sprint row: the Linear ticket's title over its id, status and assignee beside the linked open PR.
+  function sprintRow(p, attrs = "") {
+    const review = p.review?.toUpperCase().replaceAll(" ", "_")
+    return `<button type="button" class="wts-row wts-pr-row wts-sprint-row prrow" ${attrs}><span class="wts-stack"><span class="wts-label">${escape(p.t)}</span>
+      <span class="wts-subtext wts-pr-line"><span class="wts-sprint-ticket">${escape(p.ticket)}</span><span class="wts-sprint-status">${escape(p.status)}</span>
+      <span>${escape(p.repo.split("/").pop())} #${p.n}</span>${p.draft ? '<span class="wts-pr-draft">Draft</span>' : ""}
+      ${review ? `<span class="wts-pr-review" data-review="${escape(review)}">${escape(p.review)}</span>` : ""}${p.assignee ? `<span>${escape(p.assignee)}</span>` : ""}</span></span>
+      <span class="wts-pr-meta">${p.open ? `<span class="wts-pr-count wts-pr-open" title="${p.open} unresolved review thread${p.open === 1 ? "" : "s"}${p.comments ? ` · ${p.comments} comments` : ""}">${icon("comment")}${p.open}</span>` : ""}
+      ${p.checks ? `<span class="wts-pr-checks" data-checks="${p.checks === "ok" ? "SUCCESS" : p.checks === "bad" ? "FAILURE" : "PENDING"}">${p.checks === "ok" ? "✓" : p.checks === "bad" ? "✕" : "◌"}</span>` : ""}</span></button>`
   }
   function fork(trigger, prompts, choose) {
     return picker(trigger, {
@@ -358,6 +368,7 @@ const desktopPreview = (() => {
     mergePreview,
     merge,
     prRow,
+    sprintRow,
     hunk,
     lineComposer,
     keyHint,

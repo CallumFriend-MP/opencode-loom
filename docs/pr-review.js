@@ -190,10 +190,29 @@ window.mountPrReview = function ({
     c.readRevision = read ? c.revision : undefined
     c.open = false
   }
+  function avatar(login) {
+    let hash = 0
+    for (const char of login) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+    const initials = login
+      .split(/[-_.]/)
+      .filter(Boolean)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase()
+    return `<span class="wpr-avatar" style="--wpr-avatar-hue:${hash % 360}" aria-hidden="true">${initials}</span>`
+  }
+  const reviewerState = (r) => (r.mark === "✓" ? "approved" : r.mark === "×" ? "changes" : "pending")
+  // The hover card on a reviewer: picture, name and handle, then their review status.
+  function reviewerCard(r) {
+    const state = reviewerState(r)
+    const status = { approved: "Approved", changes: "Changes requested", pending: "Review requested" }[state]
+    return `<span class="wpr-rev-card"><span class="wpr-rev-card-who">${avatar(r.login).replace('class="wpr-avatar"', 'class="wpr-avatar wpr-avatar-large"')}<span class="wpr-rev-card-names"><span class="wpr-rev-card-name">${esc(r.name || r.login)}</span>${r.name ? `<span class="wpr-rev-card-handle">@${esc(r.login)}</span>` : ""}</span></span><span class="wpr-rev-card-state"><span class="wpr-rev-glyph" data-state="${state}">${r.mark}</span>${status}</span><span class="wpr-rev-card-hint">Click to open on GitHub</span></span>`
+  }
   function commentNode(comment) {
     const el = document.createElement("div")
     el.className = "wpr-comment"
-    el.innerHTML = `<div class="wpr-comment-head"><b class="wpr-author">${esc(comment.who)}</b>${comment.who === pr.author ? '<span class="wpr-role-tag">Author</span>' : ""}${comment.bot ? '<span class="wpr-role-tag" data-kind="bot">Bot</span>' : ""}${comment.role ? `<span class="wpr-role-tag">${esc(comment.role)}</span>` : ""}
+    el.innerHTML = `<div class="wpr-comment-head">${avatar(comment.who)}<b class="wpr-author">${esc(comment.who)}</b>${comment.who === pr.author ? '<span class="wpr-role-tag">Author</span>' : ""}${comment.bot ? '<span class="wpr-role-tag" data-kind="bot">Bot</span>' : ""}${comment.role ? `<span class="wpr-role-tag">${esc(comment.role)}</span>` : ""}
       <span class="wpr-link-muted">${comment.age || "now"} ↗</span>${isWarning(comment) ? '<span class="wpr-tag" data-kind="warning">Warning</span>' : ""}${editedSinceRead(comment) ? '<span class="wpr-tag" data-kind="new">Edited</span>' : ""}<span class="wpr-tag" data-kind="new" data-fresh hidden>New</span></div><div class="wpr-markdown"><p>${esc(comment.body)}</p></div>`
     return el
   }
@@ -452,7 +471,7 @@ window.mountPrReview = function ({
     $(".wpr-revs-inline").innerHTML = pr.reviewers
       .map(
         (r) =>
-          `<span class="wpr-rev-inline"><span class="wpr-rev-glyph" data-state="${r.mark === "✓" ? "approved" : r.mark === "×" ? "changes" : "pending"}">${r.mark}</span>${r.login}</span>`,
+          `<button type="button" class="wpr-rev-inline wpr-rev-link" data-reviewer="${esc(r.login)}" data-tip-raw="${esc(reviewerCard(r))}"><span class="wpr-rev-glyph" data-state="${reviewerState(r)}">${r.mark}</span><span>${r.login}</span></button>`,
       )
       .join("")
     if ($("[data-approve]"))
@@ -478,7 +497,7 @@ window.mountPrReview = function ({
         row.className = "wpr-convo-row"
         row.dataset.convoOpen = i
         row.title = "Show the whole comment"
-        row.innerHTML = `<span class="wpr-author">${esc(c.who)}</span>${c.bot ? '<span class="wpr-role-tag" data-kind="bot">Bot</span>' : ""}${c.role ? `<span class="wpr-role-tag">${esc(c.role)}</span>` : ""}<span class="wpr-convo-row-text">${esc(c.body.split("\n")[0])}</span><span class="wpr-convo-row-age">${c.age || "now"}</span>`
+        row.innerHTML = `${avatar(c.who)}<span class="wpr-author">${esc(c.who)}</span>${c.bot ? '<span class="wpr-role-tag" data-kind="bot">Bot</span>' : ""}${c.role ? `<span class="wpr-role-tag">${esc(c.role)}</span>` : ""}<span class="wpr-convo-row-text">${esc(c.body.split("\n")[0])}</span><span class="wpr-convo-row-age">${c.age || "now"}</span>`
         return convo.append(row)
       }
       const el = commentNode(c)
@@ -787,6 +806,8 @@ window.mountPrReview = function ({
       )
     }
   root.addEventListener("click", async (e) => {
+    const reviewer = e.target.closest("[data-reviewer]")
+    if (reviewer) return feedback(`In Desktop this opens ${reviewer.dataset.reviewer} on GitHub`)
     const external = e.target.closest("[data-github-link]")
     if (external) {
       e.preventDefault()

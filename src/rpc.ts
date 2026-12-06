@@ -109,6 +109,65 @@ export type PullRequests = {
   partial?: boolean
 }
 
+/** A pull request linked to a Linear ticket, which may already be merged or closed. */
+export type SprintPullRequest = PullRequest & { state: "open" | "merged" | "closed" }
+
+/**
+ * How Loom reaches Linear. `status` is the Linear MCP server's (`none`: no such server). `method` is the sign-in
+ * OpenCode connects it with and `account` that credential's label (or the environment variable's name); `viewer` is
+ * who that is in Linear. `canSignIn`: the server offers OpenCode's OAuth sign-in.
+ */
+export type LinearAuth = {
+  status: "none" | "connected" | "pending" | "disabled" | "needs_auth" | "failed"
+  server?: string
+  message?: string
+  canSignIn?: boolean
+  method?: "oauth" | "key" | "external" | "env"
+  account?: string
+  viewer?: { name: string; email?: string }
+}
+
+/** A started OAuth sign-in: open `url`; with `mode` "code" or `paste`, the browser may show a code to paste back. */
+export type LinearSignIn =
+  | { status: "ok"; attemptID: string; url: string; mode: "auto" | "code"; paste: boolean; expires: number }
+  | { status: "unavailable" }
+
+/** One of the user's Linear teams; `cycle` names its current cycle, when it has one. */
+export type LinearTeamInfo = { id: string; key: string; name: string; cycle?: string }
+
+/** A ticket in a current Linear cycle with the GitHub pull requests linked to it. */
+export type SprintTicket = {
+  id: string
+  title: string
+  url: string
+  status: string
+  /** Linear's status category: started or completed. */
+  statusType: string
+  assignee?: string
+  /** The team's key. */
+  team: string
+  prs: SprintPullRequest[]
+}
+
+/**
+ * The current cycle's tickets with linked pull requests, across the user's Linear teams. `unavailable`: no Linear MCP
+ * server is connected; the `gh` statuses are as in PullRequests.
+ */
+export type SprintPullRequests = {
+  status: "ok" | "unavailable" | "needs-auth" | "missing" | "logged-out" | "error"
+  message?: string
+  cycles: { team: string; name: string; endsAt: number }[]
+  tickets: SprintTicket[]
+  /** The listed folders whose `origin` is each repo. */
+  folders: Record<string, string[]>
+  /** When Linear's side was read. */
+  at?: number
+  /** A refresh is under way; asking again with `poll` soon returns newer data. */
+  refreshing?: boolean
+  /** The last refresh failed; this is the result from before it. */
+  refreshError?: string
+}
+
 /** The open, draft or merged pull request for a folder's checked-out branch (closed PRs are ignored). */
 export type BranchPullRequest = {
   repo: string
@@ -131,6 +190,10 @@ export type BranchPullRequest = {
   checks?: string
   /** GitHub's merge state: CLEAN, BLOCKED, BEHIND, DIRTY (conflicts), UNSTABLE, HAS_HOOKS, DRAFT or UNKNOWN. */
   mergeState?: string
+  /** Open review threads, counted from the first 100. */
+  unresolved?: number
+  /** When someone other than you last left a conversation comment or review summary, in ms. */
+  othersCommentedAt?: number
 }
 
 /** A pull request offered by Review PR's search, in one repo. */
@@ -177,6 +240,7 @@ export type BranchPullRequests = {
 
 export type ReviewComment = {
   author: string
+  avatarUrl?: string
   isBot: boolean
   body: string
   created: number
@@ -204,13 +268,25 @@ export type PrCheck = {
 }
 
 export type PrReviewer = {
+  /** A person's login, or a team's display name. */
   login: string
   state: "approved" | "changes" | "pending"
+  /** A person's full name, when they have set one. */
+  name?: string
+  team?: boolean
+  /** A team's org/slug, such as `acme/payments`. */
+  slug?: string
+  avatarUrl?: string
+  /** Their profile or team page on GitHub. */
+  url?: string
+  /** When they approved or requested changes. */
+  at?: number
 }
 
 export type PrConversationComment = {
   id: string
   author: string
+  avatarUrl?: string
   isBot: boolean
   role?: string
   body: string
@@ -424,6 +500,57 @@ const pullRequestsOutput = {
     partial: { type: "boolean" },
   },
   required: ["status", "repos", "folders", "prs"],
+  additionalProperties: false,
+} as const
+
+const sprintPullRequestsOutput = {
+  type: "object",
+  properties: {
+    status: { type: "string", enum: ["ok", "unavailable", "needs-auth", "missing", "logged-out", "error"] },
+    message: { type: "string" },
+    cycles: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { team: { type: "string" }, name: { type: "string" }, endsAt: { type: "number" } },
+        required: ["team", "name", "endsAt"],
+        additionalProperties: false,
+      },
+    },
+    tickets: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          title: { type: "string" },
+          url: { type: "string" },
+          status: { type: "string" },
+          statusType: { type: "string" },
+          assignee: { type: "string" },
+          team: { type: "string" },
+          prs: {
+            type: "array",
+            items: {
+              ...pullRequestSchema,
+              properties: {
+                ...pullRequestSchema.properties,
+                state: { type: "string", enum: ["open", "merged", "closed"] },
+              },
+              required: [...pullRequestSchema.required, "state"],
+            },
+          },
+        },
+        required: ["id", "title", "url", "status", "statusType", "team", "prs"],
+        additionalProperties: false,
+      },
+    },
+    folders: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+    at: { type: "number" },
+    refreshing: { type: "boolean" },
+    refreshError: { type: "string" },
+  },
+  required: ["status", "cycles", "tickets", "folders"],
   additionalProperties: false,
 } as const
 
@@ -893,6 +1020,134 @@ export const Loom = Rpc.define({
       },
       output: pullRequestsOutput,
     },
+    linearAvailable: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: { available: { type: "boolean" } },
+        required: ["available"],
+        additionalProperties: false,
+      },
+    },
+    linearAuth: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["none", "connected", "pending", "disabled", "needs_auth", "failed"] },
+          server: { type: "string" },
+          message: { type: "string" },
+          canSignIn: { type: "boolean" },
+          method: { type: "string", enum: ["oauth", "key", "external", "env"] },
+          account: { type: "string" },
+          viewer: {
+            type: "object",
+            properties: { name: { type: "string" }, email: { type: "string" } },
+            required: ["name"],
+            additionalProperties: false,
+          },
+        },
+        required: ["status"],
+        additionalProperties: false,
+      },
+    },
+    linearSignIn: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "unavailable"] },
+          attemptID: { type: "string" },
+          url: { type: "string" },
+          mode: { type: "string", enum: ["auto", "code"] },
+          paste: { type: "boolean" },
+          expires: { type: "number" },
+        },
+        required: ["status"],
+        additionalProperties: false,
+      },
+    },
+    linearSignInStatus: {
+      input: {
+        type: "object",
+        properties: { attemptID: { type: "string" } },
+        required: ["attemptID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["pending", "complete", "failed", "expired"] },
+          message: { type: "string" },
+        },
+        required: ["status"],
+        additionalProperties: false,
+      },
+    },
+    linearSignInComplete: {
+      input: {
+        type: "object",
+        properties: { attemptID: { type: "string" }, code: { type: "string" } },
+        required: ["attemptID", "code"],
+        additionalProperties: false,
+      },
+      output: result,
+    },
+    linearSignInCancel: {
+      input: {
+        type: "object",
+        properties: { attemptID: { type: "string" } },
+        required: ["attemptID"],
+        additionalProperties: false,
+      },
+      output: { type: "object", properties: {}, additionalProperties: false },
+    },
+    linearTeams: {
+      input: {
+        type: "object",
+        properties: { fresh: { type: "boolean" } },
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "unavailable", "needs-auth", "error"] },
+          message: { type: "string" },
+          teams: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                key: { type: "string" },
+                name: { type: "string" },
+                cycle: { type: "string" },
+              },
+              required: ["id", "key", "name"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["status"],
+        additionalProperties: false,
+      },
+    },
+    linearSprintPrs: {
+      input: {
+        type: "object",
+        properties: {
+          directories: { type: "array", items: { type: "string" } },
+          force: { type: "boolean" },
+          /** Linear team ids to leave out. */
+          hiddenTeams: { type: "array", items: { type: "string" } },
+          /** Only the latest result, without starting a refresh. */
+          poll: { type: "boolean" },
+        },
+        required: ["directories"],
+        additionalProperties: false,
+      },
+      output: sprintPullRequestsOutput,
+    },
     githubPullRequestStatuses: {
       input: {
         type: "object",
@@ -958,6 +1213,8 @@ export const Loom = Rpc.define({
                 review: { type: "string" },
                 checks: { type: "string" },
                 mergeState: { type: "string" },
+                unresolved: { type: "number" },
+                othersCommentedAt: { type: "number" },
               },
               required: ["repo", "branch", "base", "number", "title", "url", "state"],
               additionalProperties: false,

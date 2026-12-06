@@ -809,7 +809,8 @@
   margin-right: 0;
 }
 
-/* Corner dot on an open PR's icon: green ready to merge, red needs attention, amber checks running. */
+/* Corner dot on an open PR's icon: red needs attention, blue unresolved review threads or unread comments, amber checks running
+   (pulsing) or waiting on the branch, green approved and ready to merge. */
 .wts-pr-mark {
   position: relative;
   display: inline-flex;
@@ -833,7 +834,12 @@
   background: var(--syntax-diff-delete, #f85149);
 }
 
-.wts-pr-dot[data-readiness="running"] {
+.wts-pr-dot[data-readiness="unresolved"] {
+  background: var(--wcp-check-blue, #4f94f4);
+}
+
+.wts-pr-dot[data-readiness="running"],
+.wts-pr-dot[data-readiness="waiting"] {
   background: #d29922;
 }
 
@@ -1534,11 +1540,56 @@
   color: var(--syntax-diff-delete, #f85149);
 }
 
-/* Rows share the list's columns, so comments, open threads and checks line up from row to row; each column is as
-   wide as its widest entry and the title takes the rest. */
+.wts-sprint-ticket {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.wts-linear-teams {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 320px;
+}
+
+.wts-linear-team {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+}
+
+.wts-linear-teams-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.wts-linear-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 340px;
+}
+
+.wts-linear-signin-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wts-linear-signin-hint {
+  font-size: 12px;
+  text-align: right;
+}
+
+/* Rows share the list's columns, so unresolved threads and checks line up from row to row; each column is as wide
+   as its widest entry and the title takes the rest. */
 .wts-pr-list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   /* With `auto` rows, a list taller than the pop-up shrinks each row to its min-height and the text overlaps. */
   grid-auto-rows: max-content;
   align-content: start;
@@ -1556,13 +1607,9 @@
   grid-column: 1;
 }
 
-/* A row's title stretches over the cells it leaves empty before its first count or checks. */
-.wts-pr-list > .wts-pr-row:not(:has(.wts-pr-open)) .wts-stack {
-  grid-column: 1 / 3;
-}
-
+/* A row's title stretches over the cells it leaves empty before its threads or checks. */
 .wts-pr-list > .wts-pr-row:not(:has(.wts-pr-count)) .wts-stack {
-  grid-column: 1 / 4;
+  grid-column: 1 / 3;
 }
 
 .wts-pr-list > .wts-pr-row:not(:has(.wts-pr-count, .wts-pr-checks)) .wts-stack {
@@ -1581,7 +1628,7 @@
 .wts-pr-count {
   display: flex;
   grid-row: 1;
-  grid-column: 3;
+  grid-column: 2;
   justify-self: end;
   align-items: center;
   gap: 3px;
@@ -1595,14 +1642,13 @@
 }
 
 .wts-pr-open {
-  grid-column: 2;
   color: #e3a33b;
   opacity: 1;
 }
 
 .wts-pr-checks {
   grid-row: 1;
-  grid-column: 4;
+  grid-column: 3;
   white-space: nowrap;
   opacity: 0.8;
 }
@@ -2340,6 +2386,62 @@
   text-decoration: underline;
 }
 
+.wpr-behind {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.wpr-behind-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  margin: -1px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wpr-behind-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.wpr-behind-button:hover:not(:disabled),
+.wpr-behind-button[aria-expanded="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-behind-button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.wpr-behind-menu {
+  right: auto;
+  color: var(--v2-text-text-base, currentColor);
+}
+
+.wpr-behind-menu-head {
+  padding: 5px 8px 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  opacity: 0.65;
+}
+
+.wpr-behind-menu .wpr-merge-option:disabled {
+  background: transparent;
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* The app's tooltip wrapper is the row's flex item, so it carries the shrinking and the button inside truncates.
    This reaches into the app's markup; if that changes, long branch names just stop truncating. */
 .wpr-meta-row > [data-component="tooltip-v2-trigger"]:has(> .wpr-branch-inline) {
@@ -2411,6 +2513,68 @@
 .wpr-rev-glyph {
   font-weight: 600;
   line-height: 1;
+}
+
+.wpr-rev-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wpr-rev-link:hover > :last-child {
+  text-decoration: underline;
+}
+
+.wpr-rev-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 160px;
+  max-width: 260px;
+  padding: 2px 0;
+  text-align: left;
+}
+
+.wpr-rev-card-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wpr-rev-card-names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wpr-rev-card-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-rev-card-handle {
+  overflow: hidden;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+  opacity: 0.65;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wpr-rev-card-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wpr-rev-card-hint {
+  font-size: 11px;
+  opacity: 0.6;
 }
 
 .wpr-rev-glyph[data-state="approved"] {
@@ -2868,12 +3032,32 @@
   display: none;
 }
 
-/* Full-bleed edge-to-edge thread sections mirroring the Changes diff list. */
-.wpr-thread + .wpr-thread {
+/* Full-bleed edge-to-edge thread sections mirroring the Changes diff list, with a tinted band between threads. The
+   band is drawn above each thread rather than as a wrapper background so threads need no opaque fill of their own. */
+.wpr-thread {
+  position: relative;
+}
+
+.wpr-thread:not([hidden]) ~ .wpr-thread:not([hidden]) {
+  margin-top: 10px;
   border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
 }
 
-.wpr-thread-resolved {
+.wpr-thread:not([hidden]) ~ .wpr-thread:not([hidden])::before {
+  content: "";
+  position: absolute;
+  top: -11px;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  height: 10px;
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+  pointer-events: none;
+}
+
+/* Dims the content, not the section, so the band above a resolved thread matches the others. */
+.wpr-thread-resolved > * {
   opacity: 0.68;
 }
 
@@ -3087,6 +3271,62 @@
   border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
 }
 
+/* Each thread and conversation comment opens with its author's avatar in a gutter, and the text and dividers line up
+   with the author's name. */
+.wpr-subthread .wpr-comment {
+  position: relative;
+  padding: 10px 16px 9px 44px;
+}
+
+.wpr-subthread .wpr-comment + .wpr-comment {
+  border-top: 0;
+}
+
+.wpr-subthread .wpr-comment + .wpr-comment::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 16px;
+  left: 44px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.wpr-avatar {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: hsl(var(--wpr-avatar-hue, 220) 40% 46%);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.wpr-subthread .wpr-comment > .wpr-comment-head > .wpr-avatar,
+.wpr-convo-item > .wpr-comment-head > .wpr-avatar {
+  position: absolute;
+  top: 9px;
+  left: 16px;
+}
+
+.wpr-avatar-large {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+
+.wpr-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .wpr-comment-head {
   display: flex;
   flex-wrap: wrap;
@@ -3224,11 +3464,31 @@
 }
 
 .wpr-convo-item {
-  padding: 12px 16px 8px;
+  position: relative;
+  padding: 10px 16px 9px 44px;
+}
+
+/* Each conversation comment stands alone, like a review thread, so they're split by the same tinted band. */
+.wpr-convo-section > :is(.wpr-convo-item, .wpr-convo-row) {
+  position: relative;
 }
 
 .wpr-convo-section > :is(.wpr-convo-item, .wpr-convo-row) + :is(.wpr-convo-item, .wpr-convo-row) {
-  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 8%, transparent));
+  margin-top: 10px;
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.wpr-convo-section > :is(.wpr-convo-item, .wpr-convo-row) + :is(.wpr-convo-item, .wpr-convo-row)::before {
+  content: "";
+  position: absolute;
+  top: -11px;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  height: 10px;
+  border-top: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 10%, transparent));
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+  pointer-events: none;
 }
 
 .wpr-convo-unread {
@@ -3288,11 +3548,16 @@
   padding: 6px 16px;
   border: 0;
   background: none;
-  color: var(--v2-text-text-weak, color-mix(in srgb, currentColor 62%, transparent));
+  color: inherit;
   font: inherit;
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+}
+
+/* The text is dimmed rather than the row, so the band above a folded comment is tinted like every other band. */
+.wpr-convo-row > :is(.wpr-author, .wpr-convo-row-text, .wpr-convo-row-age) {
+  color: var(--v2-text-text-weak, color-mix(in srgb, currentColor 62%, transparent));
 }
 
 .wpr-convo-row:hover {
@@ -3301,6 +3566,11 @@
 
 .wpr-convo-row .wpr-author {
   flex-shrink: 0;
+}
+
+/* Keeps a folded comment's name in line with the names of open comments above and below it. */
+.wpr-convo-row .wpr-avatar {
+  margin-right: 2px;
 }
 
 .wpr-convo-row-text {
@@ -3315,11 +3585,6 @@
   flex-shrink: 0;
   font-size: 11px;
   opacity: 0.7;
-}
-
-.wpr-tab-count[data-unread] {
-  color: var(--wcp-check-blue, #4f94f4);
-  opacity: 1;
 }
 
 .wpr-scroll:focus {

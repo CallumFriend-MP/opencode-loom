@@ -35,6 +35,10 @@ const HUNK_TAIL_LINES = 3
 const WIDE_WIDTH = 720
 const BOT_CLAMP_CHARS = 220
 const BOT_CLAMP_LINES = 4
+const QUIET_MENU_WIDTH = 300
+// Merge states where GitHub has already checked everything else, so a behind branch would have shown as BEHIND had the
+// repo required it to be up to date. BLOCKED and the rest can hide that requirement.
+const MERGE_ALLOWED_STATES = new Set(["CLEAN", "UNSTABLE", "HAS_HOOKS"])
 
 const relative = (time: number, now: number) => {
   if (!Number.isFinite(time) || time <= 0) return ""
@@ -238,6 +242,45 @@ const threadText = (thread: ReviewThread) =>
     ...thread.comments.map((comment) => `@${comment.author} (${comment.url}):\n${comment.body.trim()}`),
   ].join("\n\n")
 
+const authorHue = (login: string) => {
+  let hash = 0
+  for (const char of login) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return hash % 360
+}
+
+const initialsOf = (login: string) =>
+  login
+    .replace(/\[bot\]$/, "")
+    .split(/[-_.\s&/]+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "?"
+
+/** The author's GitHub picture, or coloured initials when there is no picture or it fails to load. */
+const Avatar = (props: { login: string; url?: string; large?: boolean }) => {
+  const [failedUrl, setFailedUrl] = createSignal<string>()
+  return (
+    <span
+      class="wpr-avatar"
+      classList={{ "wpr-avatar-large": props.large }}
+      style={{ "--wpr-avatar-hue": authorHue(props.login) }}
+      aria-hidden="true"
+    >
+      <Show when={props.url && props.url !== failedUrl()} fallback={initialsOf(props.login)}>
+        <img
+          src={props.url}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedUrl(props.url)}
+        />
+      </Show>
+    </span>
+  )
+}
+
 // Each session gets its own panel, so a session switch remounts it. The last loaded PR and the tab in front are
 // kept here so coming back shows them right away while a fresh load runs.
 type CachedPr = {
@@ -282,6 +325,8 @@ export function createPrPanel(
     pull: (directory: string) => void
     /** Called whenever a load finds the PR merged, so other views can catch up before their own refresh. */
     onMerged?: (target: PrTarget) => void
+    /** Called after each load with the PR's unresolved review thread count, for the same reason. */
+    onThreads?: (target: PrTarget, unresolved: number) => void
     /** Whether the "Files with comments" list shows, remembered across PRs and reloads. */
     filesRail: { shown: () => boolean; set: (shown: boolean) => void }
     /** The merge method last used in a repo, remembered across reloads. */
@@ -298,8 +343,12 @@ export function createPrPanel(
     convoReadOf: (key: string) => readonly ConvoRead[]
     /** Marks comments read (with when) or unread, leaving the PR's other comments as they are. */
     changeConvoRead: (key: string, change: { read?: readonly ConvoRead[]; unread?: readonly string[] }) => void
+    /** Saved read state has loaded from disk; until then, every comment would look unread. */
+    convoReady: () => boolean
     /** Records a PR's unread conversation count for views outside the panel. */
     setConvoUnread: (key: string, count: number) => void
+    /** Records when a PR's newest loaded conversation comment was posted (0 for none), for views outside the panel. */
+    setConvoLatest: (key: string, at: number) => void
     openChanges: (sessionID: string, path?: string, options?: { commits?: boolean }) => void
     /** Opens a file of the folder in the app chosen in settings; undefined when there is nothing to offer. */
     openIn?: (directory: string, file: string) => { label: string; icon: IconName; run: () => void } | undefined
@@ -355,6 +404,9 @@ export function createPrPanel(
     const [updatingBranch, setUpdatingBranch] = createSignal(false)
     const [updateMenuOpen, setUpdateMenuOpen] = createSignal(false)
     let updateCaret: HTMLButtonElement | undefined
+    const [quietUpdateOpen, setQuietUpdateOpen] = createSignal(false)
+    const [quietMenuBox, setQuietMenuBox] = createSignal({ left: 0, width: QUIET_MENU_WIDTH })
+    let quietUpdateButton: HTMLButtonElement | undefined
     const updateMethod = (): UpdateMethod => deps.updateMethodOf(pr()?.repo ?? "") ?? "merge"
     const [approving, setApproving] = createSignal(false)
     const [requestingChanges, setRequestingChanges] = createSignal(false)
@@ -546,6 +598,7 @@ export function createPrPanel(
           setPrStore("data", reconcile(next.pr, { key: "id" }))
           setLoadError(undefined)
           if (next.pr.state === "MERGED") deps.onMerged?.(currentTarget)
+          deps.onThreads?.(currentTarget, next.pr.threads.filter((thread) => !thread.resolved).length)
           queueMicrotask(() => updateScrollEdges())
         } else {
           setLoadError({
@@ -576,6 +629,8 @@ export function createPrPanel(
       setLoadError(undefined)
       setActiveTab(remembered?.key === key ? remembered.tab : "threads")
       setMoreOpen(false)
+      setUpdateMenuOpen(false)
+      setQuietUpdateOpen(false)
       setBlockersOpen(false)
       setShowPassedChecks(false)
       setShowResolved(false)
@@ -681,11 +736,15 @@ export function createPrPanel(
     const isUnread = (comment: ConvoComment) => readState(comment) !== "read"
     const unreadComments = createMemo(() => conversation().filter(isUnread))
     createEffect(() => {
-      if (!pr()) return
+      if (!pr() || !deps.convoReady()) return
       const key = seenKey()
       const count = unreadComments().length
-      // Untracked: reading the shared count here would re-run this whenever any panel writes it.
-      untrack(() => deps.setConvoUnread(key, count))
+      const latest = Math.max(0, ...pr()!.conversation.map((comment) => comment.created))
+      // Untracked: reading the shared state here would re-run this whenever any panel writes it.
+      untrack(() => {
+        deps.setConvoUnread(key, count)
+        deps.setConvoLatest(key, latest)
+      })
     })
     const unreadWarning = createMemo(() =>
       unreadComments().some((comment) => !!warningKind(comment.body, comment.isBot)),
@@ -933,7 +992,7 @@ export function createPrPanel(
     const mergeBase = (currentPr: Details) => {
       sendQuote(
         currentPr,
-        `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})\n\nMerge state: BEHIND`,
+        `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})\n\nMerge state: ${currentPr.mergeState || "UNKNOWN"}${currentPr.behindBy ? `, ${currentPr.behindBy} commits behind ${currentPr.base}` : ""}`,
         deps.prompt("pr.mergeBasePrompt", { branch: currentPr.branch, base: currentPr.base }),
         "edit",
       )
@@ -1379,16 +1438,17 @@ export function createPrPanel(
       }
     }
 
-    const updateBranch = async (currentPr: Details) => {
+    const updateBranch = async (currentPr: Details, method = updateMethod()) => {
       const rpc = deps.rpc()
       if (!rpc || !currentPr.id || !currentPr.headSha || updatingBranch()) return
       setUpdateMenuOpen(false)
+      setQuietUpdateOpen(false)
       setUpdatingBranch(true)
       try {
         const result = (await rpc.githubUpdateBranch({
           prId: currentPr.id,
           sha: currentPr.headSha,
-          method: updateMethod(),
+          method,
         })) as GitResult
         if (!result.ok) {
           ctx.toast.show({ variant: "error", title: ctx.t("pr.updateFailed"), description: result.output })
@@ -1540,10 +1600,18 @@ export function createPrPanel(
       return { count: state.behind ?? 0 }
     }
 
-    const behindBase = () =>
-      (pr()?.mergeState === "BEHIND" || (pr()?.behindBy ?? 0) > 0) &&
-      !closedOrMerged() &&
-      pr()?.mergeable !== "CONFLICTING"
+    const behindBase = () => pr()?.mergeState === "BEHIND" && !closedOrMerged() && pr()?.mergeable !== "CONFLICTING"
+
+    // Behind its base without that blocking the merge: busy bases make this the usual state, so it gets a quiet header
+    // control instead of a blocker row.
+    const behindQuietly = () =>
+      !behindBase() && (pr()?.behindBy ?? 0) > 0 && !closedOrMerged() && pr()?.mergeable !== "CONFLICTING"
+    const behindLabel = (currentPr: Details) =>
+      ctx.plural(
+        MERGE_ALLOWED_STATES.has(currentPr.mergeState ?? "") ? "pr.behindNotRequired" : "pr.behindCount",
+        currentPr.behindBy ?? 0,
+        { base: currentPr.base },
+      )
 
     const blockerSummary = createMemo(() => {
       const currentPr = pr()
@@ -1848,6 +1916,110 @@ export function createPrPanel(
                         <span class="wpr-deleted">−{currentPr().deletions}</span>
                       </button>
                     </ui.Tooltip>
+                    <Show when={behindQuietly()}>
+                      <div
+                        class="wpr-behind"
+                        onFocusOut={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                            setQuietUpdateOpen(false)
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape" || !quietUpdateOpen()) return
+                          event.stopPropagation()
+                          setQuietUpdateOpen(false)
+                          quietUpdateButton?.focus({ preventScroll: true })
+                        }}
+                      >
+                        <ui.Tooltip value={behindLabel(currentPr())}>
+                          <button
+                            ref={quietUpdateButton}
+                            type="button"
+                            class="wpr-behind-button"
+                            disabled={updatingBranch()}
+                            aria-busy={updatingBranch()}
+                            aria-haspopup="menu"
+                            aria-expanded={quietUpdateOpen()}
+                            onClick={(event) => {
+                              // The control's position depends on the branch name's length, so the menu shifts left
+                              // as far as it must to stay inside the header.
+                              const head = event.currentTarget.closest(".wpr-head")?.getBoundingClientRect()
+                              const button = event.currentTarget.getBoundingClientRect()
+                              if (head) {
+                                const width = Math.min(QUIET_MENU_WIDTH, head.width - 16)
+                                const overflow = button.left + width - (head.right - 8)
+                                const left = -Math.max(0, Math.min(overflow, button.left - head.left - 8))
+                                setQuietMenuBox({ left, width })
+                              }
+                              setQuietUpdateOpen((open) => !open)
+                            }}
+                          >
+                            <ui.Icon name="refresh" size="small" />
+                            {ctx.t("pr.behindUpdate")}
+                          </button>
+                        </ui.Tooltip>
+                        <Show when={quietUpdateOpen()}>
+                          <div
+                            class="wpr-menu wpr-behind-menu"
+                            style={{ left: `${quietMenuBox().left}px`, width: `${quietMenuBox().width}px` }}
+                            role="menu"
+                            aria-label={ctx.t("pr.behindUpdate")}
+                          >
+                            <div class="wpr-behind-menu-head">{behindLabel(currentPr())}</div>
+                            <Show when={currentPr().canUpdateBranch && currentPr().id && currentPr().headSha}>
+                              <For each={["merge", "rebase"] as const}>
+                                {(value) => (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    class="wpr-merge-option"
+                                    onClick={() => {
+                                      deps.setUpdateMethod(currentPr().repo, value)
+                                      void updateBranch(currentPr(), value)
+                                    }}
+                                  >
+                                    <span class="wpr-merge-option-check">
+                                      <Show when={updateMethod() === value}>
+                                        <ui.Icon name="check-small" size="small" />
+                                      </Show>
+                                    </span>
+                                    <span class="wpr-merge-option-text">
+                                      <span class="wpr-merge-option-label">
+                                        {ctx.t(value === "rebase" ? "pr.updateWithRebase" : "pr.updateWithMerge")}
+                                      </span>
+                                      <span class="wpr-merge-option-hint">
+                                        {ctx.t(
+                                          value === "rebase" ? "pr.updateWithRebaseHint" : "pr.updateWithMergeHint",
+                                          { base: currentPr().base },
+                                        )}
+                                      </span>
+                                    </span>
+                                  </button>
+                                )}
+                              </For>
+                              <div class="wpr-menu-sep" />
+                            </Show>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              class="wpr-merge-option"
+                              disabled={!canAsk()}
+                              onClick={() => {
+                                setQuietUpdateOpen(false)
+                                mergeBase(currentPr())
+                              }}
+                            >
+                              <span class="wpr-merge-option-check" />
+                              <span class="wpr-merge-option-text">
+                                <span class="wpr-merge-option-label">
+                                  {ctx.t("pr.askMergeBaseMenu", { base: currentPr().base })}
+                                </span>
+                                <span class="wpr-merge-option-hint">{ctx.t("pr.askMergeBaseHint")}</span>
+                              </span>
+                            </button>
+                          </div>
+                        </Show>
+                      </div>
+                    </Show>
                   </div>
                   <div class="wpr-meta-row wpr-meta-who-row">
                     <span class="wpr-meta-who">
@@ -1914,14 +2086,65 @@ export function createPrPanel(
                     <Show when={currentPr().reviewers.length > 0}>
                       <span class="wpr-revs-inline">
                         <For each={currentPr().reviewers}>
-                          {(reviewer) => (
-                            <span class="wpr-rev-inline" title={ctx.t(`pr.reviewer.${reviewer.state}`)}>
-                              <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
-                                {reviewer.state === "approved" ? "✓" : reviewer.state === "changes" ? "×" : "·"}
+                          {(reviewer) => {
+                            const glyph = () =>
+                              reviewer.state === "approved" ? "✓" : reviewer.state === "changes" ? "×" : "·"
+                            const status = () => {
+                              const state = ctx.t(`pr.reviewer.${reviewer.state}`)
+                              if (reviewer.team && reviewer.state === "pending") return ctx.t("pr.reviewer.teamPending")
+                              const age = reviewer.at ? relative(reviewer.at, now()) : ""
+                              if (!age) return state
+                              return age === "now"
+                                ? ctx.t("pr.reviewer.justNow", { state })
+                                : ctx.t("pr.reviewer.when", { state, age })
+                            }
+                            const card = (
+                              <span class="wpr-rev-card">
+                                <span class="wpr-rev-card-who">
+                                  <Avatar login={reviewer.login} url={reviewer.avatarUrl} large />
+                                  <span class="wpr-rev-card-names">
+                                    <span class="wpr-rev-card-name">{reviewer.name || reviewer.login}</span>
+                                    <Show when={reviewer.team ? reviewer.slug : reviewer.name && `@${reviewer.login}`}>
+                                      {(handle) => <span class="wpr-rev-card-handle">{handle()}</span>}
+                                    </Show>
+                                  </span>
+                                </span>
+                                <span class="wpr-rev-card-state">
+                                  <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
+                                    {glyph()}
+                                  </span>
+                                  {status()}
+                                </span>
+                                <Show when={reviewer.url}>
+                                  <span class="wpr-rev-card-hint">{ctx.t("pr.reviewer.open")}</span>
+                                </Show>
                               </span>
-                              <span>{reviewer.login}</span>
-                            </span>
-                          )}
+                            )
+                            const content = (
+                              <>
+                                <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
+                                  {glyph()}
+                                </span>
+                                <span>{reviewer.login}</span>
+                              </>
+                            )
+                            return (
+                              <ui.Tooltip value={card} placement="bottom">
+                                <Show when={reviewer.url} fallback={<span class="wpr-rev-inline">{content}</span>}>
+                                  {(url) => (
+                                    <button
+                                      type="button"
+                                      class="wpr-rev-inline wpr-rev-link"
+                                      aria-label={`${reviewer.name || reviewer.login}, ${status()}`}
+                                      onClick={() => ctx.system.openExternal(url())}
+                                    >
+                                      {content}
+                                    </button>
+                                  )}
+                                </Show>
+                              </ui.Tooltip>
+                            )
+                          }}
                         </For>
                       </span>
                     </Show>
@@ -2199,12 +2422,14 @@ export function createPrPanel(
                   }
                   onClick={() => switchTab("conversation")}
                 >
-                  <Show when={unreadWarning()}>
-                    <span class="wpr-dot" data-state="changes" title={ctx.t("pr.unreadWarning")} />
+                  <Show when={unreadComments().length > 0}>
+                    <Show when={unreadWarning()} fallback={<span class="wpr-dot" data-state="new" />}>
+                      <span class="wpr-dot" data-state="changes" title={ctx.t("pr.unreadWarning")} />
+                    </Show>
                   </Show>
                   <span>{ctx.t("pr.tab.conversation")}</span>
                   <Show when={conversation().length > 0}>
-                    <span class="wpr-tab-count" data-unread={unreadComments().length > 0 ? "" : undefined}>
+                    <span class="wpr-tab-count">
                       <Show when={unreadComments().length > 0} fallback={conversation().length}>
                         {conversation().length - unreadComments().length}/{conversation().length}
                       </Show>
@@ -2416,6 +2641,7 @@ export function createPrPanel(
                                     title={ctx.t("pr.expandComment")}
                                     onClick={() => setOpenRead(comment.id, true)}
                                   >
+                                    <Avatar login={comment.author} url={comment.avatarUrl} />
                                     <span class="wpr-author">{comment.author}</span>
                                     <Show when={comment.isBot}>
                                       <span class="wpr-role-tag" data-kind="bot">
@@ -2445,6 +2671,7 @@ export function createPrPanel(
                                   }}
                                 >
                                   <div class="wpr-comment-head">
+                                    <Avatar login={comment.author} url={comment.avatarUrl} />
                                     <span class="wpr-author">{comment.author}</span>
                                     <Show when={comment.author === currentPr().author}>
                                       <span class="wpr-role-tag">{ctx.t("pr.author")}</span>
@@ -2602,6 +2829,7 @@ export function createPrPanel(
                                       classList={{ "wpr-comment-new": !thread.resolved && fresh().has(comment.url) }}
                                     >
                                       <div class="wpr-comment-head">
+                                        <Avatar login={comment.author} url={comment.avatarUrl} />
                                         <span class="wpr-author">{comment.author}</span>
                                         <Show when={comment.author === currentPr().author}>
                                           <span class="wpr-role-tag">{ctx.t("pr.author")}</span>
