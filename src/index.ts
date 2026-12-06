@@ -1,6 +1,8 @@
 import { execFile, spawn } from "node:child_process"
-import { realpath } from "node:fs/promises"
-import { isAbsolute, resolve as resolvePath } from "node:path"
+import { randomUUID } from "node:crypto"
+import { accessSync, constants, statSync } from "node:fs"
+import { realpath, stat } from "node:fs/promises"
+import { delimiter, isAbsolute, resolve as resolvePath } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import {
   approvePullRequest,
@@ -34,6 +36,7 @@ import {
   commitPromptContext,
   fileDiff,
   fileImage,
+  checkMergeCheckout,
   listChanges,
   rangeFiles,
   revert,
@@ -51,13 +54,19 @@ import {
   linearTeams,
 } from "./linear"
 import { DEFAULT_COMMIT_INSTRUCTIONS } from "./prompts"
+import { createGitStatusQueue } from "./git-status-queue"
 import {
   type AgentPr,
   type ConversationCursors,
   type DiffMode,
   type GitBranch,
+  type GitCheck,
+  type GitInfo,
   type GitResult,
+  GIT_STATE_BATCH_SIZE,
+  GIT_STATUS_PRIORITY,
   type GitState,
+  type GitWatcher,
   Loom,
   type ReviewCheckout,
   type SprintPullRequests,
@@ -68,19 +77,70 @@ const STATUS_TIMEOUT_MS = 10_000
 const NETWORK_TIMEOUT_MS = 5 * 60_000
 const MAX_DIRECTORIES = 100
 const MAX_REMOTE_BRANCHES = 2_000
+const checkGitStatus = createGitStatusQueue<{ state?: GitState; check: GitCheck }>()
 
 // Never let git wait for a password prompt nobody can answer.
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0" }
 
-const capture = (directory: string, args: string[], signal?: AbortSignal) =>
-  new Promise<string | undefined>((resolve) => {
+const findGitExecutable = () => {
+  const windows = process.platform === "win32"
+  const search = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter)
+  if (windows) search.unshift(process.cwd())
+  for (const folder of search) {
+    for (const name of windows ? ["git.com", "git.exe"] : ["git"]) {
+      const executable = resolvePath(windows ? folder.replace(/^"(.*)"$/, "$1") : folder, name)
+      try {
+        if (!statSync(executable, { throwIfNoEntry: false })?.isFile()) continue
+        accessSync(executable, windows ? constants.F_OK : constants.X_OK)
+        return executable
+      } catch {
+        // An inaccessible PATH entry does not prevent using a later one.
+      }
+    }
+  }
+}
+const gitExecutable = findGitExecutable()
+
+const runGitRead = (args: string[], signal?: AbortSignal, diagnostic = false) =>
+  new Promise<{ code?: number; stdout: string; stderr: string }>((resolve) => {
     execFile(
-      "git",
-      ["-C", directory, ...args],
-      { timeout: STATUS_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, signal, env: GIT_ENV },
-      (error, stdout) => resolve(error ? undefined : stdout),
+      gitExecutable ?? "git",
+      args,
+      {
+        timeout: STATUS_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+        signal,
+        env: diagnostic ? { ...GIT_ENV, LC_ALL: "C" } : GIT_ENV,
+      },
+      (error, stdout, stderr) => {
+        const code = error ? (typeof error.code === "number" ? error.code : undefined) : 0
+        resolve({ code, stdout, stderr })
+      },
     )
   })
+
+const capture = async (directory: string, args: string[], signal?: AbortSignal) => {
+  const result = await runGitRead(["-C", directory, ...args], signal)
+  if (result.code === 0) return result.stdout
+}
+
+const NO_FSMONITOR = /not supported on this platform|['"]fsmonitor--daemon['"] is not a git command/i
+const readGitInfo = async (signal: AbortSignal): Promise<GitInfo> => {
+  const { code, stdout } = await runGitRead(["version", "--build-options"], signal, true)
+  if (code !== 0) return {}
+  const version = stdout
+    .split("\n")[0]
+    ?.trim()
+    .replace(/^git version /i, "")
+  if (!version) return {}
+  const info = { version, ...(gitExecutable ? { executable: gitExecutable } : {}) }
+  if (/^feature: fsmonitor--daemon\s*$/m.test(stdout)) return { ...info, watcherSupported: true }
+  // Older Git releases did not list this build feature; only supported builds expose daemon options.
+  const help = await runGitRead(["fsmonitor--daemon", "-h"], signal, true)
+  if (help.code === 129) return { ...info, watcherSupported: /--ipc-threads\b/.test(help.stdout + help.stderr) }
+  if (NO_FSMONITOR.test(help.stderr)) return { ...info, watcherSupported: false }
+  return info
+}
 
 // The branch a linked worktree was made for. Its HEAD log starts without naming one, so it's the branch the oldest
 // recorded switch left, or the checked-out branch when the worktree has never switched. Only an existing local branch
@@ -98,16 +158,65 @@ const worktreeHome = (reflog: string, current: string | undefined, branches: Git
   return switches.reverse().find(local)
 }
 
-const WATCHED_TTL_MS = 5 * 60_000
-const watchedCache = new Map<string, { value: boolean; checked: number }>()
+type BaseHint = { directory: string; branch: string; base: string }
+const baseCounts = new Map<string, { range: string; count: number }>()
 
-// Re-checked periodically so turning the watcher on or off takes effect without a reload.
-const isWatched = async (directory: string, signal: AbortSignal) => {
+async function compareBase(state: GitState, hint: BaseHint | undefined, signal: AbortSignal) {
+  if (!state.head || !state.branch) return state
+  const prefix = "refs/remotes/origin/"
+  const preferred = hint?.branch === state.branch ? hint.base : undefined
+  const candidates = preferred ? [preferred] : ["HEAD", "main", "master"]
+  const refs = await capture(
+    state.directory,
+    ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)", ...candidates.map((name) => prefix + name)],
+    signal,
+  )
+  const rows = refs?.split("\n").map((line) => line.split("\t"))
+  for (const base of candidates) {
+    const row = rows?.find(([ref]) => ref === prefix + base)
+    if (!row) continue
+    const name = base === "HEAD" ? row[2]?.slice(prefix.length) : base
+    if (!name) return state
+    const range = `${state.head}..${row[1]}`
+    const cached = baseCounts.get(state.directory)
+    if (cached?.range === range) return { ...state, base: name, baseBehind: cached.count }
+    const count = await capture(state.directory, ["rev-list", "--count", range, "--"], signal)
+    if (count === undefined) return state
+    const baseBehind = Number(count.trim())
+    baseCounts.set(state.directory, { range, count: baseBehind })
+    return { ...state, base: name, baseBehind }
+  }
+  return state
+}
+const WATCHED_TTL_MS = 5 * 60_000
+const watchedCache = new Map<string, { value: GitWatcher; checked: number }>()
+
+const readWatcher = async (directory: string, signal: AbortSignal, refresh: boolean): Promise<GitWatcher> => {
   const cached = watchedCache.get(directory)
-  if (cached && Date.now() - cached.checked < WATCHED_TTL_MS) return cached.value
-  const output = await capture(directory, ["config", "--bool", "core.fsmonitor"], signal)
-  const value = output?.trim() === "true"
-  watchedCache.set(directory, { value, checked: Date.now() })
+  if (!refresh && cached && Date.now() - cached.checked < WATCHED_TTL_MS) return cached.value
+  const [setting, status] = await Promise.all([
+    runGitRead(
+      ["-C", directory, "config", "--show-scope", "--null", "--type=bool-or-str", "--get", "core.fsmonitor"],
+      signal,
+      true,
+    ),
+    runGitRead(["-C", directory, "fsmonitor--daemon", "status"], signal, true),
+  ])
+  const [scope, configured] = setting.stdout.split("\0")
+  let config: GitWatcher["config"] = "unavailable"
+  if (setting.code === 0)
+    config = configured === "true" ? "configured" : configured && configured !== "false" ? "hook" : "off"
+  if (setting.code === 1 && !setting.stderr) config = "off"
+  let daemon: GitWatcher["daemon"] = "unavailable"
+  if (status.code === 0) daemon = "running"
+  else if (status.code === 1 && status.stdout.startsWith("fsmonitor-daemon is not watching")) daemon = "stopped"
+  else if (NO_FSMONITOR.test(status.stderr)) daemon = "unsupported"
+  else if (/incompatible with fsmonitor/.test(status.stderr) && !status.stderr.includes("due to errors"))
+    daemon = "incompatible"
+  const value = { config, daemon, ...(scope && setting.code === 0 ? { scope } : {}) }
+  if (!signal.aborted && config !== "unavailable" && daemon !== "unavailable") {
+    watchedCache.set(directory, { value, checked: Date.now() })
+  }
   return value
 }
 
@@ -122,7 +231,7 @@ const parseStatus = (directory: string, output: string, watched: boolean): GitSt
     if (!line) continue
     if (line.startsWith("# branch.oid ")) {
       const oid = line.slice("# branch.oid ".length)
-      if (/^[0-9a-f]{40}$/.test(oid)) head = oid
+      if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) head = oid
     } else if (line.startsWith("# branch.head ")) {
       const head = line.slice("# branch.head ".length)
       if (head !== "(detached)") branch = head
@@ -289,23 +398,82 @@ export default Plugin.define({
         : Promise.resolve({ ok: false, output: "Not an absolute path." })
 
     const registration = await ctx.rpc.register(Loom, {
+      gitInfo: (_input, context) => readGitInfo(context.signal),
       gitState: async (input, context) => {
-        const { directories } = input as { directories: string[] }
-        const unique = [...new Set(directories)].filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES)
+        const {
+          directories,
+          bases = [],
+          priorities = {},
+          requestID,
+          fresh = false,
+          refreshWatcher = false,
+        } = input as {
+          directories: string[]
+          bases?: BaseHint[]
+          priorities?: Record<string, number>
+          requestID?: string
+          fresh?: boolean
+          refreshWatcher?: boolean
+        }
+        const unique = [...new Set(directories)]
+          .filter((directory) => isAbsolute(directory))
+          .slice(0, GIT_STATE_BATCH_SIZE)
+        const priority = (directory: string) => priorities[directory] ?? GIT_STATUS_PRIORITY.idle
+        const hints = new Map(bases.map((hint) => [hint.directory, hint]))
         const results = await Promise.all(
-          unique.map(async (directory) => {
-            const [output, watched] = await Promise.all([
-              capture(
+          [...unique]
+            .sort((a, b) => priority(b) - priority(a))
+            .map(async (directory) => {
+              const hint = hints.get(directory)
+              const key = JSON.stringify([directory, hint?.branch, hint?.base, refreshWatcher])
+              const result = await checkGitStatus(
                 directory,
-                ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+                key,
+                priority(directory),
+                fresh,
                 context.signal,
-              ),
-              isWatched(directory, context.signal),
-            ])
-            return output === undefined ? undefined : parseStatus(directory, output, watched)
-          }),
+                async (signal) => {
+                  const start = performance.now()
+                  const output = await capture(
+                    directory,
+                    ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+                    signal,
+                  )
+                  const check: GitCheck = {
+                    directory,
+                    durationMs: Math.round(performance.now() - start),
+                    checkedAt: Date.now(),
+                  }
+                  if (signal.aborted) return
+                  if (output === undefined) return { check }
+                  check.watcher = await readWatcher(directory, signal, refreshWatcher)
+                  if (signal.aborted) return
+                  const state = await compareBase(
+                    parseStatus(directory, output, check.watcher.config === "configured"),
+                    hint,
+                    signal,
+                  )
+                  return { check, state }
+                },
+              )
+              if (requestID && !context.signal.aborted) {
+                void registration.events
+                  .emit("gitStateChecked", {
+                    requestID,
+                    directory,
+                    ...(result?.state ? { state: result.state } : {}),
+                    ...(result ? { check: result.check } : {}),
+                  })
+                  .catch(() => undefined)
+              }
+              return [directory, result] as const
+            }),
         )
-        return { states: results.filter((state): state is GitState => state !== undefined) }
+        const byDirectory = new Map(results)
+        return {
+          states: unique.flatMap((directory) => byDirectory.get(directory)?.state ?? []),
+          checks: unique.flatMap((directory) => byDirectory.get(directory)?.check ?? []),
+        }
       },
 
       gitBranches: async (input, context) => {
@@ -435,6 +603,19 @@ export default Plugin.define({
         return res
       },
 
+      polishText: async (input, context) => {
+        const { text, kind, instructions } = input as { text: string; kind: string; instructions: string }
+        const prompt = [
+          instructions,
+          kind === "commit" ? "Keep the commit subject and body structure. Aim for a subject under 72 characters." : "",
+          "Edit only the supplied text, which may be a fragment. Return only the edited text, without a wrapper.",
+          `Text to edit (JSON string): ${JSON.stringify(text)}`,
+        ].join("\n")
+        const result = await ctx.experimental.generate.text({ prompt }, { signal: context.signal })
+        if (!result.text.trim()) throw new Error("Model returned no text.")
+        return result.text
+      },
+
       gitDraftCommit: async (input, context) => {
         const { directory, instructions } = input as { directory: string; instructions?: string }
         if (!isAbsolute(directory)) return { ok: false, message: "", output: "Not an absolute path." }
@@ -468,6 +649,21 @@ export default Plugin.define({
         }
       },
 
+      gitMergeBase: async (input) => {
+        const { directory, runID, branch, base, stash } = input as BaseHint & { runID: string; stash: boolean }
+        return mutate(directory, async () => {
+          if (busy.has(directory)) return { ok: false, output: "error: Another git action is still running here." }
+          busy.add(directory)
+          try {
+            const repo = await commonDir(directory)
+            if (!repo) return { ok: false, output: "error: Couldn't identify the repository." }
+            // Stash selectors are shared by linked worktrees.
+            return await queued(`merge:${repo}`, () => mergeBase(directory, runID, branch, base, stash))
+          } finally {
+            busy.delete(directory)
+          }
+        })
+      },
       gitPull: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
         const result = await run(directory, runID, ["pull", "--progress"])
@@ -926,6 +1122,94 @@ export default Plugin.define({
       } finally {
         busy.delete(directory)
       }
+    }
+
+    const mergeBase = async (
+      directory: string,
+      runID: string,
+      branch: string,
+      base: string,
+      allowStash: boolean,
+    ): Promise<GitResult> => {
+      const ref = `refs/remotes/origin/${base}`
+      const read = (...args: string[]) => capture(directory, args)
+      const fail = (reason: string) => ({ ok: false, output: `error: ${reason}` })
+      if ((await read("symbolic-ref", "-q", "HEAD"))?.trim() !== `refs/heads/${branch}`)
+        return fail("The checked-out branch changed. Reopen the folder menu.")
+      if (base === "HEAD" || (await read("check-ref-format", ref)) === undefined) return fail("Invalid base branch.")
+      const target = (await read("show-ref", "--verify", "--hash", ref))?.trim()
+      if (!target) return fail(`Couldn't find origin/${base}.`)
+      const missing = await read("rev-list", "--count", `HEAD..${target}`, "--")
+      if (!missing) return fail("Couldn't compare branches.")
+      if (missing.trim() === "0") return { ok: true, output: "Already up to date." }
+      const status = await read("status", "--porcelain", "--untracked-files=normal")
+      if (status === undefined) return fail("Couldn't read git status.")
+      if (status && !allowStash) return fail("Local changes appeared. Reopen the menu to stash, merge and reapply.")
+      const message = `Loom merge ${base} into ${branch} (${randomUUID()})`
+      let saved: string | undefined
+      let output = ""
+      const step = async (...args: string[]) => {
+        const result = await stream(directory, runID, "git", args)
+        output += result.output + "\n"
+        return result.ok
+      }
+      if (status) {
+        const progress = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]
+        const gitDir = (await read("rev-parse", "--absolute-git-dir"))?.trim()
+        if (
+          !gitDir ||
+          (
+            await Promise.all(
+              progress.map((marker) =>
+                stat(resolvePath(gitDir, marker)).then(
+                  () => true,
+                  () => false,
+                ),
+              ),
+            )
+          ).some(Boolean)
+        )
+          return fail("Finish the current git operation before stashing.")
+        if (!(await step("stash", "push", "--include-untracked", "-m", message))) return { ok: false, output }
+        const list = await read("stash", "list", "--format=%H%x09%gs")
+        saved = list
+          ?.split("\n")
+          .find((line) => line.endsWith(`: ${message}`))
+          ?.split("\t")[0]
+        if (!saved || (await read("status", "--porcelain", "--untracked-files=normal")) !== "")
+          return {
+            ok: false,
+            output: `${output}error: Couldn't stash all changes. Check the worktree and stash list before continuing.`,
+          }
+      }
+      const check = await checkMergeCheckout(directory, target)
+      const backup = saved ? `\nLocal edits remain in stash ${saved} (${message}).` : ""
+      if (!check.ok) return { ok: false, output: output + check.output + backup }
+      const merged = await step(
+        "merge",
+        branch === base ? "--ff" : "--no-ff",
+        "--no-edit",
+        "--no-autostash",
+        "--no-overwrite-ignore",
+        "-m",
+        `Merge origin/${base} into ${branch}`,
+        target,
+      )
+      if (!merged) return { ok: false, output: output + backup }
+      if (saved) {
+        if (!(await step("stash", "apply", "--index", saved)))
+          return {
+            ok: false,
+            output: `${output}error: Merged ${base}, but couldn't reapply local edits. Stash ${saved} (${message}) is preserved.`,
+          }
+        // Stash positions are shared with other worktrees; Git cannot drop one conditionally by object ID.
+        return {
+          ok: true,
+          output: `${output}Reapplied local changes. Backup kept in stash ${saved} (${message}).`,
+          stashBackup: saved,
+        }
+      }
+      return { ok: true, output }
     }
 
     const samePath = async (a: string, b: string) => {

@@ -7,6 +7,7 @@ import {
   For,
   type JSX,
   Match,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -35,6 +36,8 @@ import {
 import type { OpenCodeClient } from "@opencode/client"
 import { type AliasChoice, createAliases } from "./aliases"
 import { createChangesPanel } from "./changes-panel"
+import { canFixPush, plainGitOutput } from "./git-recovery"
+import { createPolishField } from "./polish"
 import { pickReviewPr } from "./review-pr"
 import { DEFAULT_COMMIT_INSTRUCTIONS, EDITABLE_PROMPTS, fillPrompt, type PromptKey, type PromptVars } from "./prompts"
 import { createPrPanel } from "./pr-panel"
@@ -45,8 +48,13 @@ import {
   type BranchPullRequests,
   type Changes,
   type GitBranch,
+  type GitCheck,
+  type GitInfo,
   type GitResult,
+  GIT_STATE_BATCH_SIZE,
+  GIT_STATUS_PRIORITY,
   type GitState,
+  type GitWatcher,
   Loom,
   type PullRequest,
   type PullRequests,
@@ -86,8 +94,22 @@ const SNAPSHOT_DELAY_MS = 5_000
 const REFRESH_DEBOUNCE_MS = 300
 const WHOLE_CONVERSATION = "whole-conversation"
 const GIT_DEBOUNCE_MS = 1_000
+const GIT_TICK_MS = 1_000
 const GIT_REFRESH_MS = 10_000
+const GIT_ACTIVE_REFRESH_MS = 20_000
 const GIT_FULL_REFRESH_MS = 60_000
+const GIT_RECENT_ACTIVITY_MS = 24 * 60 * 60_000
+const GIT_RECENT_FOLDER_LIMIT = 10
+const GIT_WATCHER_SETUP = "git config --local core.fsmonitor true"
+const GIT_UNTRACKED_CACHE_SETUP = "git config --local core.untrackedCache true"
+const GIT_FOLDER_PRIORITY = {
+  current: GIT_STATUS_PRIORITY.current,
+  running: GIT_STATUS_PRIORITY.active,
+  recent: GIT_STATUS_PRIORITY.active,
+  idle: GIT_STATUS_PRIORITY.idle,
+} as const
+type GitFolderActivity = keyof typeof GIT_FOLDER_PRIORITY
+const DEFAULT_DIFF_CONTEXT_LINES = 3
 const DIALOG_TABS = ["all", "active", "new", "prs"] as const
 type DialogTab = (typeof DIALOG_TABS)[number]
 // The PRs tab's lists, in the order Left and Right move through them.
@@ -175,6 +197,7 @@ const openAppsFor = (os: "macos" | "windows" | "linux"): OpenApp[] => {
     return [
       { id: "cursor", label: "Cursor", openWith: "Cursor" },
       { id: "vscode", label: "VS Code", openWith: "Visual Studio Code" },
+      { id: "webstorm", label: "WebStorm", openWith: "WebStorm" },
       { id: "zed", label: "Zed", openWith: "Zed" },
       { id: "sublime-text", label: "Sublime Text", openWith: "Sublime Text" },
       { id: "textmate", label: "TextMate", openWith: "TextMate" },
@@ -192,6 +215,7 @@ const openAppsFor = (os: "macos" | "windows" | "linux"): OpenApp[] => {
     return [
       { id: "cursor", label: "Cursor", openWith: "cursor" },
       { id: "vscode", label: "VS Code", openWith: "code" },
+      { id: "webstorm", label: "WebStorm", openWith: "webstorm64.exe" },
       { id: "zed", label: "Zed", openWith: "zed" },
       { id: "sublime-text", label: "Sublime Text", openWith: "Sublime Text" },
       { id: "windows-terminal", label: "Windows Terminal", openWith: "wt", terminal: true },
@@ -202,6 +226,7 @@ const openAppsFor = (os: "macos" | "windows" | "linux"): OpenApp[] => {
   return [
     { id: "cursor", label: "Cursor", openWith: "cursor" },
     { id: "vscode", label: "VS Code", openWith: "code" },
+    { id: "webstorm", label: "WebStorm", openWith: "webstorm" },
     { id: "zed", label: "Zed", openWith: "zed" },
     { id: "sublime-text", label: "Sublime Text", openWith: "Sublime Text" },
     { id: "finder", label: "File Manager", reveal: true },
@@ -264,8 +289,10 @@ function ScrollingText(props: { text: string; class?: string; ellipsis?: "middle
     }
     if (!outer) return
     const style = getComputedStyle(outer)
-    const room = outer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 1
-    if (room <= 0) {
+    const room = outer.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    // A shrink-wrapped branch can fit exactly. Compare the rendered full name before computing an ellipsis.
+    const natural = inner?.getBoundingClientRect().width
+    if (room <= 0 || (natural && natural <= room)) {
       setDisplay(props.text)
       return
     }
@@ -540,6 +567,8 @@ export default Plugin.define({
             branch: Schema.optional(Schema.String),
             head: Schema.optional(Schema.String),
             behind: Schema.optional(Schema.Number),
+            base: Schema.optional(Schema.String),
+            baseBehind: Schema.optional(Schema.Number),
             ahead: Schema.optional(Schema.Number),
             changes: Schema.Number,
             watched: Schema.Boolean,
@@ -605,10 +634,11 @@ export default Plugin.define({
       { list: [] },
     ),
     marquee: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
+    polishButton: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
     layout: Store.global(Schema.Struct({ by: Schema.Literals(["folders", "sessions"]) }), { by: "folders" }),
     branchLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     gitLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
-    activityTime: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    activityTime: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: false }),
     activityStrip: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     // "Hide idle sessions" in the sidebar filter.
     idleSessions: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
@@ -617,7 +647,7 @@ export default Plugin.define({
     // "Hide idle folders" in the sidebar filter.
     idleFolders: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
     folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
-    openIn: Store.global(Schema.Struct({ app: Schema.String }), { app: "none" }),
+    openIn: Store.global(Schema.Struct({ app: Schema.String }), { app: "auto" }),
     folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
     afterArchive: Store.global(Schema.Struct({ go: Schema.Literals(["previous", "next", "stay"]) }), {
       go: "previous",
@@ -660,7 +690,7 @@ export default Plugin.define({
       }),
       { layout: "unified", wrap: false, ignoreWhitespace: false },
     ),
-    changesContext: Store.global(Schema.Struct({ lines: Schema.Number }), { lines: 3 }),
+    changesContext: Store.global(Schema.Struct({ lines: Schema.Number }), { lines: DEFAULT_DIFF_CONTEXT_LINES }),
     changesImage: Store.global(Schema.Struct({ mode: Schema.Literals(["side", "swipe", "onion"]) }), {
       mode: "side",
     }),
@@ -1098,6 +1128,69 @@ export default Plugin.define({
       "settings.fetch": "Fetch in the background",
       "settings.fetchDescription":
         "Runs git fetch for each repo while OpenCode is focused, so the incoming-commit count stays current. Turn it off if each fetch asks your SSH agent for approval.",
+      "settings.gitWatcher": "Git status",
+      "settings.gitWatcherDescription": "Refresh timing and watcher diagnostics for your folders.",
+      "settings.gitWatcherSummary": "{{active}} active · {{idle}} idle",
+      "settings.gitWatcherLastChecked": "{{time}} ago",
+      "settings.gitWatcherSummaryChecked": "{{folders}} · last checked {{time}}",
+      "settings.gitWatcherEmpty": "No folders to check yet.",
+      "settings.gitWatcherSetup": "Status and setup",
+      "settings.gitWatcherRefresh": "Refresh now",
+      "settings.gitWatcherRefreshing": "Refreshing…",
+      "settings.gitWatcherRefreshFailed": "Couldn't refresh Git status",
+      "settings.gitWatcherGit": "Git used by Loom",
+      "settings.gitWatcherSupport": "Built-in watcher",
+      "settings.gitWatcherChecking": "Checking…",
+      "settings.gitWatcherVersion": "Git {{version}}",
+      "settings.gitWatcherSupported": "Supported",
+      "settings.gitWatcherUnsupported": "Unsupported by this build",
+      "settings.gitWatcherFolders": "Folders",
+      "settings.gitWatcherFilter": "Filter folders",
+      "settings.gitWatcherNoMatch": "No folders match your search.",
+      "settings.gitWatcherFolder": "Folder",
+      "settings.gitWatcherInterval": "Loom refresh",
+      "settings.gitWatcherSeconds": "{{seconds}}s",
+      "settings.gitWatcher.activity.current": "Current session",
+      "settings.gitWatcher.activity.running": "Agent running",
+      "settings.gitWatcher.activity.recent": "Recent session",
+      "settings.gitWatcher.activity.idle": "Idle",
+      "settings.gitWatcherRetry": "{{activity}} · retry",
+      "settings.gitWatcherLastCheck": "Last Git check",
+      "settings.gitWatcherDuration": "{{duration}} ms",
+      "settings.gitWatcherCheckFailed": "Check failed",
+      "settings.gitWatcherNotChecked": "Not checked yet",
+      "settings.gitWatcherColumn": "Watcher",
+      "settings.gitWatcher.config.configured": "Configured",
+      "settings.gitWatcher.config.off": "Off",
+      "settings.gitWatcher.config.hook": "External hook configured",
+      "settings.gitWatcher.config.unavailable": "Configuration unavailable",
+      "settings.gitWatcher.daemon.running": "Running",
+      "settings.gitWatcher.daemon.stopped": "Not running",
+      "settings.gitWatcher.daemon.unsupported": "Unsupported",
+      "settings.gitWatcher.daemon.incompatible": "Unsupported in this folder",
+      "settings.gitWatcher.daemon.unavailable": "Running state unavailable",
+      "settings.gitWatcher.scope.local": "Repository config",
+      "settings.gitWatcher.scope.global": "Global config",
+      "settings.gitWatcher.scope.worktree": "Worktree config",
+      "settings.gitWatcher.scope.system": "System config",
+      "settings.gitWatcher.scope.command": "Command-line config",
+      "settings.gitWatcherScope": "Config scope: {{scope}}",
+      "settings.gitWatcherPolling":
+        "While OpenCode is visible, the selected session’s folder refreshes about every 10s. Folders with a running agent and up to 10 other folders where a session ran in the past 24 hours get 20s. Idle folders and failed checks get 60s.",
+      "settings.gitWatcherPolicy": "How refresh intervals are chosen",
+      "settings.gitWatcherOptional": "Optional Git optimizations",
+      "settings.gitWatcherSetupTitle": "Built-in file watcher",
+      "settings.gitWatcherCacheTitle": "Untracked-file cache",
+      "settings.gitWatcherCommands":
+        "May speed up Git in a large local repository. If supported, time git status first, then run this in the repository’s main checkout.",
+      "settings.gitWatcherStart":
+        "Run {{command}} in the worktree to start the watcher, then compare a few runs with your earlier timings.",
+      "settings.gitWatcherCache":
+        "Helps Git skip unchanged directories when looking for untracked files. Run this in the repository, then run git status to initialize it.",
+      "settings.gitWatcherUnavailable": "Unavailable",
+      "settings.gitWatcherCopy": "Copy watcher command",
+      "settings.gitWatcherCopyCache": "Copy untracked-cache command",
+      "settings.gitWatcherCopyFailed": "Couldn’t copy the command",
       "settings.agentPrs": "When the agent opens a PR",
       "settings.agentPrsDescription":
         "When the agent creates a pull request with gh or a GitHub tool, open it in a tab beside the session, or offer it above the message box. A PR you ask the agent to show always gets a tab.",
@@ -1182,7 +1275,7 @@ export default Plugin.define({
       "settings.branchLineDescription": "The folder's current git branch, under its name.",
       "settings.gitLine": "Show git counts under folders",
       "settings.gitLineDescription":
-        "Commits to pull (↓), commits to push (↑) and changed files (✱) next to each folder's branch. Clicking one runs Pull, Push or Changes.",
+        "Shows commits to pull (↓), commits to push (↑), changed files (✱) and a dot when the branch is behind its base. Click the dot to merge the base.",
       "settings.activityStrip": "Show activity strip",
       "settings.activityStripDescription":
         "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups list just those sessions when clicked.",
@@ -1226,7 +1319,9 @@ export default Plugin.define({
       "settings.folderSizeDescription": "Text size for folder names in the left sidebar and the pop-up's All tab.",
       "settings.openIn": "Open folder in",
       "settings.openInDescription":
-        "Adds an Open in… item to each folder's right-click menu and Open in buttons to Git changes and PR threads.",
+        "Automatic uses Cursor if installed, otherwise VS Code, or Off if neither is installed. Adds an item to the folder menu and buttons to Git changes and PR threads.",
+      "settings.openIn.auto": "Automatic",
+      "settings.openIn.autoResolved": "Automatic ({{app}})",
       "settings.openIn.none": "Off",
       "openIn.menu": "Open in {{app}}",
       "openIn.failed": "Couldn't open in {{app}}",
@@ -1331,6 +1426,18 @@ export default Plugin.define({
       "git.showOutput": "Show output",
       "git.hideOutput": "Hide output",
       "git.title.pull": "Pull",
+      "git.title.merge": "Merge base branch",
+      "git.statusFailed": "Couldn't read git status",
+      "git.running.merge": "Merging {{branch}}…",
+      "git.mergeBase": "Merge {{base}}",
+      "git.mergedBase": "Merged {{base}}",
+      "git.mergedWithBackup": "Merged {{base}} · local changes reapplied, stash backup kept",
+      "git.baseTip": "{{count}} behind {{base}} as of the last fetch · Merge {{base}}",
+      "git.stashMerge": "Stash, merge and reapply",
+      "git.stashWarning":
+        "Stash local changes (including untracked files), merge {{base}} into {{branch}}, then reapply your changes? A named stash backup is kept.",
+      "git.fixMergePrompt":
+        "Finish the local merge of {{base}} into {{branch}} without losing work. Inspect git status and the attached output first: the merge may have succeeded and only stash reapplication failed. Resolve conflicts, preserving both sides; ask if intent is unclear. If a Loom stash is recorded, recover its staged and unstaged changes without applying them twice. Do not pull, push, reset or discard changes.",
       "git.title.push": "Push",
       "git.title.switch": "Switch branch",
       "git.running.pull": "Pulling…",
@@ -1444,6 +1551,7 @@ export default Plugin.define({
       "changes.showDiff": "Show diff",
       "changes.commit.staged.one": "1 staged",
       "changes.commit.staged.other": "{{count}} staged",
+      "changes.commit.nothingStaged": "Nothing staged",
       "changes.commit.placeholder": "Commit message",
       "changes.commit.draft": "Draft",
       "changes.commit.drafting": "Drafting…",
@@ -1458,6 +1566,10 @@ export default Plugin.define({
       "changes.commit.committed": "Committed",
       "changes.commit.committedAndPushed": "Committed and pushed",
       "changes.commit.pushFailed": "Committed, but push failed",
+      "changes.commit.fixPushPrompt":
+        "Pushing {{branch}} failed. Inspect the attached Git output and verify the branch and intended upstream before retrying the push. Preserve existing commits and local work. Don't repeat a completed commit, amend commits, bypass hooks, or force-push. If the destination is unclear or a fix would risk losing work, ask before proceeding.",
+      "changes.commit.fixHookPrompt":
+        "A Git hook blocked a commit on {{branch}}. Verify the branch is still checked out before editing. Use the attached output and proposed commit message to diagnose the rejection. Fix the underlying issue while preserving staged and unstaged work. If only the commit message was rejected, suggest a corrected message. Don't bypass or disable hooks, stage unrelated changes, commit, or push. Tell me what to check before I retry.",
       "changes.commit.failed": "Commit failed",
       "changes.commit.stageAll": "Stage all",
       "changes.commit.collapse": "Collapse commit box",
@@ -1619,6 +1731,19 @@ export default Plugin.define({
       "prompts.name.explainFile": "Explain a file",
       "prompts.name.explainLines": "Explain selected lines",
       "prompts.name.commitDraft": "Draft commit message",
+      "prompts.name.polish": "Polish writing",
+      "prompts.where.polish": "Wand in commit messages and PR review fields.",
+      "polish.context": "Only the selected text or field contents are sent.",
+      "text.polishPrompt":
+        "Fix grammar, spelling, punctuation and clarity. Keep the author's voice, language and meaning. Do not add content. Preserve Markdown, line breaks, code, suggestion blocks, links, issue references and mentions.",
+      "polish.action": "Polish writing (⌘/Ctrl+Shift+E)",
+      "polish.undo": "Undo",
+      "polish.cancel": "Cancel polishing",
+      "polish.pending": "Polishing text…",
+      "polish.unchanged": "Already looks good",
+      "polish.failed": "Couldn’t polish text",
+      "settings.polish": "Show polish wand",
+      "settings.polishDescription": "Show the writing shortcut in commit messages and PR review fields.",
       "prompts.name.askOne": "Ask about a review thread",
       "prompts.name.askAll": "Ask about all review threads",
       "prompts.name.fixOne": "Fix a review thread",
@@ -1629,6 +1754,9 @@ export default Plugin.define({
       "prompts.name.fixConflicts": "Fix conflicts",
       "prompts.name.mergeBase": "Merge base",
       "prompts.name.fixPull": "Fix a failed pull",
+      "prompts.name.fixMerge": "Fix a failed base merge",
+      "prompts.name.fixPush": "Fix a failed push",
+      "prompts.name.fixCommitHook": "Fix a failed commit hook",
       "prompts.where.explainFile": "Git changes › Explain on a file header.",
       "prompts.where.explainLines": "Git changes › Explain on selected lines.",
       "prompts.where.commitDraft":
@@ -1643,6 +1771,9 @@ export default Plugin.define({
       "prompts.where.fixConflicts": "Pull request › Fix conflicts.",
       "prompts.where.mergeBase": "Pull request › Ask agent (behind base).",
       "prompts.where.fixPull": "Pull › Fix in new session, after a pull fails.",
+      "prompts.where.fixMerge": "Merge base branch › Fix in new session, after a merge or stash fails.",
+      "prompts.where.fixPush": "Sidebar Push or Git changes › Commit & Push › Fix in new session, after a push fails.",
+      "prompts.where.fixCommitHook": "Git changes › Fix in new session, when a hook blocks a commit.",
       "hidden.title": "Hidden folders",
       "hidden.description":
         "Folders hidden with Hide folder in the sidebar. Their sessions and git status stay out of Loom.",
@@ -1903,6 +2034,7 @@ export default Plugin.define({
     const [gitStates, setGitStates] = createSignal<Record<string, GitState>>(
       Object.fromEntries(snapshot.git.map((state) => [state.directory, { ...state }])),
     )
+    const [gitChecks, setGitChecks] = createStore<Record<string, GitCheck | undefined>>({})
     const gitDirectories = createMemo(() => {
       const hidden = new Set(stores.folders.value.hidden)
       return [
@@ -1914,71 +2046,179 @@ export default Plugin.define({
         .filter((directory) => !hidden.has(directory))
         .sort()
     })
-    // A full refresh checks every folder; the frequent one only checks repos whose status is cheap (git's file watcher
-    // is on) plus folders not checked yet. Repos without the watcher, and folders that aren't repos, wait for the next
-    // full refresh.
-    let gitGeneration = 0
-    let lastFullGit = 0
-    const gitChecked = new Set<string>()
+    const visibleGitDirectories = createMemo(() => new Set(gitDirectories()))
+    const currentGitDirectory = () => {
+      const current = ctx.sessions.current()
+      if (current?.server.id === SERVER && visibleGitDirectories().has(current.directory)) return current.directory
+    }
+    const gitActivity = () => {
+      const visible = visibleGitDirectories()
+      const current = currentGitDirectory()
+      const activity = new Map<string, GitFolderActivity>()
+      if (current) activity.set(current, "current")
+      const recent = new Map<string, number>()
+      const since = Date.now() - GIT_RECENT_ACTIVITY_MS
+      const data = server()?.data
+      for (const id of busyRoots()) {
+        const directory = sessionsById().get(id)?.directory ?? data?.session.get(id)?.location.directory
+        if (directory && directory !== current && visible.has(directory)) {
+          activity.set(directory, "running")
+        }
+      }
+      for (const row of sessions() ?? []) {
+        if (activity.has(row.directory) || !visible.has(row.directory)) continue
+        const at = Math.max(row.busy ?? 0, row.idle ?? 0)
+        if (at >= since) recent.set(row.directory, Math.max(at, recent.get(row.directory) ?? 0))
+      }
+      const lastWorked = [...recent].sort((a, b) => b[1] - a[1]).slice(0, GIT_RECENT_FOLDER_LIMIT)
+      for (const [directory] of lastWorked) activity.set(directory, "recent")
+      return activity
+    }
+    const gitCheckFailed = (directory: string) => !!gitChecks[directory] && !gitStates()[directory]
+    const gitRefreshInterval = (directory: string, activity: GitFolderActivity) => {
+      if (activity === "idle" || gitCheckFailed(directory)) return GIT_FULL_REFRESH_MS
+      return activity === "current" ? GIT_REFRESH_MS : GIT_ACTIVE_REFRESH_MS
+    }
+    const gitChecked = new Map<string, number>()
+    const gitPollAfter = new Map<string, number>()
     // Without saved states the first full check runs at once; with them it waits like any other, leaving the window's
     // few connections to the server to OpenCode's own startup requests. Until one succeeds, a failed check retries
     // with backoff.
     const gitCached = snapshot.git.length > 0
     let gitLoaded = false
-    let gitFirstRunning = false
+    let gitFullRunning = false
+    let gitSweepAgain = false
+    let lastFullGit = 0
     let gitRetry = 0
     let gitTimer: ReturnType<typeof setTimeout> | undefined
     // Checks overlap (a single folder's after a git action, a slow full one), so each folder keeps the result of the
     // check that started last; one that started earlier would bring back the state from before the action.
     let gitSeq = 0
     const gitShownSeq = new Map<string, number>()
-    const applyGit = (seq: number, directories: string[], states: GitState[], full: boolean) => {
-      const previous = gitStates()
+    const applyGit = (seq: number, directories: string[], states: GitState[], checks: GitCheck[] = []) => {
+      const visible = visibleGitDirectories()
+      const pending = directories.filter(
+        (directory) => visible.has(directory) && (gitShownSeq.get(directory) ?? 0) < seq,
+      )
+      if (pending.length === 0) return
+      const next = { ...gitStates() }
       const fresh = new Map(states.map((state) => [state.directory, state]))
-      const next: Record<string, GitState> = full ? {} : { ...previous }
-      for (const directory of directories) {
-        gitChecked.add(directory)
+      const reports = new Map(checks.map((check) => [check.directory, check]))
+      const checked = Date.now()
+      for (const directory of pending) {
+        gitChecked.set(directory, checked)
+        gitPollAfter.delete(directory)
+        gitShownSeq.set(directory, seq)
         const state = fresh.get(directory)
-        if ((gitShownSeq.get(directory) ?? 0) > seq) {
-          if (previous[directory]) next[directory] = previous[directory]
-        } else if (state) {
-          gitShownSeq.set(directory, seq)
-          next[directory] = state
-        }
+        if (state) next[directory] = state
+        else delete next[directory]
       }
       setGitStates(next)
+      setGitChecks((previous) => {
+        const updated: Record<string, GitCheck> = {}
+        for (const directory of pending) {
+          const report = reports.get(directory)
+          if (report && (previous[directory]?.checkedAt ?? 0) <= report.checkedAt) updated[directory] = report
+        }
+        return updated
+      })
       saveSnapshot()
     }
-    const loadGit = async (full: boolean) => {
+    const readGitBatches = async (
+      ref: NonNullable<ReturnType<typeof server>>,
+      directories: string[],
+      options: {
+        fresh?: boolean
+        urgent?: boolean
+        refreshWatcher?: boolean
+        onChecked?: (directory: string) => void
+      } = {},
+    ) => {
+      const active = () => !disposed && server()?.client === ref.client
+      const activity = gitActivity()
+      const priority = (directory: string) => GIT_FOLDER_PRIORITY[activity.get(directory) ?? "idle"]
+      const ordered = [...new Set(directories)].sort((a, b) => priority(b) - priority(a))
+      let succeeded = false
+      for (let offset = 0; offset < ordered.length && active(); offset += GIT_STATE_BATCH_SIZE) {
+        const batch = ordered
+          .slice(offset, offset + GIT_STATE_BATCH_SIZE)
+          .filter((directory) => visibleGitDirectories().has(directory))
+        if (batch.length === 0) continue
+        const seq = ++gitSeq
+        const requestID = crypto.randomUUID()
+        const rpc = ref.client.rpc(Loom)
+        const unsubscribe = rpc.events.on("gitStateChecked", (event) => {
+          const result = event.data as { requestID: string; directory: string; state?: GitState; check?: GitCheck }
+          if (result.requestID === requestID && active()) {
+            applyGit(seq, [result.directory], result.state ? [result.state] : [], result.check ? [result.check] : [])
+            options.onChecked?.(result.directory)
+          }
+        })
+        try {
+          const { states, checks } = (await rpc.gitState(
+            {
+              directories: batch,
+              bases: baseHints(batch),
+              priorities: Object.fromEntries(
+                batch.map((directory) => [
+                  directory,
+                  Math.max(
+                    priority(directory),
+                    options.urgent ? GIT_STATUS_PRIORITY.refresh : GIT_STATUS_PRIORITY.idle,
+                  ),
+                ]),
+              ),
+              requestID,
+              ...(options.fresh ? { fresh: true } : {}),
+              ...(options.refreshWatcher ? { refreshWatcher: true } : {}),
+            },
+            { signal: ctx.signal },
+          )) as { states: GitState[]; checks?: GitCheck[] }
+          if (active()) applyGit(seq, batch, states, checks)
+          succeeded = true
+        } catch {
+          // A failed batch must not prevent checking the rest of the folders.
+        } finally {
+          unsubscribe()
+          for (const directory of batch) options.onChecked?.(directory)
+        }
+      }
+      return succeeded
+    }
+    const loadGit = async (sweep = false) => {
       const ref = server()
-      const known = gitStates()
-      const directories = full
-        ? gitDirectories()
-        : gitDirectories().filter((directory) => known[directory]?.watched ?? !gitChecked.has(directory))
-      if (!ref || directories.length === 0) return
-      const current = full ? ++gitGeneration : gitGeneration
-      const seq = ++gitSeq
-      if (full) lastFullGit = Date.now()
-      const first = full && !gitLoaded
-      if (first) gitFirstRunning = true
+      if (!ref || disposed || document.hidden) return
+      if (gitFullRunning) {
+        gitSweepAgain = true
+        return
+      }
+      const activity = gitActivity()
+      const directories = gitDirectories().filter(
+        (directory) => !gitChecked.has(directory) || (sweep && !activity.has(directory)),
+      )
+      if (sweep || lastFullGit === 0) lastFullGit = Date.now()
+      if (directories.length === 0) return
+      gitFullRunning = true
       try {
-        const { states } = (await ref.client.rpc(Loom).gitState({ directories })) as { states: GitState[] }
-        if (current !== gitGeneration) return
-        applyGit(seq, directories, states, full)
-        if (full) gitLoaded = true
-      } catch {
-        if (disposed || !first || gitLoaded || current !== gitGeneration) return
-        clearTimeout(gitTimer)
-        gitTimer = setTimeout(() => void loadGit(true), retryDelay(gitRetry++))
+        const succeeded = await readGitBatches(ref, directories)
+        if (disposed || server()?.client !== ref.client) return
+        if (succeeded) {
+          gitLoaded = true
+        } else if (!gitLoaded && !gitSweepAgain) {
+          clearTimeout(gitTimer)
+          gitTimer = setTimeout(() => void loadGit(), retryDelay(gitRetry++))
+        }
       } finally {
-        // A newer full check that replaced this one is itself a first check while none has succeeded.
-        if (first && current === gitGeneration) gitFirstRunning = false
+        gitFullRunning = false
+        if (gitSweepAgain && !disposed) {
+          gitSweepAgain = false
+          scheduleGit()
+        }
       }
     }
     const scheduleGit = () => {
       clearTimeout(gitTimer)
-      if (gitLoaded || gitFirstRunning || gitCached) gitTimer = setTimeout(() => void loadGit(true), GIT_DEBOUNCE_MS)
-      else void loadGit(true)
+      gitTimer = setTimeout(() => void loadGit(), gitLoaded || gitFullRunning || gitCached ? GIT_DEBOUNCE_MS : 0)
     }
     // A folder's status can take seconds in a large repo, so a burst of actions on it runs one check at a time plus a
     // single follow-up that starts after the last of them.
@@ -1988,7 +2228,7 @@ export default Plugin.define({
     const refreshGitFor = async (directories: string[]) => {
       const ref = server()
       if (!ref || disposed) return
-      const visible = new Set(gitDirectories())
+      const visible = visibleGitDirectories()
       const wanted: string[] = []
       for (const directory of new Set(directories)) {
         if (!visible.has(directory)) continue
@@ -1997,12 +2237,8 @@ export default Plugin.define({
       }
       if (wanted.length === 0) return
       for (const directory of wanted) gitRefreshing.add(directory)
-      const seq = ++gitSeq
       try {
-        const { states } = (await ref.client.rpc(Loom).gitState({ directories: wanted })) as { states: GitState[] }
-        applyGit(seq, wanted, states, false)
-      } catch {
-        // The periodic check catches up.
+        await readGitBatches(ref, wanted, { fresh: true })
       } finally {
         for (const directory of wanted) gitRefreshing.delete(directory)
         const again = wanted.filter((directory) => gitRefreshAgain.delete(directory))
@@ -2015,13 +2251,38 @@ export default Plugin.define({
         (directory) =>
           projects().find((project) => project.directories.includes(directory))?.directories ?? [directory],
       )
+    const gitPolling = new Set<string>()
+    const pollActiveGit = (ref: NonNullable<ReturnType<typeof server>>, now: number) => {
+      const due = new Set<string>()
+      for (const [directory, activity] of gitActivity()) {
+        const checked = gitChecked.get(directory)
+        const interval = gitRefreshInterval(directory, activity)
+        const nextCheck = Math.max((checked ?? 0) + interval, gitPollAfter.get(directory) ?? 0)
+        if (gitPolling.has(directory) || now < nextCheck) continue
+        gitPolling.add(directory)
+        gitPollAfter.set(directory, now + interval)
+        due.add(directory)
+      }
+      if (due.size === 0) return
+      const release = (directory: string) => {
+        if (due.delete(directory)) gitPolling.delete(directory)
+      }
+      void readGitBatches(ref, [...due], { onChecked: release }).finally(() => due.forEach(release))
+    }
     const gitInterval = setInterval(() => {
-      if (document.hidden) return
-      if (Date.now() - lastFullGit >= GIT_FULL_REFRESH_MS) scheduleGit()
-      else void loadGit(false)
-    }, GIT_REFRESH_MS)
-    const onVisible = () => {
-      if (!document.hidden) scheduleGit()
+      const ref = server()
+      if (document.hidden || !ref) return
+      const now = Date.now()
+      pollActiveGit(ref, now)
+      if (!gitFullRunning && now - lastFullGit >= GIT_FULL_REFRESH_MS) {
+        clearTimeout(gitTimer)
+        void loadGit(true)
+      }
+    }, GIT_TICK_MS)
+    const refreshCurrentGit = () => {
+      const ref = server()
+      const directory = currentGitDirectory()
+      if (ref && directory && !document.hidden) void readGitBatches(ref, [directory], { urgent: true })
     }
 
     // Asks the server to fetch, while this window is focused; the server decides which repos are due, so frequent
@@ -2041,29 +2302,56 @@ export default Plugin.define({
       }
     }
     const fetchInterval = setInterval(() => void fetchRemotes(), GIT_FETCH_TICK_MS)
-    const onFocus = () => void fetchRemotes()
+    const onFocus = () => {
+      refreshCurrentGit()
+      void fetchRemotes()
+    }
     window.addEventListener("focus", onFocus)
     onCleanup(() => {
       clearInterval(fetchInterval)
       window.removeEventListener("focus", onFocus)
     })
+    const onVisible = () => {
+      if (document.hidden) return
+      refreshCurrentGit()
+      if (!gitLoaded) scheduleGit()
+    }
     document.addEventListener("visibilitychange", onVisible)
     onCleanup(() => {
       clearTimeout(gitTimer)
       clearInterval(gitInterval)
       document.removeEventListener("visibilitychange", onVisible)
     })
+    createEffect(on(currentGitDirectory, refreshCurrentGit))
     createKeyed(
       () => gitDirectories().join("\n"),
-      () => scheduleGit(),
+      () => {
+        const visible = visibleGitDirectories()
+        const states = gitStates()
+        const retained = Object.entries(states).filter(([directory]) => visible.has(directory))
+        if (retained.length < Object.keys(states).length) {
+          setGitStates(Object.fromEntries(retained))
+          saveSnapshot()
+        }
+        for (const directory of gitChecked.keys()) {
+          if (visible.has(directory)) continue
+          gitChecked.delete(directory)
+          gitShownSeq.delete(directory)
+          setGitChecks(directory, undefined)
+        }
+        for (const directory of gitPollAfter.keys()) {
+          if (!visible.has(directory)) gitPollAfter.delete(directory)
+        }
+        scheduleGit()
+      },
     )
     createKeyed(
       () => server()?.data,
       (data) => {
-        if (!gitLoaded && !gitFirstRunning) scheduleGit()
+        scheduleGit()
         // Session activity rechecks just the session's folder; a folder not listed yet waits for the full check.
         const sessionChanged = (sessionID: string) => {
-          const directory = sessionsById().get(sessionID)?.directory
+          const directory = sessionsById().get(sessionID)?.directory ?? data.session.get(sessionID)?.location.directory
           if (directory) void refreshGitFor([directory])
           else scheduleGit()
         }
@@ -2577,7 +2865,8 @@ export default Plugin.define({
       }
     }
 
-    type MenuEntry = { label: string; run: () => void } | "separator"
+    type MenuAction = { label: string; run: () => void; count?: number; disabled?: boolean }
+    type MenuEntry = MenuAction | "separator"
     // Mirrors the app's "Fork from message": the fork keeps the history above the chosen prompt and opens with that
     // prompt back in its composer. "Whole conversation" copies everything and starts with an empty composer.
     const fork = async (session: SessionRow) => {
@@ -2702,15 +2991,19 @@ export default Plugin.define({
       },
     )
 
+    const archiveRunning = new Set<string>()
     const archive = async (session: SessionRow) => {
+      if (archiveRunning.has(session.id)) return
       const plan = leaveTarget(session)
       archivingHere.add(session.id)
+      archiveRunning.add(session.id)
       try {
         await setArchived(session.id, true)
       } catch {
         ctx.toast.show({ variant: "error", title: ctx.t("archive.failed") })
         return
       } finally {
+        archiveRunning.delete(session.id)
         setTimeout(() => archivingHere.delete(session.id), 5_000)
       }
       leave(session, plan)
@@ -2816,14 +3109,14 @@ export default Plugin.define({
         return undefined
       })
     const terminalText = (raw: string) =>
-      raw
+      plainGitOutput(raw)
         .replace(/\r\n/g, "\n")
         .split("\n")
         .map((line) => line.slice(line.lastIndexOf("\r") + 1))
         .join("\n")
         .trim()
 
-    type GitAction = "pull" | "push" | "switch" | "review"
+    type GitAction = "pull" | "push" | "switch" | "review" | "merge"
 
     // Turns git's output into one line a person can read at a glance.
     const gitSummary = (action: GitAction, result: GitResult, target?: string) => {
@@ -2831,10 +3124,15 @@ export default Plugin.define({
       if (!result.ok) {
         const reason = text
           .split("\n")
-          .find((line) => /^(fatal|error):/.test(line))
+          .find((line) => /^(fatal:|error:|CONFLICT\b)/.test(line))
           ?.replace(/^(fatal|error):\s*/, "")
         return reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : ctx.t("git.failedGeneric")
       }
+      if (action === "merge" && result.stashBackup) return ctx.t("git.mergedWithBackup", { base: target ?? "" })
+      if (action === "merge")
+        return /Already up.to.date/i.test(text)
+          ? ctx.t("git.upToDate")
+          : ctx.t("git.mergedBase", { base: target ?? "" })
       if (action === "pull") {
         if (/Already up.to.date/i.test(text)) return ctx.t("git.upToDate")
         const changed = /(\d+) files? changed/.exec(text)
@@ -2850,6 +3148,23 @@ export default Plugin.define({
 
     const lastLine = (raw: string) => terminalText(raw).split("\n").filter(Boolean).at(-1) ?? ""
 
+    // One git action per folder: asking for another while one runs, maybe with its dialog in the background, brings
+    // that one back instead. "preparing" holds the folder while an action is still asking which branch or confirming.
+    const gitRuns = new Map<string, { reveal: () => void } | "preparing">()
+    const prepareGit = async (directory: string, steps: () => Promise<void>) => {
+      const existing = gitRuns.get(directory)
+      if (existing) {
+        if (existing !== "preparing") existing.reveal()
+        return
+      }
+      gitRuns.set(directory, "preparing")
+      try {
+        await steps()
+      } finally {
+        if (gitRuns.get(directory) === "preparing") gitRuns.delete(directory)
+      }
+    }
+
     // Runs a git action on the server. The dialog shows progress and can be sent to the background; success closes
     // it with a notice, failure keeps it open (or reopens on request) with git's error.
     const runGit = (input: {
@@ -2862,11 +3177,13 @@ export default Plugin.define({
       /** Runs after the action finished and its dialog closed or stayed open on failure. */
       onDone?: (result: GitResult) => void
       /** Offers a failed run to the agent in a fresh session: the prompt sent with git's output quoted. */
-      fix?: { prompt: () => string; command: string }
+      fix?: { prompt: () => string; command: string; when?: (output: string) => boolean }
     }) => {
       const summarize = (done: GitResult) => input.summary?.(done) ?? gitSummary(input.action, done, input.target)
       const rpc = gitRpc()
       if (!rpc) return
+      const existing = gitRuns.get(input.directory)
+      if (existing && existing !== "preparing") return existing.reveal()
       const runID = crypto.randomUUID()
       const folder = basename(input.directory)
       const description = [folder, branch(input.directory)].filter(Boolean).join(" · ")
@@ -2878,16 +3195,13 @@ export default Plugin.define({
         if (event.data.runID === runID) setOutput((text) => text + event.data.text)
       })
 
+      const canFix = (done: GitResult | undefined) =>
+        done?.ok === false && !!input.fix && (input.fix.when?.(done.output) ?? true)
       const fix = () => {
         const failed = result()
         if (!input.fix || !failed) return
         handle?.close()
-        void sendToNewSession(input.directory, {
-          text: `$ ${input.fix.command}\n\n${terminalText(failed.output)}`,
-          comment: input.fix.prompt(),
-          label: input.fix.command,
-          subject: `\`${input.fix.command}\` in ${input.directory}`,
-        })
+        void sendGitFailure(input.directory, input.fix.command, failed.output, input.fix.prompt())
       }
 
       const show = () => {
@@ -2902,7 +3216,7 @@ export default Plugin.define({
               description={description}
               size="fit"
               footer={
-                input.fix && result()?.ok === false ? (
+                canFix(result()) ? (
                   <ui.Button variant="submit" onClick={fix}>
                     {ctx.t("git.fixInSession")}
                   </ui.Button>
@@ -2941,6 +3255,8 @@ export default Plugin.define({
         })
       }
 
+      const entry = { reveal: () => void (handle ?? show()) }
+      gitRuns.set(input.directory, entry)
       show()
       void input
         .start(rpc, runID)
@@ -2949,6 +3265,7 @@ export default Plugin.define({
           output: cause instanceof Error ? cause.message : String(cause),
         }))
         .then((done) => {
+          if (gitRuns.get(input.directory) === entry) gitRuns.delete(input.directory)
           unsubscribe()
           setResult(done)
           // Pulls, pushes and switches report their own folder through the server's change event.
@@ -2971,7 +3288,7 @@ export default Plugin.define({
               description,
               actions: [
                 { label: ctx.t("git.details"), run: show },
-                ...(input.fix ? [{ label: ctx.t("git.fixInSession"), run: fix }] : []),
+                ...(canFix(done) ? [{ label: ctx.t("git.fixInSession"), run: fix }] : []),
               ],
             })
           }
@@ -2990,27 +3307,39 @@ export default Plugin.define({
       })
     }
 
-    const pull = async (directory: string) => {
-      if (!(await confirmIfRunning(directory, ctx.t("git.title.pull")))) return
-      runGit({
-        action: "pull",
-        directory,
-        start: (rpc, runID) => rpc.gitPull({ directory, runID }) as Promise<GitResult>,
-        fix: {
-          command: "git pull",
-          prompt: () => prompt("git.fixPullPrompt", { branch: branch(directory) ?? "the current branch" }),
-        },
+    const pull = (directory: string) =>
+      prepareGit(directory, async () => {
+        if (!(await confirmIfRunning(directory, ctx.t("git.title.pull")))) return
+        runGit({
+          action: "pull",
+          directory,
+          start: (rpc, runID) => rpc.gitPull({ directory, runID }) as Promise<GitResult>,
+          fix: {
+            command: "git pull",
+            prompt: () => prompt("git.fixPullPrompt", { branch: branch(directory) ?? "the current branch" }),
+          },
+        })
       })
-    }
 
-    const push = (directory: string) =>
+    const push = (directory: string) => {
+      const target = branch(directory)
       runGit({
         action: "push",
         directory,
         start: (rpc, runID) => rpc.gitPush({ directory, runID }) as Promise<GitResult>,
+        fix: {
+          command: "git push",
+          prompt: () => pushRecoveryPrompt(target),
+          when: canFixPush,
+        },
       })
+    }
 
-    const switchBranch = async (directory: string) => {
+    const switchBranch = (directory: string) => prepareGit(directory, () => pickAndSwitch(directory))
+    const checkoutBranch = (directory: string, name: string) =>
+      prepareGit(directory, () => checkoutNamed(directory, name))
+
+    const pickAndSwitch = async (directory: string) => {
       const rpc = gitRpc()
       if (!rpc) return
       let list: { current?: string; defaultBranch?: string; home?: string; branches: GitBranch[] }
@@ -3086,7 +3415,7 @@ export default Plugin.define({
       })
     }
 
-    const checkoutBranch = async (directory: string, name: string) => {
+    const checkoutNamed = async (directory: string, name: string) => {
       const rpc = gitRpc()
       if (!rpc) return
       let list: { current?: string; branches: GitBranch[] }
@@ -3101,7 +3430,7 @@ export default Plugin.define({
         list.branches.find((item) => item.remote && item.name === `origin/${name}`) ??
         list.branches.find((item) => item.remote && item.name.slice(item.name.indexOf("/") + 1) === name)
       if (!match) {
-        await switchBranch(directory)
+        await pickAndSwitch(directory)
         return
       }
       if (match.worktree) {
@@ -3146,7 +3475,15 @@ export default Plugin.define({
       if (!installed) return desktopApps
       return desktopApps.filter((app) => installed.has(app.id) || app.id === selected)
     })
-    const selectedOpenApp = () => desktopApps.find((app) => app.id === stores.openIn.value.app)
+    const automaticOpenApp = createMemo(() => {
+      const installed = installedApps()
+      const id = installed?.has("cursor") ? "cursor" : installed?.has("vscode") ? "vscode" : undefined
+      return desktopApps.find((app) => app.id === id)
+    })
+    const selectedOpenApp = () => {
+      const selected = stores.openIn.value.app
+      return selected === "auto" ? automaticOpenApp() : desktopApps.find((app) => app.id === selected)
+    }
     const openInApp = async (path: string, app: OpenApp) => {
       const desktop = ctx.desktop
       if (!desktop) return
@@ -3437,7 +3774,22 @@ export default Plugin.define({
       )
     }
 
+    // A PR picked again while its review is still choosing a folder would check it out twice; once the checkout runs,
+    // the folder's git guard takes over.
+    const reviewStarting = new Set<string>()
     const reviewPr = async (source: string, preset?: ReviewPrItem) => {
+      const key = preset ? `${preset.repo}#${preset.number}` : undefined
+      if (key) {
+        if (reviewStarting.has(key)) return
+        reviewStarting.add(key)
+      }
+      try {
+        await startReview(source, preset)
+      } finally {
+        if (key) reviewStarting.delete(key)
+      }
+    }
+    const startReview = async (source: string, preset?: ReviewPrItem) => {
       const rpc = gitRpc()
       if (!rpc) return
       const sourceFolder = basename(source)
@@ -3449,7 +3801,8 @@ export default Plugin.define({
         }))
       if (!pr) return
       // Status checks are periodic, so refresh them before deciding which folders can take the checkout.
-      await loadGit(true)
+      const ref = server()
+      if (ref) await readGitBatches(ref, withSiblingWorktrees([source]), { fresh: true, urgent: true })
       const target = await pickReviewFolder(source, pr)
       if (!target) return
       dialog?.close()
@@ -3515,7 +3868,8 @@ export default Plugin.define({
         return undefined
       })
       // Changes picks its base from the checked-out branch, so that has to be known before it loads commits.
-      await loadGit(true)
+      const ref = server()
+      if (ref) await readGitBatches(ref, [directory], { fresh: true, urgent: true })
       const sessionID = await newSession(directory)
       if (!sessionID) return
       setPrTarget(sessionID, { repo: pr.repo, number: pr.number })
@@ -3541,7 +3895,100 @@ export default Plugin.define({
       return stores.reviewBases.value.list.find((item) => item.directory === directory && item.branch === current)?.base
     }
 
+    function baseHints(directories: string[]) {
+      return directories.flatMap((directory) => {
+        const base = commitBase(directory)
+        const current = branch(directory)
+        return base && current ? [{ directory, branch: current, base }] : []
+      })
+    }
+    createEffect(
+      on(
+        () => baseHints(gitDirectories()),
+        (hints, previous = []) => {
+          const old = new Map(previous.map((hint) => [hint.directory, hint]))
+          const changed = new Set<string>()
+          for (const { directory, branch, base } of hints) {
+            const hint = old.get(directory)
+            if (hint?.branch !== branch || hint.base !== base) changed.add(directory)
+            old.delete(directory)
+          }
+          for (const directory of old.keys()) changed.add(directory)
+          if (changed.size > 0) void refreshGitFor([...changed])
+        },
+        { defer: true },
+      ),
+    )
+
+    const baseState = (directory: string) => {
+      const state = gitStates()[directory]
+      const preferred = commitBase(directory)
+      if (
+        state?.branch &&
+        state.base &&
+        state.baseBehind !== undefined &&
+        (state.branch === state.base || branchPr(directory)?.state !== "merged") &&
+        (!preferred || preferred === state.base)
+      )
+        return {
+          branch: state.branch,
+          base: state.base,
+          label: state.branch === state.base ? `origin/${state.base}` : state.base,
+          count: state.baseBehind,
+        }
+    }
+    const mergeBase = (directory: string, expected: { branch: string; base: string }) =>
+      prepareGit(directory, async () => {
+        const state = baseState(directory)
+        if (!state?.count || state.base !== expected.base || state.branch !== expected.branch) return
+        const { base, branch, label } = state
+        if (!(await confirmIfRunning(directory, ctx.t("git.title.merge")))) return
+        // The user may have edited files since the sidebar's last status check.
+        const rpc = gitRpc()
+        if (!rpc) return
+        let fresh: GitState | undefined
+        try {
+          const seq = ++gitSeq
+          const { states, checks } = (await rpc.gitState({
+            directories: [directory],
+            bases: baseHints([directory]),
+            priorities: { [directory]: GIT_STATUS_PRIORITY.current },
+            fresh: true,
+          })) as {
+            states: GitState[]
+            checks?: GitCheck[]
+          }
+          applyGit(seq, [directory], states, checks)
+          fresh = states[0]
+        } catch {
+          ctx.toast.show({ variant: "error", title: ctx.t("git.statusFailed") })
+          return
+        }
+        if (fresh?.branch !== branch || fresh.base !== base || !baseState(directory)?.count) return
+        const changes = fresh.changes
+        if (
+          changes &&
+          !(await ctx.dialogs.confirm({
+            title: ctx.t("git.mergeBase", { base: label }),
+            description: ctx.t("git.stashWarning", { base: label, branch }),
+            confirm: ctx.t("git.stashMerge"),
+          }))
+        )
+          return
+        runGit({
+          action: "merge",
+          directory,
+          target: label,
+          start: (rpc, runID) =>
+            rpc.gitMergeBase({ directory, runID, branch, base, stash: changes > 0 }) as Promise<GitResult>,
+          fix: {
+            command: `git merge origin/${base}`,
+            prompt: () => prompt("git.fixMergePrompt", { base: label, branch }),
+          },
+        })
+      })
     const folderMenu = (directory: string): MenuEntry[] => {
+      const base = baseState(directory)
       const app = selectedOpenApp()
       const fileManager = desktopApps.find((item) => item.reveal)
       return [
@@ -3562,6 +4009,16 @@ export default Plugin.define({
         "separator",
         { label: ctx.t("git.pull"), run: () => void pull(directory) },
         { label: ctx.t("git.push"), run: () => push(directory) },
+        ...(base
+          ? [
+              {
+                label: ctx.t("git.mergeBase", { base: base.label }),
+                count: base.count,
+                disabled: !base.count,
+                run: () => void mergeBase(directory, base),
+              },
+            ]
+          : []),
         { label: ctx.t("git.switch"), run: () => void switchBranch(directory) },
         "separator",
         { label: ctx.t("hideFolder"), run: () => setHidden(directory, true) },
@@ -3708,7 +4165,8 @@ export default Plugin.define({
         const step = (from: number, by: number) => {
           for (let i = 1; i <= items.length; i++) {
             const next = (from + by * i + items.length * 2) % items.length
-            if (items[next] !== "separator") return next
+            const entry = items[next]
+            if (entry && entry !== "separator" && !entry.disabled) return next
           }
           return -1
         }
@@ -3730,7 +4188,7 @@ export default Plugin.define({
         } else if (event.key === "Enter" || event.key === " ") {
           consume()
           const entry = items[menuIndex()]
-          if (entry && entry !== "separator") {
+          if (entry && entry !== "separator" && !entry.disabled) {
             close()
             entry.run()
           }
@@ -3749,20 +4207,24 @@ export default Plugin.define({
         window.removeEventListener("blur", close)
         window.removeEventListener("resize", close)
       })
-      const item = (label: string, run: () => void, index: number) => (
+      const item = (entry: MenuAction, index: number) => (
         <button
           type="button"
           role="menuitem"
+          disabled={entry.disabled}
           class="wts-menu-item"
           tabIndex={-1}
           classList={{ "wts-menu-item-highlight": menuIndex() === index }}
           onPointerMove={() => setMenuIndex(index)}
           onClick={() => {
             close()
-            run()
+            entry.run()
           }}
         >
-          {label}
+          {entry.label}
+          <Show when={entry.count !== undefined}>
+            <span class="wts-menu-count">{entry.count}</span>
+          </Show>
         </button>
       )
       return (
@@ -3779,11 +4241,7 @@ export default Plugin.define({
               >
                 <For each={state().items}>
                   {(entry, index) =>
-                    entry === "separator" ? (
-                      <div class="wts-menu-separator" role="separator" />
-                    ) : (
-                      item(entry.label, entry.run, index())
-                    )
+                    entry === "separator" ? <div class="wts-menu-separator" role="separator" /> : item(entry, index())
                   }
                 </For>
               </div>
@@ -3814,7 +4272,16 @@ export default Plugin.define({
     // A draft from ctx.layout.draft runs in the app's default workspace (usually the main checkout), not the
     // directory it was opened from, so the session is created up front in the folder itself. An unused session
     // already in the folder is reopened instead, so repeated clicks don't pile up empty sessions.
-    const newSession = async (directory: string, options?: { skip?: string; keepCollapsed?: boolean }) => {
+    // A create still running for a folder answers repeat requests, since its session isn't listed yet to be reused.
+    const sessionCreating = new Map<string, Promise<string | undefined>>()
+    const newSession = (directory: string, options?: { skip?: string; keepCollapsed?: boolean }) => {
+      const running = sessionCreating.get(directory)
+      if (running) return running
+      const task = startNewSession(directory, options).finally(() => sessionCreating.delete(directory))
+      sessionCreating.set(directory, task)
+      return task
+    }
+    const startNewSession = async (directory: string, options?: { skip?: string; keepCollapsed?: boolean }) => {
       const ref = server()
       if (!ref) return
       // A saved row may have been used or archived since, so only the server's list offers one to reuse.
@@ -3885,6 +4352,14 @@ export default Plugin.define({
       })
     }
 
+    const sendGitFailure = (directory: string, command: string, output: string, comment: string) =>
+      sendToNewSession(directory, {
+        text: `$ ${command}\n\n${terminalText(output)}`,
+        comment,
+        label: command,
+        subject: `\`${command}\` in ${directory}`,
+      })
+
     const [revealFile, setRevealFile] = createSignal<{ sessionID: string; path: string; seq: number }>()
     let revealSeq = 0
     const [commitsTarget, setCommitsTarget] = createSignal<{ sessionID: string; seq: number }>()
@@ -3899,6 +4374,8 @@ export default Plugin.define({
       return ctx.t(key, Object.fromEntries((spec?.vars ?? []).map((name) => [name, `{{${name}}}`])))
     }
     const prompt = (key: PromptKey, vars?: PromptVars) => fillPrompt(customPrompt(key) ?? defaultPrompt(key), vars)
+    const pushRecoveryPrompt = (branch?: string) =>
+      prompt("changes.commit.fixPushPrompt", { branch: branch ?? "the original branch" })
     const setPrompt = (key: PromptKey, text: string | undefined) =>
       stores.prompts.update((draft) => {
         const index = draft.list.findIndex((item) => item.key === key)
@@ -3932,7 +4409,23 @@ export default Plugin.define({
       },
     }
 
+    const PolishField = createPolishField({
+      t: (key) => ctx.t(key),
+      showButton: () => stores.polishButton.value.enabled,
+      generate: async (text, kind, signal) => {
+        const rpc = gitRpc()
+        if (!rpc) throw new Error(ctx.t("polish.failed"))
+        return (await rpc.polishText({ text, kind, instructions: prompt("text.polishPrompt") }, { signal })) as string
+      },
+      notify: (error) =>
+        ctx.toast.show(
+          error === undefined
+            ? { title: ctx.t("polish.unchanged") }
+            : { variant: "error", title: ctx.t("polish.failed"), description: String(error) },
+        ),
+    })
     const gitChanges = createChangesPanel(ctx, {
+      PolishField,
       rpc: gitRpc,
       expanded: expandedPanels,
       prompt,
@@ -3941,6 +4434,20 @@ export default Plugin.define({
       changed: (directory) => void refreshGitFor([directory]),
       // A push moves the PR's head on GitHub; re-reading it soon keeps PR line comments available.
       pushed: () => scheduleBranchPrs(true),
+      fixPush: (directory, branch, output) =>
+        void sendGitFailure(
+          directory,
+          "git push",
+          `${output}\n\nThe commit succeeded locally.`,
+          pushRecoveryPrompt(branch),
+        ),
+      fixCommitHook: ({ directory, branch, message, output }) =>
+        void sendGitFailure(
+          directory,
+          "git commit",
+          `${output}\n\nProposed commit message:\n${message}`,
+          prompt("changes.commit.fixHookPrompt", { branch: branch ?? "the original branch" }),
+        ),
       pullRequest: (directory) => {
         const pr = branchPr(directory)
         return pr && pr.state !== "merged" ? pr : undefined
@@ -3981,7 +4488,7 @@ export default Plugin.define({
             draft.ignoreWhitespace = ignoreWhitespace
             return undefined
           }),
-        contextLines: () => stores.changesContext.value.lines,
+        contextLines: () => stores.changesContext.value?.lines ?? DEFAULT_DIFF_CONTEXT_LINES,
         setContextLines: (lines) => stores.changesContext.set({ lines }),
         imageMode: () => stores.changesImage.value.mode,
         setImageMode: (mode) => stores.changesImage.set({ mode }),
@@ -4249,6 +4756,28 @@ export default Plugin.define({
       </Show>
     )
 
+    const BaseDot = (props: { directory: string; onPick?: () => void }) => {
+      const behind = () => {
+        const state = baseState(props.directory)
+        return state?.count ? state : undefined
+      }
+      return (
+        <Show when={stores.gitLine.value.shown && behind()}>
+          {(state) => (
+            <GitItem
+              class="wts-base-dot"
+              title={ctx.t("git.baseTip", { base: state().label, count: state().count })}
+              run={() => {
+                void mergeBase(props.directory, state())
+                props.onPick?.()
+              }}
+            >
+              <span data-stale={state().count >= 50} />
+            </GitItem>
+          )}
+        </Show>
+      )
+    }
     const GitLine = (props: { directory: string; onPick?: () => void }) => {
       const state = () => gitStates()[props.directory]
       const visible = () => stores.gitLine.value.shown && (!!state()?.behind || !!state()?.ahead || !!state()?.changes)
@@ -4375,8 +4904,16 @@ export default Plugin.define({
                               <Show when={stores.branchLine.value.shown || stores.gitLine.value.shown}>
                                 <BranchPrIcon directory={directory()} onPick={props.onPick} />
                               </Show>
-                              <Show when={stores.branchLine.value.shown && branch(directory())}>
-                                {(current) => <ScrollingText text={current()} class="wts-subtext wts-branch" />}
+                              <Show
+                                when={stores.branchLine.value.shown && branch(directory())}
+                                fallback={<BaseDot directory={directory()} onPick={props.onPick} />}
+                              >
+                                {(current) => (
+                                  <span class="wts-branch-line">
+                                    <ScrollingText text={current()} class="wts-subtext wts-branch" />
+                                    <BaseDot directory={directory()} onPick={props.onPick} />
+                                  </span>
+                                )}
                               </Show>
                               <GitLine directory={directory()} onPick={props.onPick} />
                             </span>
@@ -4385,7 +4922,10 @@ export default Plugin.define({
                       }
                     >
                       <ui.Icon name="branch" size="small" />
-                      <span class="wts-label">{name()}</span>
+                      <span class="wts-branch-line">
+                        <span class="wts-label">{name()}</span>
+                        <BaseDot directory={directory()} onPick={props.onPick} />
+                      </span>
                     </Show>
                     <Show when={!props.flat}>
                       <Show when={directory() === entry().project.canonical}>
@@ -5278,6 +5818,12 @@ export default Plugin.define({
       )
     }
 
+    // The host can dispose the stores before the tab unmounts during a plugin reload.
+    const [changesActive, setChangesActive] = createSignal(!ctx.signal.aborted)
+    const deactivateChanges = () => setChangesActive(false)
+    ctx.signal.addEventListener("abort", deactivateChanges, { once: true })
+    onCleanup(() => ctx.signal.removeEventListener("abort", deactivateChanges))
+
     const changesTab: PanelTab = {
       id: "changes",
       group: "changes",
@@ -5290,7 +5836,11 @@ export default Plugin.define({
       id: "changes",
       region: "side",
       list: (input) => (input.open.includes("changes") ? [changesTab] : []),
-      render: (props) => <gitChanges.View sessionID={props.session.id} directory={props.session.directory} />,
+      render: (props) => (
+        <Show when={changesActive()}>
+          <gitChanges.View sessionID={props.session.id} directory={props.session.directory} />
+        </Show>
+      ),
     })
     const setPrTarget = (session: string, target: { repo: string; number: number }) =>
       stores.prTabs.update((draft) => {
@@ -5302,6 +5852,7 @@ export default Plugin.define({
       })
     const prTargetOf = (sessionID: string) => stores.prTabs.value.list.find((item) => item.session === sessionID)
     const prPanel = createPrPanel(ctx, {
+      PolishField,
       prompt,
       expanded: expandedPanels,
       rpc: gitRpc,
@@ -6365,10 +6916,10 @@ export default Plugin.define({
     const openRequestedPr = (pr: PullRequest) => {
       if (openPrInCurrent(pr)) return
       const folder = prFolder(pr)
-      if (!folder) return void openPr(pr)
+      if (!folder) return openPr(pr)
       const item = reviewItemOf(pr)
       const checkedOut = prCheckedOut(pr)
-      if (!checkedOut) return void reviewPr(folder, item)
+      if (!checkedOut) return reviewPr(folder, item)
       dialog?.close()
       void openReview(checkedOut, item, { ok: true, output: "", branch: gitStates()[checkedOut]?.branch })
     }
@@ -6469,7 +7020,7 @@ export default Plugin.define({
           return
         }
         if (item.state !== "open") return
-        openRequestedPr({
+        await openRequestedPr({
           repo: item.repo,
           number: item.number,
           title: item.title,
@@ -6500,7 +7051,7 @@ export default Plugin.define({
     const openPr = async (pr: PullRequest) => {
       if (openPrInCurrent(pr)) return
       const folder = prFolder(pr)
-      if (folder && !prCheckedOut(pr)) return void reviewPr(folder, reviewItemOf(pr))
+      if (folder && !prCheckedOut(pr)) return reviewPr(folder, reviewItemOf(pr))
       return openPrPanel(folder, pr)
     }
     // Opens the PR panel in a new (or unused) session in `directory`, as the folder is; without one, in the open session.
@@ -7611,6 +8162,9 @@ export default Plugin.define({
       "changes.explainPrompt": "prompts.name.explainFile",
       "changes.explainLinesPrompt": "prompts.name.explainLines",
       "changes.commitDraftPrompt": "prompts.name.commitDraft",
+      "changes.commit.fixPushPrompt": "prompts.name.fixPush",
+      "changes.commit.fixHookPrompt": "prompts.name.fixCommitHook",
+      "text.polishPrompt": "prompts.name.polish",
       "pr.askOnePrompt": "prompts.name.askOne",
       "pr.askAllPrompt": "prompts.name.askAll",
       "pr.fixOnePrompt": "prompts.name.fixOne",
@@ -7621,11 +8175,15 @@ export default Plugin.define({
       "pr.fixConflictsPrompt": "prompts.name.fixConflicts",
       "pr.mergeBasePrompt": "prompts.name.mergeBase",
       "git.fixPullPrompt": "prompts.name.fixPull",
+      "git.fixMergePrompt": "prompts.name.fixMerge",
     } as const satisfies Record<PromptKey, string>
     const PROMPT_WHERE = {
       "changes.explainPrompt": "prompts.where.explainFile",
       "changes.explainLinesPrompt": "prompts.where.explainLines",
       "changes.commitDraftPrompt": "prompts.where.commitDraft",
+      "changes.commit.fixPushPrompt": "prompts.where.fixPush",
+      "changes.commit.fixHookPrompt": "prompts.where.fixCommitHook",
+      "text.polishPrompt": "prompts.where.polish",
       "pr.askOnePrompt": "prompts.where.askOne",
       "pr.askAllPrompt": "prompts.where.askAll",
       "pr.fixOnePrompt": "prompts.where.fixOne",
@@ -7636,6 +8194,7 @@ export default Plugin.define({
       "pr.fixConflictsPrompt": "prompts.where.fixConflicts",
       "pr.mergeBasePrompt": "prompts.where.mergeBase",
       "git.fixPullPrompt": "prompts.where.fixPull",
+      "git.fixMergePrompt": "prompts.where.fixMerge",
     } as const satisfies Record<PromptKey, string>
 
     // Starts from the user's version or the default; saving the default text (or nothing) goes back to the default.
@@ -7684,7 +8243,13 @@ export default Plugin.define({
               {spec?.vars.length
                 ? ctx.t("prompts.vars", { vars: spec.vars.map((name) => `{{${name}}}`).join(", ") })
                 : ctx.t("prompts.noVars")}{" "}
-              {ctx.t(key === "changes.commitDraftPrompt" ? "prompts.commitContext" : "prompts.context")}
+              {ctx.t(
+                key === "text.polishPrompt"
+                  ? "polish.context"
+                  : key === "changes.commitDraftPrompt"
+                    ? "prompts.commitContext"
+                    : "prompts.context",
+              )}
             </p>
           </div>
         </ui.Dialog>
@@ -7858,6 +8423,293 @@ export default Plugin.define({
       )
     }
 
+    const gitCheckAge = (time: number) => ctx.t("settings.gitWatcherLastChecked", { time: formatElapsed(now() - time) })
+    const lastGitCheck = createMemo(() =>
+      Math.max(0, ...Object.values(gitChecks).map((check) => check?.checkedAt ?? 0)),
+    )
+    const gitWatcherSummary = () => {
+      const count = gitDirectories().length
+      if (count === 0) return ctx.t("settings.gitWatcherEmpty")
+      const active = gitActivity().size
+      const folders = ctx.t("settings.gitWatcherSummary", { active, idle: count - active })
+      const checked = lastGitCheck()
+      return checked ? ctx.t("settings.gitWatcherSummaryChecked", { folders, time: gitCheckAge(checked) }) : folders
+    }
+    const watcherScope = (scope: string) => {
+      if (["local", "global", "worktree", "system", "command"].includes(scope))
+        return ctx.t(`settings.gitWatcher.scope.${scope}`)
+      return ctx.t("settings.gitWatcherScope", { scope })
+    }
+    const WatcherState = (props: { watcher: GitWatcher }) => {
+      const off = () => props.watcher.config === "off" && props.watcher.daemon === "stopped"
+      const tone = () =>
+        props.watcher.daemon === "running" ? "good" : props.watcher.config === "configured" ? "attention" : "muted"
+      const detail = () =>
+        [
+          off() ? undefined : ctx.t(`settings.gitWatcher.config.${props.watcher.config}`),
+          props.watcher.scope ? watcherScope(props.watcher.scope) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      return (
+        <>
+          <span class="wts-git-badge" data-tone={tone()}>
+            {off()
+              ? ctx.t("settings.gitWatcher.config.off")
+              : ctx.t(`settings.gitWatcher.daemon.${props.watcher.daemon}`)}
+          </span>
+          <Show when={detail()}>{(text) => <span class="wts-git-detail">{text()}</span>}</Show>
+        </>
+      )
+    }
+    const showGitWatcherSetup = () =>
+      ctx.dialogs.open(() => {
+        const [info, setInfo] = createSignal<GitInfo>()
+        const [refreshInfo, setRefreshInfo] = createSignal(0)
+        const [refreshing, setRefreshing] = createSignal(false)
+        const [query, setQuery] = createSignal("")
+        const activity = createMemo(() => {
+          now()
+          return gitActivity()
+        })
+        const activityOf = (directory: string) => activity().get(directory) ?? "idle"
+        const folderSummary = () => {
+          const active = activity().size
+          return ctx.t("settings.gitWatcherSummary", { active, idle: gitDirectories().length - active })
+        }
+        const folders = createMemo(() => {
+          const needle = query().trim().toLowerCase()
+          const priority = (directory: string) => GIT_FOLDER_PRIORITY[activityOf(directory)]
+          return gitDirectories()
+            .filter((directory) => directory.toLowerCase().includes(needle))
+            .sort((a, b) => priority(b) - priority(a))
+        })
+        createEffect(
+          on([() => server()?.client, refreshInfo], ([client]) => {
+            if (!client) {
+              setInfo({})
+              return
+            }
+            const request = new AbortController()
+            onCleanup(() => request.abort())
+            void client
+              .rpc(Loom)
+              .gitInfo({}, { signal: request.signal })
+              .then(
+                (result) => !request.signal.aborted && setInfo(result as GitInfo),
+                () => !request.signal.aborted && setInfo({}),
+              )
+          }),
+        )
+        const unavailable = () => ctx.t("settings.gitWatcherUnavailable")
+        const missingInfo = () => (info() ? unavailable() : ctx.t("settings.gitWatcherChecking"))
+        const refresh = async () => {
+          const ref = server()
+          if (!ref || refreshing()) return
+          setRefreshInfo((value) => value + 1)
+          const directories = gitDirectories()
+          if (directories.length === 0) return
+          setRefreshing(true)
+          try {
+            const succeeded = await readGitBatches(ref, directories, {
+              fresh: true,
+              urgent: true,
+              refreshWatcher: true,
+            })
+            if (!succeeded) ctx.toast.show({ variant: "error", title: ctx.t("settings.gitWatcherRefreshFailed") })
+          } finally {
+            setRefreshing(false)
+          }
+        }
+        const copy = async (command: string) => {
+          try {
+            await ctx.system.copy(command)
+            ctx.toast.show({ title: ctx.t("changes.copied") })
+          } catch {
+            ctx.toast.show({ variant: "error", title: ctx.t("settings.gitWatcherCopyFailed") })
+          }
+        }
+        const duration = (check: GitCheck) => ctx.t("settings.gitWatcherDuration", { duration: check.durationMs })
+        const support = () => info()?.watcherSupported
+        return (
+          <ui.Dialog
+            size="large"
+            title={ctx.t("settings.gitWatcher")}
+            description={ctx.t("settings.gitWatcherDescription")}
+          >
+            <div class="wts-git-watcher">
+              <div class="wts-git-diagnostics">
+                <div class="wts-git-runtime">
+                  <span class="wts-git-runtime-icon" aria-hidden="true">
+                    <ui.Icon name="branch" size="small" />
+                  </span>
+                  <dl>
+                    <div>
+                      <dt>{ctx.t("settings.gitWatcherGit")}</dt>
+                      <dd>
+                        <strong>
+                          <Show when={info()?.version} fallback={missingInfo()}>
+                            {(version) => ctx.t("settings.gitWatcherVersion", { version: version() })}
+                          </Show>
+                        </strong>
+                        <Show when={info()?.executable}>
+                          {(executable) => <code class="wts-git-detail">{executable()}</code>}
+                        </Show>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{ctx.t("settings.gitWatcherSupport")}</dt>
+                      <dd>
+                        <span class="wts-git-badge" data-tone={support() ? "good" : "muted"}>
+                          {support() === undefined
+                            ? missingInfo()
+                            : ctx.t(support() ? "settings.gitWatcherSupported" : "settings.gitWatcherUnsupported")}
+                        </span>
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+              <section class="wts-git-folders">
+                <div class="wts-git-toolbar">
+                  <div>
+                    <h3>{ctx.t("settings.gitWatcherFolders")}</h3>
+                    <span class="wts-git-detail">{folderSummary()}</span>
+                  </div>
+                  <div class="wts-git-actions">
+                    <Show when={gitDirectories().length > 1}>
+                      <ui.TextInput
+                        type="search"
+                        label={ctx.t("settings.gitWatcherFilter")}
+                        placeholder={ctx.t("settings.gitWatcherFilter")}
+                        value={query()}
+                        onInput={setQuery}
+                      />
+                    </Show>
+                    <ui.Button size="small" variant="neutral" disabled={refreshing() || !server()} onClick={refresh}>
+                      <span aria-live="polite">
+                        {ctx.t(refreshing() ? "settings.gitWatcherRefreshing" : "settings.gitWatcherRefresh")}
+                      </span>
+                    </ui.Button>
+                  </div>
+                </div>
+                <Show
+                  when={folders().length > 0}
+                  fallback={
+                    <p class="wts-git-empty" role="status">
+                      {ctx.t(gitDirectories().length ? "settings.gitWatcherNoMatch" : "settings.gitWatcherEmpty")}
+                    </p>
+                  }
+                >
+                  <div class="wts-git-checks">
+                    <table aria-label={ctx.t("settings.gitWatcher")}>
+                      <thead>
+                        <tr>
+                          <th scope="col">{ctx.t("settings.gitWatcherFolder")}</th>
+                          <th scope="col">{ctx.t("settings.gitWatcherInterval")}</th>
+                          <th scope="col">{ctx.t("settings.gitWatcherLastCheck")}</th>
+                          <th scope="col">{ctx.t("settings.gitWatcherColumn")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={folders()}>
+                          {(directory) => (
+                            <tr data-current={activityOf(directory) === "current"}>
+                              <th scope="row" title={directory}>
+                                {basename(directory)}
+                              </th>
+                              <td>
+                                <strong>
+                                  {ctx.t("settings.gitWatcherSeconds", {
+                                    seconds: gitRefreshInterval(directory, activityOf(directory)) / 1000,
+                                  })}
+                                </strong>
+                                <span class="wts-git-detail">
+                                  {gitCheckFailed(directory) && activityOf(directory) !== "idle"
+                                    ? ctx.t("settings.gitWatcherRetry", {
+                                        activity: ctx.t(`settings.gitWatcher.activity.${activityOf(directory)}`),
+                                      })
+                                    : ctx.t(`settings.gitWatcher.activity.${activityOf(directory)}`)}
+                                </span>
+                              </td>
+                              <td>
+                                <Show
+                                  when={gitChecks[directory]}
+                                  fallback={
+                                    <span class="wts-git-detail">{ctx.t("settings.gitWatcherNotChecked")}</span>
+                                  }
+                                >
+                                  {(check) => (
+                                    <>
+                                      <Show
+                                        when={gitCheckFailed(directory)}
+                                        fallback={<strong>{duration(check())}</strong>}
+                                      >
+                                        <span class="wts-git-badge" data-tone="attention">
+                                          {ctx.t("settings.gitWatcherCheckFailed")}
+                                        </span>
+                                      </Show>
+                                      <span class="wts-git-detail">
+                                        {gitCheckFailed(directory) ? `${duration(check())} · ` : ""}
+                                        {gitCheckAge(check().checkedAt)}
+                                      </span>
+                                    </>
+                                  )}
+                                </Show>
+                              </td>
+                              <td>
+                                <Show
+                                  when={gitChecks[directory]?.watcher}
+                                  fallback={
+                                    <Show when={gitChecks[directory]} fallback={<span class="wts-git-detail">—</span>}>
+                                      <span class="wts-git-badge">{unavailable()}</span>
+                                    </Show>
+                                  }
+                                >
+                                  {(watcher) => <WatcherState watcher={watcher()} />}
+                                </Show>
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </Show>
+                <details class="wts-git-policy">
+                  <summary>{ctx.t("settings.gitWatcherPolicy")}</summary>
+                  <p>{ctx.t("settings.gitWatcherPolling")}</p>
+                </details>
+              </section>
+              <details class="wts-git-setup">
+                <summary>{ctx.t("settings.gitWatcherOptional")}</summary>
+                <section>
+                  <h4>{ctx.t("settings.gitWatcherSetupTitle")}</h4>
+                  <p>{ctx.t("settings.gitWatcherCommands")}</p>
+                  <div class="wts-git-command">
+                    <pre class="wts-git-log">{GIT_WATCHER_SETUP}</pre>
+                    <ui.Button size="small" variant="ghost" onClick={() => void copy(GIT_WATCHER_SETUP)}>
+                      {ctx.t("settings.gitWatcherCopy")}
+                    </ui.Button>
+                  </div>
+                  <p>{ctx.t("settings.gitWatcherStart", { command: "git status" })}</p>
+                </section>
+                <section>
+                  <h4>{ctx.t("settings.gitWatcherCacheTitle")}</h4>
+                  <p>{ctx.t("settings.gitWatcherCache")}</p>
+                  <div class="wts-git-command">
+                    <pre class="wts-git-log">{GIT_UNTRACKED_CACHE_SETUP}</pre>
+                    <ui.Button size="small" variant="ghost" onClick={() => void copy(GIT_UNTRACKED_CACHE_SETUP)}>
+                      {ctx.t("settings.gitWatcherCopyCache")}
+                    </ui.Button>
+                  </div>
+                </section>
+              </details>
+            </div>
+          </ui.Dialog>
+        )
+      })
+
     ctx.add(SettingsPage, {
       id: "settings",
       title: ctx.t("settings.title"),
@@ -7894,6 +8746,12 @@ export default Plugin.define({
           keywords: "git fetch background remote pull incoming ssh loom",
         },
         {
+          id: "git-file-watcher",
+          title: ctx.t("settings.gitWatcher"),
+          description: ctx.t("settings.gitWatcherDescription"),
+          keywords: "git fsmonitor file watcher status refresh interval untracked cache",
+        },
+        {
           id: "agent-prs",
           title: ctx.t("settings.agentPrs"),
           description: ctx.t("settings.agentPrsDescription"),
@@ -7918,6 +8776,12 @@ export default Plugin.define({
           keywords: "linear teams sprint cycle hide show filter tickets loom",
         },
         {
+          id: "polish-button",
+          title: ctx.t("settings.polish"),
+          description: ctx.t("settings.polishDescription"),
+          keywords: "polish writing grammar wand undo",
+        },
+        {
           id: "marquee",
           title: ctx.t("settings.marquee"),
           description: ctx.t("settings.marqueeDescription"),
@@ -7939,7 +8803,7 @@ export default Plugin.define({
           id: "git-line",
           title: ctx.t("settings.gitLine"),
           description: ctx.t("settings.gitLineDescription"),
-          keywords: "git counts pull push changes ahead behind folder loom",
+          keywords: "git counts pull push changes ahead behind base dot folder loom",
         },
         {
           id: "activity-strip",
@@ -7977,7 +8841,7 @@ export default Plugin.define({
                 id: "open-in",
                 title: ctx.t("settings.openIn"),
                 description: ctx.t("settings.openInDescription"),
-                keywords: "open in cursor vscode zed sublime editor terminal finder explorer folder loom",
+                keywords: "open in cursor vscode webstorm zed sublime editor terminal finder explorer folder loom",
               },
             ]
           : []),
@@ -8025,6 +8889,18 @@ export default Plugin.define({
                 hideLabel
                 checked={stores.left.value.mode !== "off"}
                 onChange={(on) => stores.left.set({ mode: on ? "replace" : "off" })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="polish-button"
+              title={ctx.t("settings.polish")}
+              description={ctx.t("settings.polishDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("settings.polish")}
+                hideLabel
+                checked={stores.polishButton.value.enabled}
+                onChange={(enabled) => stores.polishButton.set({ enabled })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
@@ -8159,6 +9035,14 @@ export default Plugin.define({
                 <ui.Select
                   label={ctx.t("settings.openIn")}
                   options={[
+                    {
+                      value: "auto",
+                      label: installedApps()
+                        ? ctx.t("settings.openIn.autoResolved", {
+                            app: automaticOpenApp()?.label ?? ctx.t("settings.openIn.none"),
+                          })
+                        : ctx.t("settings.openIn.auto"),
+                    },
                     { value: "none", label: ctx.t("settings.openIn.none") },
                     ...availableOpenApps().map((app) => ({ value: app.id, label: app.label })),
                   ]}
@@ -8267,6 +9151,15 @@ export default Plugin.define({
             </ui.SettingsRow>
           </ui.SettingsSection>
           <ui.SettingsSection title={ctx.t("settings.git")}>
+            <ui.SettingsRow
+              id="git-file-watcher"
+              title={ctx.t("settings.gitWatcher")}
+              description={gitWatcherSummary()}
+            >
+              <ui.Button size="small" variant="ghost" onClick={showGitWatcherSetup}>
+                {ctx.t("settings.gitWatcherSetup")}
+              </ui.Button>
+            </ui.SettingsRow>
             <ui.SettingsRow
               id="background-fetch"
               title={ctx.t("settings.fetch")}

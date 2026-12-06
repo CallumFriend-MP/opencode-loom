@@ -1,5 +1,8 @@
 import { Rpc } from "@opencode/plugin/rpc"
 
+export const GIT_STATE_BATCH_SIZE = 100
+export const GIT_STATUS_PRIORITY = { idle: 0, active: 1, refresh: 2, current: 3 } as const
+
 export type GitState = {
   directory: string
   /** The checked-out branch; absent when HEAD is detached. */
@@ -8,12 +11,33 @@ export type GitState = {
   head?: string
   /** Commits on the upstream branch that are not local; absent without an upstream. */
   behind?: number
+  base?: string
+  baseBehind?: number
   /** Local commits that are not on the upstream branch; absent without an upstream. */
   ahead?: number
   /** Changed, added, deleted and untracked files in the working copy. */
   changes: number
-  /** git's file watcher (core.fsmonitor) is on, so status is cheap enough to check often. */
+  /** Git's built-in watcher is configured. */
   watched: boolean
+}
+
+export type GitWatcher = {
+  config: "configured" | "off" | "hook" | "unavailable"
+  daemon: "running" | "stopped" | "unsupported" | "incompatible" | "unavailable"
+  scope?: string
+}
+
+export type GitCheck = {
+  directory: string
+  durationMs: number
+  checkedAt: number
+  watcher?: GitWatcher
+}
+
+export type GitInfo = {
+  version?: string
+  executable?: string
+  watcherSupported?: boolean
 }
 
 export type GitBranch = {
@@ -23,7 +47,7 @@ export type GitBranch = {
   worktree?: string
 }
 
-export type GitResult = { ok: boolean; output: string }
+export type GitResult = { ok: boolean; output: string; stashBackup?: string }
 export type CommitResult = { ok: boolean; committed: boolean; pushed: boolean; output: string }
 export type DraftCommitResult = { ok: boolean; message: string; output: string }
 
@@ -572,37 +596,90 @@ const AGENT_PR = {
   additionalProperties: false,
 } as const
 
+const gitState = {
+  type: "object",
+  properties: {
+    directory,
+    branch: { type: "string" },
+    head: { type: "string" },
+    behind: { type: "number" },
+    base: { type: "string" },
+    baseBehind: { type: "number" },
+    ahead: { type: "number" },
+    changes: { type: "number" },
+    watched: { type: "boolean" },
+  },
+  required: ["directory", "changes", "watched"],
+  additionalProperties: false,
+} as const
+
+const gitCheck = {
+  type: "object",
+  properties: {
+    directory,
+    durationMs: { type: "number" },
+    checkedAt: { type: "number" },
+    watcher: {
+      type: "object",
+      properties: {
+        config: { type: "string", enum: ["configured", "off", "hook", "unavailable"] },
+        daemon: { type: "string", enum: ["running", "stopped", "unsupported", "incompatible", "unavailable"] },
+        scope: { type: "string" },
+      },
+      required: ["config", "daemon"],
+      additionalProperties: false,
+    },
+  },
+  required: ["directory", "durationMs", "checkedAt"],
+  additionalProperties: false,
+} as const
+
 // Kept from the plugin's first name: the app keys saved settings and panel tabs by the plugin id, which must match.
 export const Loom = Rpc.define({
   id: "opencode-worktree-sidebar",
   methods: {
+    gitInfo: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          version: { type: "string" },
+          executable: { type: "string" },
+          watcherSupported: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+    },
     gitState: {
       input: {
         type: "object",
-        properties: { directories: { type: "array", items: { type: "string" } } },
+        properties: {
+          directories: { type: "array", items: directory },
+          priorities: {
+            type: "object",
+            additionalProperties: { type: "integer", enum: Object.values(GIT_STATUS_PRIORITY) },
+          },
+          requestID: { type: "string" },
+          fresh: { type: "boolean" },
+          refreshWatcher: { type: "boolean" },
+          bases: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { directory, branch: directory, base: directory },
+              required: ["directory", "branch", "base"],
+              additionalProperties: false,
+            },
+          },
+        },
         required: ["directories"],
         additionalProperties: false,
       },
       output: {
         type: "object",
         properties: {
-          states: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                directory: { type: "string" },
-                branch: { type: "string" },
-                head: { type: "string" },
-                behind: { type: "number" },
-                ahead: { type: "number" },
-                changes: { type: "number" },
-                watched: { type: "boolean" },
-              },
-              required: ["directory", "changes", "watched"],
-              additionalProperties: false,
-            },
-          },
+          states: { type: "array", items: gitState },
+          checks: { type: "array", items: gitCheck },
         },
         required: ["states"],
         additionalProperties: false,
@@ -779,6 +856,19 @@ export const Loom = Rpc.define({
         required: ["ok", "committed", "pushed", "output"],
         additionalProperties: false,
       },
+    },
+    polishText: {
+      input: {
+        type: "object",
+        properties: {
+          text: { type: "string", minLength: 1 },
+          kind: { type: "string", enum: ["commit", "comment"] },
+          instructions: { type: "string" },
+        },
+        required: ["text", "kind", "instructions"],
+        additionalProperties: false,
+      },
+      output: { type: "string" },
     },
     gitDraftCommit: {
       input: {
@@ -1270,6 +1360,15 @@ export const Loom = Rpc.define({
       },
       output: result,
     },
+    gitMergeBase: {
+      input: {
+        type: "object",
+        properties: { directory, runID, branch: directory, base: directory, stash: { type: "boolean" } },
+        required: ["directory", "runID", "branch", "base", "stash"],
+        additionalProperties: false,
+      },
+      output: { ...result, properties: { ...result.properties, stashBackup: { type: "string" } } },
+    },
     gitPull: {
       input: {
         type: "object",
@@ -1402,6 +1501,14 @@ export const Loom = Rpc.define({
     },
   },
   events: {
+    gitStateChecked: {
+      schema: {
+        type: "object",
+        properties: { requestID: { type: "string" }, directory, state: gitState, check: gitCheck },
+        required: ["requestID", "directory"],
+        additionalProperties: false,
+      },
+    },
     // Sent after a stage, unstage, revert, commit, pull, push or branch switch, so every window showing that folder
     // refreshes.
     changed: {

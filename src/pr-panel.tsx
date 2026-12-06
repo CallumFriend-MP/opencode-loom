@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, 
 import { createStore, reconcile } from "solid-js/store"
 import type { RpcClient } from "@opencode/client"
 import type { Context, IconName } from "@opencode/plugin/gui"
+import type { PolishField } from "./polish"
 import { highlightLines, languageOf } from "./highlight"
 import { isMacPlatform, KeyHint, submitKeys } from "./key-hint"
 import type { PromptKey, PromptVars } from "./prompts"
@@ -309,6 +310,7 @@ export type PrTarget = { repo: string; number: number }
 export function createPrPanel(
   ctx: Context,
   deps: {
+    PolishField: PolishField
     rpc: () => Rpc | undefined
     /** Whether the session shows its side panels expanded, restored when this panel is shown again. */
     expanded?: {
@@ -397,8 +399,10 @@ export function createPrPanel(
     const [busyThreads, setBusyThreads] = createStore<Record<string, boolean>>({})
     const [replyingId, setReplyingId] = createSignal<string>()
     const [replyBody, setReplyBody] = createSignal("")
+    const [polishingReply, setPolishingReply] = createSignal(false)
     const [composingConvo, setComposingConvo] = createSignal(false)
     const [convoBody, setConvoBody] = createSignal("")
+    const [polishingConvo, setPolishingConvo] = createSignal(false)
     const [postingConvo, setPostingConvo] = createSignal(false)
     const [markingReady, setMarkingReady] = createSignal(false)
     const [updatingBranch, setUpdatingBranch] = createSignal(false)
@@ -872,6 +876,8 @@ export function createPrPanel(
     // Attaching only fills the message box, so it doesn't need the session to accept a message right now.
     const canAttach = () => !!composer()?.quotable()
 
+    // The composer queues prompts while the agent is busy, so a double-click would ask the agent to do the work twice.
+    let lastSent: { key: string; at: number } | undefined
     const sendQuote = (
       currentPr: Details,
       text: string,
@@ -881,6 +887,10 @@ export function createPrPanel(
     ) => {
       const box = composer()
       if (!box) return
+      const key = `${currentPr.repo}#${currentPr.number}\n${comment}\n${text}`
+      const now = Date.now()
+      if (lastSent && lastSent.key === key && now - lastSent.at < 1500) return
+      lastSent = { key, at: now }
       // Exit full-width Expand so the chat pane is visible when the agent replies.
       collapse()
       const commentID = `${ctx.id}:pr-${currentPr.number}-${Date.now()}`
@@ -1048,7 +1058,7 @@ export function createPrPanel(
     const submitReply = async (currentPr: Details, thread: ReviewThread, resolveAfter = false) => {
       const rpc = deps.rpc()
       const body = replyBody().trim()
-      if (!rpc || !body || !thread.replyTo || busyThreads[thread.id]) return
+      if (!rpc || !body || !thread.replyTo || busyThreads[thread.id] || polishingReply()) return
       setBusyThreads(thread.id, true)
       setReplySending(resolveAfter ? "resolve" : "post")
       try {
@@ -1068,8 +1078,11 @@ export function createPrPanel(
             ctx.toast.show({ variant: "error", title: ctx.t("pr.actionFailed"), description: resolved.output })
           }
         }
-        setReplyingId(undefined)
-        setReplyBody("")
+        // The reply box may have moved to another thread while this one was posting; that draft stays.
+        if (replyingId() === thread.id) {
+          setReplyingId(undefined)
+          setReplyBody("")
+        }
         await load({ absorbThread: thread.id })
       } catch (cause) {
         ctx.toast.show({ variant: "error", title: ctx.t("pr.actionFailed"), description: String(cause) })
@@ -1082,7 +1095,7 @@ export function createPrPanel(
     const submitPrComment = async (currentPr: Details) => {
       const rpc = deps.rpc()
       const body = convoBody().trim()
-      if (!rpc || !body || postingConvo()) return
+      if (!rpc || !body || postingConvo() || polishingConvo()) return
       setPostingConvo(true)
       try {
         const result = (await rpc.githubCommentPullRequest({
@@ -1344,11 +1357,12 @@ export function createPrPanel(
 
     // GitHub needs a summary to request changes, so this asks for one before submitting.
     const requestChangesOn = (currentPr: Details) => {
+      const [polishing, setPolishing] = createSignal(false)
       const [text, setText] = createSignal("")
       ctx.dialogs.open((handle) => {
         const submit = async () => {
           const rpc = deps.rpc()
-          if (!rpc || !text().trim() || requestingChanges()) return
+          if (!rpc || !text().trim() || requestingChanges() || polishing()) return
           setRequestingChanges(true)
           try {
             const result = (await rpc.githubRequestChanges({
@@ -1382,7 +1396,7 @@ export function createPrPanel(
                 </ui.Button>
                 <ui.Button
                   variant="submit"
-                  disabled={!text().trim() || requestingChanges()}
+                  disabled={!text().trim() || requestingChanges() || polishing()}
                   onClick={() => void submit()}
                 >
                   {ctx.t(requestingChanges() ? "pr.requestingChanges" : "pr.requestChanges")}
@@ -1393,21 +1407,28 @@ export function createPrPanel(
           >
             <div class="wpr-review-editor">
               <p class="wpr-review-note">{ctx.t("pr.requestChangesDescription")}</p>
-              <textarea
-                class="wpr-review-input"
-                rows={5}
-                autofocus
-                aria-label={ctx.t("pr.requestChanges")}
-                placeholder={ctx.t("pr.requestChangesPlaceholder")}
+              <deps.PolishField
+                target={`${currentPr.repo}#${currentPr.number}`}
                 value={text()}
-                onInput={(event) => setText(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                    event.preventDefault()
-                    void submit()
-                  }
-                }}
-              />
+                disabled={requestingChanges()}
+                onBusyChange={setPolishing}
+              >
+                <textarea
+                  class="wpr-review-input"
+                  rows={5}
+                  autofocus
+                  aria-label={ctx.t("pr.requestChanges")}
+                  placeholder={ctx.t("pr.requestChangesPlaceholder")}
+                  value={text()}
+                  onInput={(event) => setText(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                      event.preventDefault()
+                      void submit()
+                    }
+                  }}
+                />
+              </deps.PolishField>
             </div>
           </ui.Dialog>
         )
@@ -2559,6 +2580,7 @@ export function createPrPanel(
                             size="small"
                             variant="ghost"
                             icon="plus"
+                            disabled={postingConvo()}
                             onClick={() => {
                               setComposingConvo((open) => !open)
                               setConvoBody("")
@@ -2570,23 +2592,30 @@ export function createPrPanel(
                       </div>
                       <Show when={composingConvo()}>
                         <div class="wpr-reply-box wpr-convo-compose">
-                          <textarea
-                            ref={(el) => queueMicrotask(() => el.focus())}
-                            class="wpr-reply-input"
-                            placeholder={ctx.t("pr.commentPlaceholder")}
+                          <deps.PolishField
+                            target={`${currentPr().repo}#${currentPr().number}`}
                             value={convoBody()}
+                            onBusyChange={setPolishingConvo}
                             disabled={postingConvo()}
-                            onInput={(event) => setConvoBody(event.currentTarget.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Escape") {
-                                event.preventDefault()
-                                setComposingConvo(false)
-                              } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                                event.preventDefault()
-                                void submitPrComment(currentPr())
-                              }
-                            }}
-                          />
+                          >
+                            <textarea
+                              ref={(el) => queueMicrotask(() => el.focus())}
+                              class="wpr-reply-input"
+                              placeholder={ctx.t("pr.commentPlaceholder")}
+                              value={convoBody()}
+                              disabled={postingConvo()}
+                              onInput={(event) => setConvoBody(event.currentTarget.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  event.preventDefault()
+                                  setComposingConvo(false)
+                                } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                                  event.preventDefault()
+                                  void submitPrComment(currentPr())
+                                }
+                              }}
+                            />
+                          </deps.PolishField>
                           <div class="wpr-reply-foot">
                             <span class="wpr-spacer" />
                             <button
@@ -2600,7 +2629,7 @@ export function createPrPanel(
                             <button
                               type="button"
                               class="wpr-reply-btn wpr-reply-primary"
-                              disabled={postingConvo() || !convoBody().trim()}
+                              disabled={postingConvo() || polishingConvo() || !convoBody().trim()}
                               aria-busy={postingConvo()}
                               onClick={() => void submitPrComment(currentPr())}
                             >
@@ -2870,23 +2899,30 @@ export function createPrPanel(
 
                                 <Show when={replyingId() === thread.id}>
                                   <div class="wpr-reply-box">
-                                    <textarea
-                                      ref={(el) => queueMicrotask(() => el.focus())}
-                                      class="wpr-reply-input"
-                                      placeholder={ctx.t("pr.replyPlaceholder")}
+                                    <deps.PolishField
+                                      target={thread.id}
                                       value={replyBody()}
                                       disabled={busy()}
-                                      onInput={(event) => setReplyBody(event.currentTarget.value)}
-                                      onKeyDown={(event) => {
-                                        if (event.key === "Escape") {
-                                          event.preventDefault()
-                                          setReplyingId(undefined)
-                                        } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                                          event.preventDefault()
-                                          void submitReply(currentPr(), thread, false)
-                                        }
-                                      }}
-                                    />
+                                      onBusyChange={setPolishingReply}
+                                    >
+                                      <textarea
+                                        ref={(el) => queueMicrotask(() => el.focus())}
+                                        class="wpr-reply-input"
+                                        placeholder={ctx.t("pr.replyPlaceholder")}
+                                        value={replyBody()}
+                                        disabled={busy()}
+                                        onInput={(event) => setReplyBody(event.currentTarget.value)}
+                                        onKeyDown={(event) => {
+                                          if (event.key === "Escape") {
+                                            event.preventDefault()
+                                            setReplyingId(undefined)
+                                          } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                                            event.preventDefault()
+                                            void submitReply(currentPr(), thread, false)
+                                          }
+                                        }}
+                                      />
+                                    </deps.PolishField>
                                     <div class="wpr-reply-foot">
                                       <span class="wpr-spacer" />
                                       <button
@@ -2901,7 +2937,7 @@ export function createPrPanel(
                                         <button
                                           type="button"
                                           class="wpr-reply-btn"
-                                          disabled={busy() || !replyBody().trim()}
+                                          disabled={busy() || polishingReply() || !replyBody().trim()}
                                           aria-busy={replySending() === "resolve" && busy()}
                                           onClick={() => void submitReply(currentPr(), thread, true)}
                                         >
@@ -2911,7 +2947,7 @@ export function createPrPanel(
                                       <button
                                         type="button"
                                         class="wpr-reply-btn wpr-reply-primary"
-                                        disabled={busy() || !replyBody().trim()}
+                                        disabled={busy() || polishingReply() || !replyBody().trim()}
                                         aria-busy={replySending() === "post" && busy()}
                                         onClick={() => void submitReply(currentPr(), thread, false)}
                                       >
