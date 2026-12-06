@@ -103,6 +103,15 @@ const IMAGE_BODY_HEIGHT = 286
 const IMAGE_CACHE_CHARS = 64 * 1024 * 1024
 // Images no bigger than this on either side scale up to fit their frame.
 const SMALL_IMAGE_PX = 64
+// Arrow keys pan a zoomed image this far; with Shift, further.
+const PAN_STEP_PX = 40
+const PAN_STEP_LARGE_PX = 200
+const PAN_KEYS: Record<string, readonly [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+}
 type ImageSideKey = "old" | "new"
 const IMAGE_SIDES: readonly ImageSideKey[] = ["old", "new"]
 const IMAGE_MODES = [
@@ -187,6 +196,11 @@ const formatBytes = (bytes: number) => {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
 const commitDrafts = new Map<string, string>()
+// Where each session's diff column was scrolled, as the file at the top and how far into it, so the spot survives
+// sections being re-estimated or files above it changing. `top` is the fallback once that file is gone.
+type ScrollSpot = { path?: string; offset: number; top: number }
+const scrollSpots = new Map<string, ScrollSpot>()
+const SCROLL_SPOTS_KEPT = 100
 
 const putLru = <V,>(map: Map<string, V>, key: string, value: V, max: number) => {
   if (map.has(key)) map.delete(key)
@@ -1278,7 +1292,6 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       gapStates.clear()
       setForcedFiles(reconcile({}))
       setSvgPreviews(reconcile({}))
-      savedScrollTop = 0
       // A refresh still running for the previous folder would only delay this one; its result is discarded anyway.
       void startLoad()
       void loadCommits()
@@ -1436,7 +1449,35 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     const [scroller, setScroller] = createSignal<HTMLElement>()
     const [scrollViewport, setScrollViewport] = createSignal({ top: 0, height: 0 })
     const [scrollHeight, setScrollHeight] = createSignal(0)
-    let savedScrollTop = 0
+    const spotKey = () => `${props.sessionID}\n${props.directory}`
+    // A spot waiting to be scrolled back to once the panel is shown and its files are listed. Nothing is saved
+    // meanwhile, so the empty or hidden column can't overwrite it.
+    let pendingSpot: ScrollSpot | undefined
+    const saveSpot = (top: number) => {
+      const { files, offsets } = untrack(sectionModel)
+      if (files.length === 0) return
+      const index = Math.min(files.length - 1, sectionAt(offsets, top))
+      const spot = { path: files[index].path, offset: top - offsets[index], top }
+      putLru(scrollSpots, untrack(spotKey), spot, SCROLL_SPOTS_KEPT)
+    }
+    const restoreSpot = () => {
+      const spot = pendingSpot
+      const root = untrack(scroller)
+      if (!spot || !root || root.clientHeight === 0) return
+      const { files, offsets } = untrack(sectionModel)
+      if (files.length === 0) return
+      pendingSpot = undefined
+      const index = spot.path === undefined ? -1 : files.findIndex((file) => file.path === spot.path)
+      const top = index === -1 ? spot.top : offsets[index] + spot.offset
+      if (Math.abs(root.scrollTop - top) >= 1) root.scrollTop = top
+    }
+    createEffect(
+      on(spotKey, (key) => {
+        pendingSpot = scrollSpots.get(key) ?? { offset: 0, top: 0 }
+        // Sessions in one folder share the listed files, so nothing else may change to trigger the restore.
+        queueMicrotask(restoreSpot)
+      }),
+    )
     // Share one rAF-coalesced scroll + resize listener across all virtualized diffs in the panel.
     createEffect(() => {
       const root = scroller()
@@ -1444,9 +1485,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       let raf = 0
       const sync = () => {
         const height = root.clientHeight
-        if (height === 0) return
+        // A hidden column reads as scrolled to the top, so it's scrolled back once shown again.
+        if (height === 0) {
+          pendingSpot ??= scrollSpots.get(untrack(spotKey))
+          return
+        }
+        restoreSpot()
         const top = root.scrollTop
-        savedScrollTop = top
+        if (!pendingSpot) saveSpot(top)
         setScrollViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
         setScrollHeight(root.scrollHeight)
       }
@@ -1552,7 +1598,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (!root) return
       queueMicrotask(() => {
         if (root.clientHeight === 0) return
-        if (savedScrollTop > 0 && root.scrollTop === 0) root.scrollTop = savedScrollTop
+        restoreSpot()
         const top = root.scrollTop
         const height = root.clientHeight
         setScrollViewport((prev) => (prev.top === top && prev.height === height ? prev : { top, height }))
@@ -1711,6 +1757,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (next === -1) return
       const target = model.offsets[next] + (top - previous.offsets[index])
       if (Math.abs(top - target) >= 1) root.scrollTop = target
+    })
+    // A session's files can arrive after it is shown; created after the anchoring above so the saved spot wins.
+    createEffect(() => {
+      void sectionModel()
+      if (pendingSpot) restoreSpot()
     })
     const windowFiles = createMemo(() => {
       const { start, end } = sectionWindow()
@@ -3694,7 +3745,11 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                 )}
                               </Show>
                               <Show when={mode() !== "turn" && isSvgPath(file.path)}>
-                                <span class="wcp-svg-toggle" onClick={(event) => event.stopPropagation()}>
+                                <span
+                                  class="wcp-svg-toggle"
+                                  data-on={svgPreviews[file.path] ? "" : undefined}
+                                  onClick={(event) => event.stopPropagation()}
+                                >
                                   <ui.Tooltip
                                     value={ctx.t(
                                       svgPreviews[file.path] ? "changes.showSvgDiff" : "changes.showSvgPreview",
@@ -4079,7 +4134,9 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
   }) {
     const sides = (): ImageSideKey[] => IMAGE_SIDES.filter((side) => props.image[side])
     const both = () => sides().length === 2
-    const mode = (): ImageMode => (both() ? props.mode : "side")
+    // Swipe and onion skin overlay two images, so they need both to be displayable.
+    const comparable = () => both() && IMAGE_SIDES.every((side) => !!src(side))
+    const mode = (): ImageMode => (comparable() ? props.mode : "side")
     const [swipe, setSwipe] = createSignal(50)
     const [opacity, setOpacity] = createSignal(50)
     const [zoomed, setZoomed] = createSignal(false)
@@ -4098,7 +4155,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       )
     }
     createEffect(on(mode, () => setZoomed(false), { defer: true }))
+    createEffect(on(zoomed, (value) => !value && requestAnimationFrame(measure), { defer: true }))
 
+    // An SVG with only a viewBox loads with no intrinsic size (0 × 0); it then gets the normal fit, with no dimensions.
+    const sized = (side: ImageSideKey) => {
+      const size = dims[side]
+      return size && size.w > 0 && size.h > 0 ? size : undefined
+    }
     const pathOf = (side: ImageSideKey) => (side === "old" ? props.oldPath : props.path)
     const src = (side: ImageSideKey) => {
       const data = props.image[side]?.data
@@ -4126,18 +4189,134 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
             : "changes.imageAdded",
       )
 
+    // Overlaid sides share one box sized to the larger of the two, so differently sized images line up at one scale.
+    const stackBox = (): JSX.CSSProperties | undefined => {
+      const before = sized("old")
+      const after = sized("new")
+      if (!before || !after) return undefined
+      const scale = Math.max(before.w, after.w, before.h, after.h) <= SMALL_IMAGE_PX ? 8 : 1
+      const w = Math.max(before.w, after.w) * scale
+      const h = Math.max(before.h, after.h) * scale
+      // Fit the box inside the frame (a size container) at the images' aspect ratio, so the divider never crosses margins.
+      return {
+        width: `min(${w}px, 100cqw, calc(100cqh * ${w / h}))`,
+        height: `min(${h}px, 100cqh, calc(100cqw * ${h / w}))`,
+      }
+    }
+
+    // Zoom is offered only when a side is shown smaller than its actual size; tiny images are already scaled up.
+    const [oversized, setOversized] = createSignal(false)
+    const measure = () => {
+      if (zoomed()) return
+      setOversized(
+        IMAGE_SIDES.some((side) => {
+          const img = layers[side]?.querySelector("img")
+          return (
+            !!img &&
+            !img.hasAttribute("data-small") &&
+            img.naturalWidth > 0 &&
+            (img.naturalWidth > img.clientWidth + 1 || img.naturalHeight > img.clientHeight + 1)
+          )
+        }),
+      )
+    }
+    const zoomable = () => mode() === "side" && (zoomed() || oversized())
+    let stage: HTMLDivElement | undefined
+    createEffect(() => {
+      if (!stage) return
+      const observer = new ResizeObserver(() => measure())
+      observer.observe(stage)
+      onCleanup(() => observer.disconnect())
+    })
+
+    // A zoomed image pans by dragging; a drag doesn't count as the click that zooms back out.
+    let pan: { side: ImageSideKey; x: number; y: number; left: number; top: number; moved: boolean } | undefined
+    let dragged = false
+    const [panning, setPanning] = createSignal(false)
+    const startPan = (side: ImageSideKey, event: PointerEvent) => {
+      // A pan released without a click (outside the window) mustn't leave its flag to swallow the next real click.
+      dragged = false
+      const layer = layers[side]
+      if (!zoomed() || event.button !== 0 || !layer) return
+      // A press on the layer's own scrollbar is the browser's to handle; panning too would scroll it both ways at once.
+      if (event.target === layer) {
+        const box = layer.getBoundingClientRect()
+        if (event.clientX - box.left >= layer.clientWidth || event.clientY - box.top >= layer.clientHeight) return
+      }
+      pan = { side, x: event.clientX, y: event.clientY, left: layer.scrollLeft, top: layer.scrollTop, moved: false }
+      ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    }
+    const movePan = (event: PointerEvent) => {
+      const layer = pan && layers[pan.side]
+      if (!pan || !layer) return
+      const dx = event.clientX - pan.x
+      const dy = event.clientY - pan.y
+      if (!pan.moved && Math.hypot(dx, dy) < 4) return
+      pan.moved = true
+      setPanning(true)
+      layer.scrollLeft = pan.left - dx
+      layer.scrollTop = pan.top - dy
+    }
+    const endPan = () => {
+      dragged = !!pan?.moved
+      pan = undefined
+      setPanning(false)
+    }
+    // Zooming in keeps the image point under the pointer in place; without a pointer, the image's center stays centered.
+    const toggleZoom = (side: ImageSideKey, point?: { x: number; y: number }) => {
+      if (!zoomable()) return
+      if (zoomed()) return setZoomed(false)
+      const layer = layers[side]
+      const img = layer?.querySelector("img")
+      if (!layer || !img) return setZoomed(true)
+      const fit = img.getBoundingClientRect()
+      const box = layer.getBoundingClientRect()
+      const at = point ?? { x: fit.left + fit.width / 2, y: fit.top + fit.height / 2 }
+      const fx = fit.width > 0 ? Math.min(1, Math.max(0, (at.x - fit.left) / fit.width)) : 0.5
+      const fy = fit.height > 0 ? Math.min(1, Math.max(0, (at.y - fit.top) / fit.height)) : 0.5
+      setZoomed(true)
+      layer.scrollLeft = img.offsetLeft + fx * img.offsetWidth - (at.x - box.left)
+      layer.scrollTop = img.offsetTop + fy * img.offsetHeight - (at.y - box.top)
+    }
+
+    // Swipe drags anywhere in the frame, margins included, while the divider's position is measured across the images'
+    // box. The range input stays for the keyboard only.
+    let swipeBox: HTMLDivElement | undefined
+    let swiping = false
+    const swipeTo = (event: PointerEvent) => {
+      const rect = swipeBox?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return
+      setSwipe(Math.min(100, Math.max(0, ((event.clientX - rect.left) / rect.width) * 100)))
+    }
+    const startSwipe = (event: PointerEvent) => {
+      if (event.button !== 0) return
+      swiping = true
+      ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+      swipeTo(event)
+    }
+    const moveSwipe = (event: PointerEvent) => swiping && swipeTo(event)
+    const endSwipe = () => (swiping = false)
+
     // Zoomed side-by-side panes scroll together, so the same region stays in view on both.
     const layers: Partial<Record<ImageSideKey, HTMLDivElement>> = {}
-    let syncing = false
+    // Where each pane was last moved to follow the other. A scroll event at exactly that spot is the echo of that move,
+    // so it's ignored; anything else is the person scrolling, however soon after.
+    const followed = new Map<HTMLElement, { left: number; top: number }>()
     const syncScroll = (from: ImageSideKey) => {
-      if (syncing || mode() !== "side" || !zoomed()) return
+      if (mode() !== "side" || !zoomed()) return
       const source = layers[from]
       const target = layers[from === "old" ? "new" : "old"]
       if (!source || !target) return
-      syncing = true
+      const echo = followed.get(source)
+      followed.delete(source)
+      if (echo && echo.left === source.scrollLeft && echo.top === source.scrollTop) return
+      const before = { left: target.scrollLeft, top: target.scrollTop }
       target.scrollLeft = source.scrollLeft
       target.scrollTop = source.scrollTop
-      requestAnimationFrame(() => (syncing = false))
+      // Read back: the browser clamps to the target's own scroll range, which differs when the images do. A pane that
+      // didn't move fires no scroll event, so there's no echo to expect.
+      const after = { left: target.scrollLeft, top: target.scrollTop }
+      if (after.left !== before.left || after.top !== before.top) followed.set(target, after)
     }
 
     const layer = (side: ImageSideKey, style?: () => JSX.CSSProperties) => (
@@ -4151,7 +4330,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           {(url) => {
             // Icons and other tiny images scale up to be readable; raster ones keep hard pixel edges.
             const small = () => {
-              const size = dims[side]
+              const size = sized(side)
               return !!size && Math.max(size.w, size.h) <= SMALL_IMAGE_PX
             }
             return (
@@ -4163,10 +4342,14 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 data-measuring={dims[side] ? undefined : ""}
                 data-small={small() ? "" : undefined}
                 data-pixelated={small() && !isSvgPath(pathOf(side)) ? "" : undefined}
-                style={dims[side] ? { "--wcp-nw": `${dims[side]!.w}px`, "--wcp-nh": `${dims[side]!.h}px` } : undefined}
-                onLoad={(event) =>
+                style={(() => {
+                  const size = sized(side)
+                  return size ? { "--wcp-nw": `${size.w}px`, "--wcp-nh": `${size.h}px` } : undefined
+                })()}
+                onLoad={(event) => {
                   setDims(side, { w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })
-                }
+                  requestAnimationFrame(measure)
+                }}
                 onError={() => setBroken(side, true)}
               />
             )
@@ -4177,7 +4360,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
 
     return (
       <div class="wcp-image-diff">
-        <div class="wcp-image-stage">
+        <div class="wcp-image-stage" ref={stage}>
           <Switch>
             <Match when={mode() === "side"}>
               <For each={sides()}>
@@ -4185,16 +4368,43 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                   <div
                     class="wcp-image-frame"
                     data-side={side}
+                    data-zoomable={zoomable() ? "" : undefined}
                     data-zoomed={zoomed() ? "" : undefined}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={zoomed()}
-                    title={ctx.t(zoomed() ? "changes.imageZoomOut" : "changes.imageZoomIn")}
-                    onClick={() => setZoomed((value) => !value)}
+                    data-panning={panning() ? "" : undefined}
+                    role={zoomable() ? "button" : undefined}
+                    tabIndex={zoomable() ? 0 : undefined}
+                    aria-pressed={zoomable() ? zoomed() : undefined}
+                    aria-label={
+                      zoomable() ? ctx.t(zoomed() ? "changes.imageZoomOut" : "changes.imageZoomIn") : undefined
+                    }
+                    onClick={(event) => {
+                      if (dragged) {
+                        dragged = false
+                        return
+                      }
+                      toggleZoom(side, { x: event.clientX, y: event.clientY })
+                    }}
+                    onPointerDown={(event) => startPan(side, event)}
+                    onPointerMove={movePan}
+                    onPointerUp={endPan}
+                    onPointerCancel={endPan}
                     onKeyDown={(event) => {
-                      if (event.key !== "Enter" && event.key !== " ") return
+                      if (event.key === "Escape" && zoomed()) {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setZoomed(false)
+                        return
+                      }
+                      const step = event.shiftKey ? PAN_STEP_LARGE_PX : PAN_STEP_PX
+                      const delta = zoomed() ? PAN_KEYS[event.key] : undefined
+                      if (delta) {
+                        event.preventDefault()
+                        layers[side]?.scrollBy({ left: delta[0] * step, top: delta[1] * step })
+                        return
+                      }
+                      if ((event.key !== "Enter" && event.key !== " ") || !zoomable()) return
                       event.preventDefault()
-                      setZoomed((value) => !value)
+                      toggleZoom(side)
                     }}
                   >
                     {layer(side)}
@@ -4203,26 +4413,38 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               </For>
             </Match>
             <Match when={mode() === "swipe"}>
-              <div class="wcp-image-frame" data-stacked="">
-                {layer("old", () => ({ "clip-path": `inset(0 ${100 - swipe()}% 0 0)` }))}
-                {layer("new", () => ({ "clip-path": `inset(0 0 0 ${swipe()}%)` }))}
-                <div class="wcp-swipe-handle" style={{ left: `${swipe()}%` }} aria-hidden="true" />
-                <input
-                  type="range"
-                  class="wcp-swipe-range"
-                  min="0"
-                  max="100"
-                  step="0.5"
-                  value={swipe()}
-                  aria-label={ctx.t("changes.imageSwipeLabel")}
-                  onInput={(event) => setSwipe(Number(event.currentTarget.value))}
-                />
+              <div
+                class="wcp-image-frame"
+                data-stacked=""
+                data-swipe=""
+                onPointerDown={startSwipe}
+                onPointerMove={moveSwipe}
+                onPointerUp={endSwipe}
+                onPointerCancel={endSwipe}
+              >
+                <div class="wcp-image-box" ref={swipeBox} style={stackBox()}>
+                  {layer("old", () => ({ "clip-path": `inset(0 ${100 - swipe()}% 0 0)` }))}
+                  {layer("new", () => ({ "clip-path": `inset(0 0 0 ${swipe()}%)` }))}
+                  <div class="wcp-swipe-handle" style={{ left: `${swipe()}%` }} aria-hidden="true" />
+                  <input
+                    type="range"
+                    class="wcp-swipe-range"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={swipe()}
+                    aria-label={ctx.t("changes.imageSwipeLabel")}
+                    onInput={(event) => setSwipe(Number(event.currentTarget.value))}
+                  />
+                </div>
               </div>
             </Match>
             <Match when={mode() === "onion"}>
               <div class="wcp-image-frame" data-stacked="">
-                {layer("old")}
-                {layer("new", () => ({ opacity: String(opacity() / 100) }))}
+                <div class="wcp-image-box" style={stackBox()}>
+                  {layer("old")}
+                  {layer("new", () => ({ opacity: String(opacity() / 100) }))}
+                </div>
               </div>
             </Match>
           </Switch>
@@ -4237,39 +4459,36 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                 <span class="wcp-image-label">{label(side)}</span>
                 <span class="wcp-image-meta">
                   {formatBytes(props.image[side]?.size ?? 0)}
-                  <Show when={dims[side]}>{(size) => ` · ${size().w} × ${size().h}`}</Show>
+                  <Show when={sized(side)}>{(size) => ` · ${size().w} × ${size().h}`}</Show>
                 </span>
-                <Show when={side === "new" && both()}>
-                  <span class="wcp-spacer" />
-                  <Show when={mode() === "onion"}>
-                    <input
-                      type="range"
-                      class="wcp-onion-range"
-                      min="0"
-                      max="100"
-                      value={opacity()}
-                      aria-label={ctx.t("changes.imageOpacity")}
-                      onInput={(event) => setOpacity(Number(event.currentTarget.value))}
-                    />
-                  </Show>
-                  <div class="wcp-image-modes" role="group" aria-label={ctx.t("changes.imageModes")}>
-                    <For each={IMAGE_MODES}>
-                      {(option) => (
-                        <button
-                          type="button"
-                          aria-pressed={mode() === option.mode}
-                          onClick={() => props.onMode(option.mode)}
-                        >
-                          {ctx.t(option.label)}
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                </Show>
               </div>
             )}
           </For>
         </div>
+        <Show when={comparable()}>
+          <div class="wcp-image-controls">
+            <div class="wcp-image-modes" role="group" aria-label={ctx.t("changes.imageModes")}>
+              <For each={IMAGE_MODES}>
+                {(option) => (
+                  <button type="button" aria-pressed={mode() === option.mode} onClick={() => props.onMode(option.mode)}>
+                    {ctx.t(option.label)}
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={mode() === "onion"}>
+              <input
+                type="range"
+                class="wcp-onion-range"
+                min="0"
+                max="100"
+                value={opacity()}
+                aria-label={ctx.t("changes.imageOpacity")}
+                onInput={(event) => setOpacity(Number(event.currentTarget.value))}
+              />
+            </Show>
+          </div>
+        </Show>
       </div>
     )
   }
@@ -4444,9 +4663,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     createEffect(() => {
       const patch = props.patch
       if (patch !== undefined) {
-        setDiff((prev) =>
-          prev?.patch === patch && !prev.binary && !prev.tooLarge ? prev : { patch, binary: false, tooLarge: false },
-        )
+        // A given patch (the agent's own snapshots) has no hunks for an image or binary file; label it rather than
+        // showing an empty body.
+        const binary =
+          !/^@@/m.test(patch) && (isRasterImagePath(props.file.path) || /^Binary files (.* )?differ$/m.test(patch))
+        const next: FileDiff = { patch: binary ? "" : patch, binary, tooLarge: false }
+        setDiff((prev) => (prev && sameDiff(prev, next) ? prev : next))
         setFailed(undefined)
         return
       }

@@ -185,3 +185,49 @@ function retryDelay(attempt: number) {
 
   return { "diff-words": words, "diff-scope": ledger, "diff-minimap": { ...retry, showAll: true } }
 }
+
+function imageDiffCase() {
+  const svg = (body) =>
+    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">${body}</svg>`,
+    )}`
+  const icon = (fill, badge) =>
+    svg(
+      `<rect width="256" height="256" rx="56" fill="${fill}"/><circle cx="128" cy="128" r="64" fill="#fff" fill-opacity="0.92"/><path d="M100 128l20 20 40-46" stroke="${fill}" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none"/>${badge ? `<circle cx="200" cy="56" r="28" fill="#f85149" stroke="#fff" stroke-width="6"/>` : ""}`,
+    )
+
+  return {
+    view: "unstaged",
+    draftMessage: "Add a notification badge to the app icon",
+    files: [
+      {
+        dir: "assets/",
+        name: "icon.png",
+        ft: "IM",
+        st: "M",
+        add: 0,
+        del: 0,
+        stage: "none",
+        commits: [],
+        segs: [],
+        image: {
+          before: { src: icon("#3b6fd1", false), w: 256, h: 256, size: "2.1 KB" },
+          after: { src: icon("#2f5fc4", true), w: 256, h: 256, size: "2.3 KB" },
+        },
+      },
+      {
+        dir: "assets/",
+        name: "intro.mp4",
+        ft: "IM",
+        st: "M",
+        add: 0,
+        del: 0,
+        stage: "none",
+        commits: [],
+        segs: [],
+        binaryLabel: "Binary file · 2.1 MB → 2.4 MB",
+        lfs: true,
+      },
+    ],
+  }
+}

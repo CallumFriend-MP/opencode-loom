@@ -339,6 +339,10 @@ body > .wrap:has(> .nav) {
 #diff-ask .win {
   height: 320px;
 }
+/* Tall enough for the image preview's fixed height and the binary file below it. */
+#diff-image .win {
+  height: 440px;
+}
 .changes-excerpt .win:has(.cp-commit, .cp-icom) {
   height: 370px;
 }

@@ -209,9 +209,10 @@ export async function listChanges(directory: string, signal?: AbortSignal, since
     })
   }
   // An LFS file's line counts measure its pointer, not its content, so it reads as the binary change it stands for.
+  // Untracked files aren't pointers yet and git diffs their real content, so they keep their own line counts.
   const lfs = await lfsTracked(directory, files)
   for (const file of files) {
-    if (!lfs.has(file.path)) continue
+    if (!lfs.has(file.path) || file.unstaged === "?") continue
     file.binary = true
     file.stagedAdded = file.stagedDeleted = file.unstagedAdded = file.unstagedDeleted = 0
   }

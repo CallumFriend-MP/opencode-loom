@@ -4377,7 +4377,8 @@
               <h3><span class="rflow-n">5</span>Read what it changed</h3>
               <p>
                 Click <strong>✱4</strong> on the folder for Git changes: every file, unified or split, with moved code
-                and the enclosing function marked.
+                and the enclosing function marked. Changed images compare side by side, by swipe or by onion skin; other
+                binary files just show their size, with an <strong>LFS</strong> badge where it applies.
               </p>
             </li>
             <li>
@@ -4429,6 +4430,7 @@
             <button type="button" aria-controls="diff-minimap" aria-pressed="false">Jump through a long diff</button>
             <button type="button" aria-controls="diff-files" aria-pressed="false">Stage file by file</button>
             <button type="button" aria-controls="diff-compare" aria-pressed="false">Compare commits</button>
+            <button type="button" aria-controls="diff-image" aria-pressed="false">Compare images</button>
           </div>
           <div id="diff-compare" hidden>
             <p class="try">
@@ -4476,6 +4478,12 @@
               In limits.ts, use + on line 39 to stage just the merchant cap. The dash beside the file means its second
               hunk is still unstaged. Check the file to stage the rest, then check the test and docs.
               <strong data-stage-progress role="status"></strong>
+            </p>
+          </div>
+          <div id="diff-image" hidden>
+            <p class="try">
+              The app icon picked up a notification badge. Switch to Swipe and drag across the image, or try Onion skin
+              to fade between before and after.
             </p>
           </div>
         </div>
@@ -6164,6 +6172,10 @@
             editVersion++
             dragFile = null
             working = clone(opt.files)
+            // A binary file has no text lines; one unrendered marker line lets it list, stage, commit and discard like
+            // any other change.
+            for (const f of working)
+              if ((f.image || f.binaryLabel) && !f.segs.length) f.segs = [{ lines: [{ k: "b", t: "" }] }]
             for (const f of working)
               for (const seg of f.segs)
                 for (const line of seg.lines || []) if (line.k !== " ") line.staged = f.stage === "on"
@@ -6181,6 +6193,7 @@
               shut: new Set(),
               extra: new Set(),
               showMin: new Set(),
+              img: {},
               tree: !!opt.openTree,
               fileQuery: "",
               filesOpen: false,
@@ -6441,6 +6454,70 @@
       ${canDiscard() ? `<div class="msep"></div><button type="button" class="danger" data-discard="all"><span class="mi">${ic("undo")}</span><span>Discard all changes</span></button>` : ""}
     </div>`
           }
+          function imgState(i) {
+            return (S.img[i] ??= { mode: "side", swipe: 50, opacity: 50 })
+          }
+          function imageDiffHTML(f, i) {
+            const img = f.image
+            const both = !!(img.before && img.after)
+            const state = imgState(i)
+            const mode = both ? state.mode : "side"
+            const sides = both ? ["old", "new"] : img.after ? ["new"] : ["old"]
+            const entryFor = (side) => (side === "old" ? img.before : img.after)
+            const labelFor = (side) =>
+              both ? (side === "old" ? "Before" : "After") : side === "old" ? "Deleted" : "Added"
+            const layer = (side, style) => {
+              const entry = entryFor(side)
+              return `<div class="wcp-image-layer" data-side="${side}"${style ? ` style="${style}"` : ""}><img src="${entry.src}" alt="${esc(labelFor(side))}: ${esc(f.name)}" draggable="false"></div>`
+            }
+            // As in the plugin, overlaid sides share a box sized to the larger image, so the divider spans the image.
+            const boxW = both ? Math.max(img.before.w, img.after.w) : 0
+            const boxH = both ? Math.max(img.before.h, img.after.h) : 0
+            const box = both
+              ? `width:min(${boxW}px, 100cqw, calc(100cqh * ${boxW / boxH}));height:min(${boxH}px, 100cqh, calc(100cqw * ${boxH / boxW}))`
+              : ""
+            let stage
+            if (mode === "swipe") {
+              stage = `<div class="wcp-image-frame" data-stacked data-swipe data-img-file="${i}">
+            <div class="wcp-image-box" style="${box}">
+              ${layer("old", `clip-path:inset(0 ${100 - state.swipe}% 0 0)`)}
+              ${layer("new", `clip-path:inset(0 0 0 ${state.swipe}%)`)}
+              <div class="wcp-swipe-handle" style="left:${state.swipe}%" aria-hidden="true"></div>
+              <input type="range" class="wcp-swipe-range" min="0" max="100" step="0.5" value="${state.swipe}" data-img-file="${i}" aria-label="Swipe position">
+            </div>
+          </div>`
+            } else if (mode === "onion") {
+              stage = `<div class="wcp-image-frame" data-stacked data-onion data-img-file="${i}">
+            <div class="wcp-image-box" style="${box}">
+              ${layer("old")}
+              ${layer("new", `opacity:${state.opacity / 100}`)}
+            </div>
+          </div>`
+            } else {
+              stage = sides
+                .map((side) => `<div class="wcp-image-frame" data-side="${side}">${layer(side)}</div>`)
+                .join("")
+            }
+            const footer = sides
+              .map((side) => {
+                const entry = entryFor(side)
+                return `<div class="wcp-image-caption" data-side="${side}">${entry.lfs ? `<span class="wcp-lfs-badge" title="Stored with Git LFS">LFS</span>` : ""}<span class="wcp-image-label">${labelFor(side)}</span><span class="wcp-image-meta">${esc(entry.size)}${entry.w ? ` · ${entry.w} × ${entry.h}` : ""}</span></div>`
+              })
+              .join("")
+            const modeLabels = { side: "Side by side", swipe: "Swipe", onion: "Onion skin" }
+            const controls = both
+              ? `<div class="wcp-image-controls">
+            <div class="wcp-image-modes" role="group" aria-label="Image comparison mode">${Object.keys(modeLabels)
+              .map(
+                (key) =>
+                  `<button type="button" data-img-mode="${key}" data-img-file="${i}" aria-pressed="${mode === key}">${modeLabels[key]}</button>`,
+              )
+              .join("")}</div>
+            ${mode === "onion" ? `<input type="range" class="wcp-onion-range" min="0" max="100" value="${state.opacity}" data-img-file="${i}" aria-label="Onion skin opacity">` : ""}
+          </div>`
+              : ""
+            return `<div class="wcp-image-diff"><div class="wcp-image-stage">${stage}</div><div class="wcp-image-footer">${footer}</div>${controls}</div>`
+          }
           function pairSplit(lines, startIdx) {
             const rows = []
             let k = 0
@@ -6489,9 +6566,14 @@
       </div>`
                 if (S.fileAsk === i)
                   h += `<div class="cp-sel-row wcp-sel-bar-row wcp-file-ask"><div class="cp-icom wcp-inline-comment"><div class="wcp-inline-head"><span class="wcp-inline-head-title">Ask agent about ${esc(f.name)}</span></div><textarea class="wcp-inline-input" rows="2" data-fask-ta aria-label="Ask about this file" placeholder="Ask about this file">${esc(S.fileAskText)}</textarea><div class="cp-icom-acts"><span class="sp"></span><button type="button" class="cp-sbtn wcp-sel-btn" data-fask-cancel>Cancel</button><button type="button" class="cp-sbtn pri wcp-sel-btn wcp-sel-primary" data-fask-send="${i}" ${S.fileAskText.trim() ? "" : "disabled"}>Send to agent${desktopPreview.keyHint()}</button></div></div></div>`
-                if (!shut && (isGen(f) || f.st === "D") && !S.showMin.has(i)) {
+                if (shut) {
+                } else if (f.image) {
+                  h += imageDiffHTML(f, i)
+                } else if (f.binaryLabel) {
+                  h += `<div class="wcp-empty wcp-binary">${f.lfs ? `<span class="wcp-lfs-badge" title="Stored with Git LFS">LFS</span>` : ""}<span>${esc(f.binaryLabel)}</span></div>`
+                } else if ((isGen(f) || f.st === "D") && !S.showMin.has(i)) {
                   h += `<div class="cp-min"><span>${f.st === "D" ? "Deleted file" : "Lockfile"} · ${nums(f)}</span>${f.segs.length ? `<button type="button" class="empty-act" data-show-min="${i}">Show diff</button>` : ""}</div>`
-                } else if (!shut) {
+                } else {
                   if (f.enclosing) {
                     const { parent, method } = f.enclosing
                     h += `<div class="wcp-sticky-scope-wrap" hidden><button type="button" class="wcp-sticky-scope" data-scope-file="${i}" aria-label="Jump to ${esc(parent)} › ${esc(method)}"><span class="wcp-sticky-scope-icon" aria-hidden="true">ƒ</span><span class="wcp-sticky-scope-text"><span class="wcp-sticky-scope-parent">${esc(parent)}</span><span class="wcp-sticky-scope-sep">›</span>${esc(method)}</span></button></div>`
@@ -6784,6 +6866,11 @@
             const t = e.target
             const q = (s) => t.closest(s)
             if (q("dialog")) return
+            const imgMode = q("[data-img-mode]")
+            if (imgMode) {
+              imgState(+imgMode.dataset.imgFile).mode = imgMode.dataset.imgMode
+              return paint()
+            }
             if (S.explMenu != null && !q(".expl-split")) {
               S.explMenu = null
               root.querySelector(".expl-menu")?.remove()
@@ -7134,7 +7221,45 @@
                 box.scrollTo({ top: head.offsetTop - box.offsetTop - 0, behavior: reduced ? "auto" : "smooth" })
             }
           })
+          function setSwipe(frame, pct) {
+            pct = Math.min(100, Math.max(0, pct))
+            imgState(+frame.dataset.imgFile).swipe = pct
+            frame.querySelector('[data-side="old"]').style.clipPath = `inset(0 ${100 - pct}% 0 0)`
+            frame.querySelector('[data-side="new"]').style.clipPath = `inset(0 0 0 ${pct}%)`
+            frame.querySelector(".wcp-swipe-handle").style.left = `${pct}%`
+            frame.querySelector(".wcp-swipe-range").value = pct
+          }
+          let swiping = null
+          // Drags anywhere in the frame; the position is measured across the images' box, which can be narrower.
+          const swipeAt = (frame, e) => {
+            const rect = frame.querySelector(".wcp-image-box").getBoundingClientRect()
+            if (rect.width > 0) setSwipe(frame, ((e.clientX - rect.left) / rect.width) * 100)
+          }
+          root.addEventListener("pointerdown", (e) => {
+            const frame = e.target.closest(".wcp-image-frame[data-swipe]")
+            if (!frame || e.button !== 0) return
+            frame.setPointerCapture(e.pointerId)
+            swiping = frame
+            swipeAt(frame, e)
+          })
+          root.addEventListener("pointermove", (e) => {
+            if (swiping) swipeAt(swiping, e)
+          })
+          const endSwipe = () => (swiping = null)
+          root.addEventListener("pointerup", endSwipe)
+          root.addEventListener("pointercancel", endSwipe)
           root.addEventListener("input", (e) => {
+            const swipeRange = e.target.closest(".wcp-swipe-range")
+            if (swipeRange) return setSwipe(swipeRange.closest(".wcp-image-frame"), Number(swipeRange.value))
+            const onionRange = e.target.closest(".wcp-onion-range")
+            if (onionRange) {
+              const i = +onionRange.dataset.imgFile
+              imgState(i).opacity = Number(onionRange.value)
+              onionRange.closest(".wcp-image-diff").querySelector('[data-side="new"]').style.opacity = String(
+                imgState(i).opacity / 100,
+              )
+              return
+            }
             if (e.target.matches("[data-file-search]")) {
               S.fileQuery = e.target.value
               const tree = e.target.closest(".cp-tree")
@@ -7199,7 +7324,12 @@
             if (e.button !== 0) return
             const ln = e.target.closest("[data-ln]")
             if (!ln) {
-              if (S.lsel && e.target.closest(".cp-diffs") && !e.target.closest(".fbody")) {
+              if (
+                S.lsel &&
+                e.target.closest(".cp-diffs") &&
+                !e.target.closest(".fbody") &&
+                !e.target.closest(".wcp-image-diff")
+              ) {
                 S.lsel = null
                 S.commentOpen = false
                 refreshDiffs()
@@ -7511,6 +7641,7 @@
             files: [{ ...fileSample("limits.ts"), stage: "none" }, capTest, fileSample("refunds.md")],
             draftMessage: "Apply and document the merchant refund cap",
           },
+          "diff-image": imageDiffCase(),
         }
         const changesPicker = $("#changes-picker")
         const changesPanels = new Map()
@@ -8218,7 +8349,7 @@
             title: "Review the patch before you push.",
             parts: ["changes"],
             fit: false,
-            cue: "Choose one task below. Each example starts with its own patch, and Replay resets only that example.",
+            cue: "Choose one task below, including comparing an image diff. Each example starts with its own patch, and Replay resets only that example.",
           },
           {
             id: "tour-pr-tools",
