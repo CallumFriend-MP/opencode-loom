@@ -591,10 +591,45 @@ const REVIEW_ROLE: Record<string, string> = {
   COMMENTED: "Reviewed",
 }
 
+const BEHIND_QUERY = `query($owner: String!, $name: String!, $number: Int!, $head: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      baseRef { compare(headRef: $head) { behindBy } }
+    }
+  }
+}`
+
+// GitHub reports mergeStateStatus BEHIND only when nothing else blocks the merge and the repo requires up-to-date
+// branches, so the count comes from comparing the base with the PR's own head ref, which also covers forks.
+async function commitsBehindBase(owner: string, name: string, number: number): Promise<number | undefined> {
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${BEHIND_QUERY}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `name=${name}`,
+    "-F",
+    `number=${number}`,
+    "-f",
+    `head=refs/pull/${number}/head`,
+  ])
+  if (output.code !== 0) return undefined
+  try {
+    const value = JSON.parse(output.stdout)?.data?.repository?.pullRequest?.baseRef?.compare?.behindBy
+    return typeof value === "number" ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** One pull request with its checks, reviewers, conversation, and review threads. */
 export async function pullRequestDetails(repo: string, number: number): Promise<PullRequestDetails> {
   const [owner, name] = repo.split("/")
   if (!owner || !name || !Number.isInteger(number)) return { status: "error", message: "Invalid pull request" }
+  const behindPromise = commitsBehindBase(owner, name, number)
   const output = await run("gh", [
     "api",
     "graphql",
@@ -672,6 +707,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
 
   const conversation = parseConversation(pr)
   const conversationMore = conversationCursors(pr)
+  const behindBy = await behindPromise
 
   const threads = (pr.reviewThreads.nodes as ThreadNode[]).map((thread) => ({
     id: thread.id,
@@ -715,6 +751,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       review: pr.reviewDecision ?? "",
       mergeable: pr.mergeable ?? "",
       mergeState: pr.mergeStateStatus ?? "",
+      ...(behindBy !== undefined ? { behindBy } : {}),
       viewerIsAuthor: !!pr.viewerDidAuthor,
       canUpdateBranch: !!pr.viewerCanUpdateBranch,
       viewer,

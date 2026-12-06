@@ -1540,7 +1540,10 @@ export function createPrPanel(
       return { count: state.behind ?? 0 }
     }
 
-    const behindBase = () => pr()?.mergeState === "BEHIND" && !closedOrMerged() && pr()?.mergeable !== "CONFLICTING"
+    const behindBase = () =>
+      (pr()?.mergeState === "BEHIND" || (pr()?.behindBy ?? 0) > 0) &&
+      !closedOrMerged() &&
+      pr()?.mergeable !== "CONFLICTING"
 
     const blockerSummary = createMemo(() => {
       const currentPr = pr()
