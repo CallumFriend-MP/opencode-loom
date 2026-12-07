@@ -6525,8 +6525,8 @@ export default Plugin.define({
     }
     const prSegments = createMemo((): PrView[] => [
       "mine",
-      ...(prsHaveRequested() ? (["requested"] as const) : []),
       ...(prs()?.status === "ok" && stores.sprintPrs.value.shown && linearReady() ? (["sprint"] as const) : []),
+      ...(prsHaveRequested() ? (["requested"] as const) : []),
     ])
     const prView = () => (prSegments().includes(prFilter()) ? prFilter() : "mine")
     // The user's Linear teams, once Settings has listed them; until then hidden teams drop out on the next load.

@@ -8285,7 +8285,7 @@
           const updated = sprint
             ? `<span data-tip="${cycles ? `${cycles}, ends Dec 17` : ""}">updated just now</span>`
             : '<span data-tip="2 GitHub repos">updated just now</span>'
-          const h = `<div class="prbar"><span class="pseg">${seg("mine", "Mine", PRS.length)}${seg("req", "Review requested", REQ.length)}${setCfg.sprint ? seg("sprint", "Sprint", sprintRows.length) : ""}</span><span class="sp"></span>${updated}<button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic("refresh")}</button></div>`
+          const h = `<div class="prbar"><span class="pseg">${seg("mine", "Mine", PRS.length)}${setCfg.sprint ? seg("sprint", "Sprint", sprintRows.length) : ""}${seg("req", "Review requested", REQ.length)}</span><span class="sp"></span>${updated}<button type="button" class="ibtn" style="width:24px;height:24px" data-tip="Refresh">${ic("refresh")}</button></div>`
           if (sprint && !sprintRows.length)
             return h + emptyHTML("No tickets in your teams' current cycles have an open pull request linked.")
           if (!l.length) return h + emptyHTML("No matching pull requests", clearBtn)
@@ -8572,7 +8572,7 @@
             return
           }
           // On the PRs tab, Left and Right first move through its lists, then on to the next tab.
-          const lists = setCfg.sprint ? ["mine", "req", "sprint"] : ["mine", "req"]
+          const lists = setCfg.sprint ? ["mine", "sprint", "req"] : ["mine", "req"]
           const at = lists.indexOf(P.prf)
           const toward = e.key === "ArrowLeft" ? lists[at - 1] : e.key === "ArrowRight" ? lists[at + 1] : null
           if (toward && !P.step && P.tab === 3 && !(inInput && e.target.value)) {
