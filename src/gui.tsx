@@ -6425,21 +6425,45 @@ export default Plugin.define({
       return value ? aliases.decode(value) : undefined
     }
 
+    // The app's own prompt autofocus yields to any element that took focus while the session loaded, so the prompt is
+    // focused here too once the session shows and the pop-up has let go.
+    const focusPrompt = (sessionID: string) =>
+      whenRouted(sessionID, () =>
+        requestAnimationFrame(() => {
+          if (ctx.sessions.current()?.id === sessionID) ctx.screen.current()?.composer.focus()
+        }),
+      )
+    // The pop-up returns focus to what had it before only while nothing outside it has focus, so parking focus on an
+    // invisible element right after closing keeps the old row from ringing until the new session's prompt takes over.
+    let focusSink: HTMLElement | undefined
+    onCleanup(() => focusSink?.remove())
+    const closeForSession = (close: (() => void) | undefined) => {
+      if (!close) return
+      close()
+      if (!focusSink?.isConnected) {
+        focusSink = document.createElement("div")
+        focusSink.tabIndex = -1
+        focusSink.className = "wts-focus-sink"
+        document.body.append(focusSink)
+      }
+      focusSink.focus({ preventScroll: true })
+    }
     const startSession = async (directory: string) => {
       const id = await newSession(directory)
       if (!id) return
       if (stores.afterCreate.value.do === "picker") openModelPicker(id)
+      else focusPrompt(id)
     }
     // `close` closes whatever the folder was picked from, when the session is created straight away.
     const pickFolder = (directory: string, close?: () => void) => {
       if (!wantsAliasStep()) {
-        close?.()
+        closeForSession(close)
         void startSession(directory)
         return
       }
       const remembered = rememberedChoice(dialog ? "popup" : "sidebar")
       if (remembered) {
-        close?.()
+        closeForSession(close)
         void finishWithAlias(directory, remembered)
         return
       }
@@ -6449,11 +6473,12 @@ export default Plugin.define({
       setAliasFolder(directory)
     }
     const finishWithAlias = async (directory: string, choice: AliasChoice) => {
-      dialog?.close()
+      closeForSession(dialog && (() => dialog?.close()))
       const id = await newSession(directory)
       if (!id) return
-      if (choice.type === "picker") openModelPicker(id)
+      if (choice.type === "picker") return openModelPicker(id)
       if (choice.type === "alias") whenRouted(id, () => aliases.apply(choice.alias))
+      focusPrompt(id)
     }
 
     const NewList = (props: { onPick?: () => void }) => (
