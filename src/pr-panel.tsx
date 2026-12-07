@@ -2042,7 +2042,54 @@ export function createPrPanel(
                   </div>
                   <div class="wpr-meta-row wpr-meta-who-row">
                     <span class="wpr-meta-who">
-                      <span class="wpr-meta-author">@{currentPr().author}</span>
+                      {(() => {
+                        const profile = () => currentPr().authorProfile ?? {}
+                        const opened = () => {
+                          const age = relative(currentPr().created, now())
+                          if (!age) return ""
+                          return age === "now" ? ctx.t("pr.author.openedJustNow") : ctx.t("pr.author.opened", { age })
+                        }
+                        const card = (
+                          <span class="wpr-rev-card">
+                            <span class="wpr-rev-card-who">
+                              <Avatar login={currentPr().author} url={profile().avatarUrl} large />
+                              <span class="wpr-rev-card-names">
+                                <span class="wpr-rev-card-name">{profile().name || currentPr().author}</span>
+                                <Show when={profile().name}>
+                                  <span class="wpr-rev-card-handle">@{currentPr().author}</span>
+                                </Show>
+                              </span>
+                            </span>
+                            <Show when={opened()}>
+                              <span class="wpr-rev-card-state">{opened()}</span>
+                            </Show>
+                            <Show when={profile().url}>
+                              <span class="wpr-rev-card-hint">{ctx.t("pr.reviewer.open")}</span>
+                            </Show>
+                          </span>
+                        )
+                        return (
+                          <ui.Tooltip value={card} placement="bottom">
+                            <Show
+                              when={profile().url}
+                              fallback={<span class="wpr-meta-author">@{currentPr().author}</span>}
+                            >
+                              {(url) => (
+                                <button
+                                  type="button"
+                                  class="wpr-meta-author wpr-rev-link"
+                                  aria-label={[profile().name || currentPr().author, opened()]
+                                    .filter(Boolean)
+                                    .join(", ")}
+                                  onClick={() => ctx.system.openExternal(url())}
+                                >
+                                  <span>@{currentPr().author}</span>
+                                </button>
+                              )}
+                            </Show>
+                          </ui.Tooltip>
+                        )
+                      })()}
                       <span class="wpr-meta-sep" aria-hidden="true">
                         ·
                       </span>

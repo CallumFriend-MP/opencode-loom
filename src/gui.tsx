@@ -1046,6 +1046,8 @@ export default Plugin.define({
       "pr.reviewer.justNow": "{{state}} just now",
       "pr.reviewer.teamPending": "Review requested from the team",
       "pr.reviewer.open": "Click to open on GitHub",
+      "pr.author.opened": "Opened this pull request {{age}} ago",
+      "pr.author.openedJustNow": "Opened this pull request just now",
       "pr.new": "New",
       "pr.newThread": "New thread",
       "pr.newCount": "{{count}} new",

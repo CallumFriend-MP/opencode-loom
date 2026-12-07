@@ -350,6 +350,13 @@ export type PullRequestDetails = {
     title: string
     url: string
     author: string
+    authorProfile?: {
+      /** Their full name, when they have set one. */
+      name?: string
+      avatarUrl?: string
+      /** Their profile page on GitHub. */
+      url?: string
+    }
     draft: boolean
     state: string
     created: number

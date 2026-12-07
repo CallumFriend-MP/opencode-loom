@@ -42,7 +42,7 @@ window.mountPrReview = function ({
       <header class="wpr-head"><div class="wpr-title-row"><span class="wpr-state-icon"></span><h4 class="wpr-title"><a href="${esc(fixture.url)}" data-github-link>${fixture.title}</a></h4></div>
         <div class="wpr-meta-stack"><div class="wpr-meta-row"><button class="wpr-branch-inline" data-copy-branch title="Copy branch name">${fixture.branch} → ${fixture.base}</button>
           <button class="wpr-meta-stats" data-view-changes aria-label="Open the PR's commits in Changes" data-tip="Open the PR's commits in Changes"><span class="wpr-added"></span> <span class="wpr-deleted"></span></button></div>
-          <div class="wpr-meta-row wpr-meta-who-row"><span class="wpr-meta-who"><span class="wpr-meta-author">@${fixture.author}</span><span class="wpr-meta-sep">·</span>2m<span class="wpr-meta-sep" data-status-sep>·</span><span class="wpr-inline-status" data-review-status></span>
+          <div class="wpr-meta-row wpr-meta-who-row"><span class="wpr-meta-who"><button type="button" class="wpr-meta-author wpr-rev-link" data-reviewer="${esc(fixture.author)}" data-author-link><span>@${fixture.author}</span></button><span class="wpr-meta-sep">·</span>2m<span class="wpr-meta-sep" data-status-sep>·</span><span class="wpr-inline-status" data-review-status></span>
              ${fixture.author !== fixture.viewer ? '<button class="wpr-approve" data-approve>✓ Approve</button><button class="wpr-request-changes" data-request-changes>Request changes</button>' : ""}
             ${fixture.mergeState ? '<span class="wpr-merge-wrap"><button type="button" data-merge class="wpr-merge">Merge</button></span>' : ""}
             </span><span class="wpr-revs-inline"></span></div></div>
@@ -207,7 +207,10 @@ window.mountPrReview = function ({
   function reviewerCard(r) {
     const state = reviewerState(r)
     const status = { approved: "Approved", changes: "Changes requested", pending: "Review requested" }[state]
-    return `<span class="wpr-rev-card"><span class="wpr-rev-card-who">${avatar(r.login).replace('class="wpr-avatar"', 'class="wpr-avatar wpr-avatar-large"')}<span class="wpr-rev-card-names"><span class="wpr-rev-card-name">${esc(r.name || r.login)}</span>${r.name ? `<span class="wpr-rev-card-handle">@${esc(r.login)}</span>` : ""}</span></span><span class="wpr-rev-card-state"><span class="wpr-rev-glyph" data-state="${state}">${r.mark}</span>${status}</span><span class="wpr-rev-card-hint">Click to open on GitHub</span></span>`
+    return personCard(r, `<span class="wpr-rev-glyph" data-state="${state}">${r.mark}</span>${status}`)
+  }
+  function personCard(person, state) {
+    return `<span class="wpr-rev-card"><span class="wpr-rev-card-who">${avatar(person.login).replace('class="wpr-avatar"', 'class="wpr-avatar wpr-avatar-large"')}<span class="wpr-rev-card-names"><span class="wpr-rev-card-name">${esc(person.name || person.login)}</span>${person.name ? `<span class="wpr-rev-card-handle">@${esc(person.login)}</span>` : ""}</span></span><span class="wpr-rev-card-state">${state}</span><span class="wpr-rev-card-hint">Click to open on GitHub</span></span>`
   }
   function commentNode(comment) {
     const el = document.createElement("div")
@@ -468,6 +471,7 @@ window.mountPrReview = function ({
     $("[data-review-status]").dataset.reviewStatus = pr.review === "Changes requested" ? "changes" : ""
     $("[data-review-status]").dataset.tone =
       pr.review === "Changes requested" ? "danger" : ready || pr.review === "Approved" ? "ok" : "muted"
+    $("[data-author-link]").dataset.tipRaw = personCard({ login: pr.author }, "Opened this pull request 1d ago")
     $(".wpr-revs-inline").innerHTML = pr.reviewers
       .map(
         (r) =>

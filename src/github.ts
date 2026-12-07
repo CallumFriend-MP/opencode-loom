@@ -553,7 +553,7 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       viewerLatestReview { state }
       body
       headRefOid
-      author { login __typename }
+      author { login __typename avatarUrl(size: 64) url ... on User { name } }
       latestOpinionatedReviews(first: 20) {
         nodes { author { login avatarUrl(size: 64) url ... on User { name } } state submittedAt }
       }
@@ -778,6 +778,12 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   if (!pr) return { status: "error", message: "Pull request not found" }
 
   const prAuthor: string = pr.author?.login ?? "ghost"
+  const authorNode = pr.author as (ActorNode & { url?: string; name?: string | null }) | null
+  const authorProfile = {
+    ...(authorNode?.name ? { name: authorNode.name } : {}),
+    ...(authorNode?.avatarUrl ? { avatarUrl: authorNode.avatarUrl } : {}),
+    ...(authorNode?.url ? { url: authorNode.url } : {}),
+  }
 
   const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup
   // Keep the latest entry when GitHub reports multiple runs with the same check name.
@@ -868,6 +874,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       title: pr.title,
       url: pr.url,
       author: prAuthor,
+      authorProfile,
       draft: pr.isDraft,
       state: pr.state,
       created: Date.parse(pr.createdAt),

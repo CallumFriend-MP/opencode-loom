@@ -2811,6 +2811,11 @@
   text-decoration: underline;
 }
 
+.wpr-meta-author.wpr-rev-link {
+  color: var(--v2-text-text-base, currentColor);
+  font-weight: 500;
+}
+
 .wpr-rev-card {
   display: flex;
   flex-direction: column;
