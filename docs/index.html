@@ -838,6 +838,18 @@
         width: 12px;
         height: 12px;
       }
+      .ibtn.msgtoggle {
+        width: 22px;
+        height: 22px;
+      }
+      .ibtn.msgtoggle .ic {
+        width: 14px;
+        height: 14px;
+      }
+      .ibtn.msgtoggle.on {
+        background: color-mix(in srgb, currentColor 14%, transparent);
+        color: var(--tx);
+      }
       .row {
         display: flex;
         align-items: center;
@@ -1336,6 +1348,134 @@
       }
       .fr.ctx {
         max-width: 35%;
+      }
+      /* History search: excerpts that matched sit under each session's title. */
+      .row.txtrow {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 2px;
+        height: auto;
+        padding-top: 6px;
+        padding-bottom: 6px;
+      }
+      .txthead {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .txthead .ttl {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .txtsnip {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        font-size: 12px;
+        line-height: 1.4;
+        opacity: 0.6;
+      }
+      .txtwho {
+        margin-right: 6px;
+        font-weight: 500;
+        opacity: 0.85;
+      }
+      .txtscope {
+        display: flex;
+        gap: 4px;
+        width: fit-content;
+        padding: 0 0 6px;
+      }
+      .txtchip {
+        all: unset;
+        height: 22px;
+        padding: 0 9px;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 6%, transparent);
+        font-size: 12px;
+        line-height: 22px;
+        opacity: 0.7;
+        cursor: pointer;
+      }
+      .txtchip:hover {
+        opacity: 1;
+      }
+      .txtchip[aria-checked="true"] {
+        background: color-mix(in srgb, currentColor 16%, transparent);
+        opacity: 1;
+      }
+      .txtsort {
+        display: flex;
+        flex-shrink: 0;
+        gap: 2px;
+        margin-left: auto;
+      }
+      .txtsort button {
+        all: unset;
+        white-space: nowrap;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 6px;
+        line-height: 22px;
+        opacity: 0.55;
+        cursor: pointer;
+      }
+      .txtsort button[aria-checked="true"] {
+        background: color-mix(in srgb, currentColor 10%, transparent);
+        opacity: 0.95;
+      }
+      .txtexpand {
+        visibility: hidden;
+      }
+      .txtrow:hover .txtexpand,
+      .txtrow.hl .txtexpand,
+      .txtrow.open .txtexpand {
+        visibility: visible;
+      }
+      .txtpreview {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 2px 8px 8px;
+        padding: 8px 10px;
+        border-left: 2px solid color-mix(in srgb, currentColor 14%, transparent);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .txtpmsg {
+        opacity: 0.62;
+      }
+      .txtpmsg.anchor {
+        opacity: 1;
+      }
+      .txtstatus {
+        display: flex;
+        align-items: center;
+        padding: 0 8px 4px;
+        font-size: 12px;
+      }
+      .txtstatus > span:first-child {
+        opacity: 0.5;
+      }
+      .txtsnip mark,
+      .txtpreview mark {
+        border-radius: 2px;
+        background: color-mix(in srgb, currentColor 16%, transparent);
+        color: inherit;
+        font-weight: 600;
+      }
+      .txtbadge {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 10%, transparent);
+        font-size: 10px;
+        opacity: 0.75;
       }
 
       /* menus, tooltips, toasts, dialogs */
@@ -4279,11 +4419,18 @@
           <button type="button" data-pop-example="alias">
             <b>Start a session with a model alias</b><kbd>New</kbd>
           </button>
+          <button type="button" data-pop-example="messages">
+            <b>Find a session by what was said in it</b><kbd>History</kbd>
+          </button>
           <p>Loom asks for an alias by default once you’ve added one. With no aliases, the session opens directly.</p>
           <p>Use the eye beside the keyboard icon to choose which tabs to show. Sessions remembers your choices.</p>
           <p>
             With a Linear MCP server connected, <strong>Sprint</strong> lists the tickets in your teams’ current cycles
             that have an open pull request linked.
+          </p>
+          <p>
+            <strong>History</strong> uses OpenCode’s experimental full-text index. Turn it on with
+            <code>"experimental": { "sqlite_fts": true }</code> in your OpenCode config.
           </p>
         </div>
         <div class="stage center" data-present="pop" style="padding: 40px 28px">
@@ -4855,7 +5002,7 @@
         const POP_PR_KEYS =
           '<div class="krow"><kbd>←</kbd><kbd>→</kbd>switch PR list</div><div class="krow"><kbd>⇧↵</kbd>/<kbd>⌥↵</kbd>open without checkout</div>'
         const POP_HINTS = (pr = "") =>
-          `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>1–4</kbd>jump to tab</div><div class="krow"><kbd>F6</kbd>choose visible tabs</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>back</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>W</kbd>close</div>`
+          `<div class="krow"><kbd>⇥</kbd>switch tab</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>1–5</kbd>jump to tab</div><div class="krow"><kbd>F6</kbd>choose visible tabs</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>F</kbd>search</div><div class="krow"><kbd>esc</kbd>back</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>W</kbd>close</div>`
         const POP_FOOT = (pr = "") =>
           `<div class="krow"><kbd>⇥</kbd>switch tab</div>${pr}<div class="krow"><kbd>↑</kbd><kbd>↓</kbd>move</div><div class="krow"><kbd>↵</kbd>open</div><div class="krow"><kbd>${keyName.mod}</kbd><kbd>.</kbd>actions</div>`
 
@@ -5933,11 +6080,232 @@
           })
         }
 
+        // Sessions the History tab finds by what was said in them. Each excerpt says who wrote it and how long ago;
+        // `age` (hours) orders them for Newest, and `preview` is the conversation around the first excerpt.
+        const MESSAGE_HITS = [
+          {
+            title: "Partial refunds",
+            folder: "checkout-api-partial-refunds",
+            age: 2,
+            snippets: [
+              [
+                "Agent",
+                "2h",
+                "…the refund amount is rounded half-even before the ledger entry, so a 3-way split never drifts by a cent…",
+              ],
+              [
+                "You",
+                "3h",
+                "…add a retry around the payment provider's refund webhook; duplicate deliveries should be ignored by idempotency key…",
+              ],
+            ],
+            preview: [
+              [
+                "You",
+                "3h",
+                "Refunds can be split across several payments now. Can you check the ledger entries still add up?",
+              ],
+              [
+                "Agent",
+                "2h",
+                "The refund amount is rounded half-even before the ledger entry, so a 3-way split never drifts by a cent. I added a test with 3 × 33.33.",
+              ],
+              ["You", "2h", "Great. Also add a retry around the payment provider's refund webhook."],
+            ],
+          },
+          {
+            title: "Fix FX rounding",
+            folder: "checkout-api-fx-rounding",
+            age: 24,
+            snippets: [
+              [
+                "Agent",
+                "1d",
+                "…currency conversion now rounds once, after the rate is applied, instead of per line item…",
+              ],
+            ],
+            preview: [
+              ["You", "1d", "Totals in EUR are off by a cent sometimes."],
+              [
+                "Agent",
+                "1d",
+                "Currency conversion now rounds once, after the rate is applied, instead of per line item. Refund totals match the charge again.",
+              ],
+            ],
+          },
+          {
+            title: "Investigate flaky webhook test",
+            folder: "checkout-api",
+            age: 500,
+            snippets: [
+              [
+                "Subagent",
+                "3w",
+                "…the webhook test failed when the retry fired before the fake clock advanced; pinning the clock fixed it…",
+              ],
+            ],
+            preview: [
+              ["Subagent", "3w", "Look into why webhook.test.ts fails about one run in ten."],
+              [
+                "Subagent",
+                "3w",
+                "The webhook test failed when the retry fired before the fake clock advanced; pinning the clock fixed it. 200 runs, no failures.",
+              ],
+            ],
+          },
+          {
+            title: "Investigate flaky webhook test (fork #1)",
+            folder: "checkout-api",
+            fork: true,
+            age: 480,
+            snippets: [
+              [
+                "Agent",
+                "3w",
+                "…tried a real clock with a longer webhook timeout instead; slower, but the retry never races it…",
+              ],
+            ],
+            preview: [
+              ["You", "3w", "What if we don't fake the clock at all?"],
+              [
+                "Agent",
+                "3w",
+                "I tried a real clock with a longer webhook timeout instead; slower, but the retry never races it. The suite takes 4 s longer.",
+              ],
+            ],
+          },
+          {
+            title: "Button focus ring",
+            folder: "design-system",
+            archived: true,
+            age: 1440,
+            snippets: [
+              [
+                "You",
+                "2mo",
+                "…make the focus ring use the accent token so high-contrast mode keeps a visible outline…",
+              ],
+            ],
+            preview: [
+              ["You", "2mo", "Make the focus ring use the accent token so high-contrast mode keeps a visible outline."],
+              ["Agent", "2mo", "Done: the ring reads --accent and falls back to CanvasText in forced-colors mode."],
+            ],
+          },
+          {
+            title: "Checkout page layout",
+            folder: "web-app",
+            age: 2160,
+            snippets: [
+              [
+                "Agent",
+                "3mo",
+                "…the order summary moves under the payment form below 720px, with the refund policy linked…",
+              ],
+            ],
+            preview: [
+              ["You", "3mo", "The summary column is cramped on tablets."],
+              [
+                "Agent",
+                "3mo",
+                "The order summary moves under the payment form below 720px, with the refund policy linked under the total.",
+              ],
+            ],
+          },
+        ]
+        const markTerms = (text, q) => {
+          const terms = [...new Set(q.match(/[\p{L}\p{N}_]+/gu) || [])].sort((a, b) => b.length - a.length)
+          if (!terms.length) return esc(text)
+          const pattern = new RegExp(`(${terms.join("|")})`, "giu")
+          return text
+            .split(pattern)
+            .map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)))
+            .join("")
+        }
+        // "All projects", or only the open session's project (checkout-api and its worktrees in the demo).
+        let historyScope = "all"
+        let historySort = "best"
+        let historyExpanded = -1
+        const HISTORY_PROJECT = "checkout-api"
+        // The history search's chips, status line and result rows, with its prompt, empty and no-match states.
+        function messagesHTML(raw, clear) {
+          const chips = `<div class="txtscope" role="radiogroup" aria-label="Switch where to search" data-tip="Switch where to search · ${isMac ? "⌥" : "Alt+"}P">${[
+            ["all", "All projects"],
+            ["project", HISTORY_PROJECT],
+          ]
+            .map(
+              ([value, label]) =>
+                `<button type="button" role="radio" class="txtchip" aria-checked="${historyScope === value}" data-history-scope="${value}">${label}</button>`,
+            )
+            .join("")}</div>`
+          if (!raw)
+            return (
+              chips +
+              `<div class="pop-empty"><div>Finds sessions by what was said in them: your prompts, the agent's replies and compaction summaries.<br><br>Use "quotes" for an exact phrase, word* for a prefix and AND to require every word.</div></div>`
+            )
+          const words = raw.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || []
+          const hits = MESSAGE_HITS.map((hit, i) => ({ hit, i })).filter(
+            ({ hit }) =>
+              (historyScope === "all" || hit.folder.startsWith(HISTORY_PROJECT)) &&
+              words.some((w) => [hit.title, ...hit.snippets.map((s) => s[2])].join(" ").toLowerCase().includes(w)),
+          )
+          if (historySort === "newest") hits.sort((a, b) => a.hit.age - b.hit.age)
+          if (!hits.length)
+            return (
+              chips +
+              `<div class="pop-empty"><div>No session mentions that</div>${clear ? `<div class="pop-empty-act">${clear}</div>` : ""}</div>`
+            )
+          const sort = ["best", "newest"]
+            .map(
+              (value) =>
+                `<button type="button" role="radio" aria-checked="${historySort === value}" data-history-sort="${value}">${value === "best" ? "Best match" : "Newest"}</button>`,
+            )
+            .join("")
+          return (
+            chips +
+            `<div class="txtstatus"><span aria-live="polite">${hits.length} ${hits.length === 1 ? "session" : "sessions"}</span>${hits.length > 1 ? `<span class="txtsort" role="radiogroup" aria-label="Sort by">${sort}</span>` : ""}</div>` +
+            hits
+              .map(({ hit, i }) => {
+                const excerpts = hit.snippets.filter(([, , s]) => words.some((w) => s.toLowerCase().includes(w)))
+                const lines = excerpts.length
+                  ? excerpts
+                      .map(
+                        ([who, when, s]) =>
+                          `<span class="txtsnip"><span class="txtwho">${who} · ${when}</span>${markTerms(s, raw)}</span>`,
+                      )
+                      .join("")
+                  : '<span class="txtsnip">Matched the title</span>'
+                const open = historyExpanded === i
+                const anchor = excerpts[0]?.[2].replace(/…/g, "").slice(0, 40) ?? ""
+                const preview = open
+                  ? `<div class="txtpreview">${hit.preview
+                      .map(
+                        ([who, when, text]) =>
+                          `<div class="txtpmsg ${anchor && text.includes(anchor) ? "anchor" : ""}"><span class="txtwho">${who} · ${when}</span>${markTerms(text, raw)}</div>`,
+                      )
+                      .join("")}</div>`
+                  : ""
+                return `<div class="row txtrow ${open ? "open" : ""}" data-nav data-msg="${i}"><span class="txthead"><span class="ttl">${esc(hit.title)}</span>${hit.fork ? '<span class="txtbadge">Fork</span>' : ""}${hit.archived ? '<span class="txtbadge">Archived</span>' : ""}<span class="fr ctx">${esc(hit.folder)}</span><button type="button" class="aclear txtexpand" data-preview="${i}" aria-expanded="${open}" aria-label="${open ? "Hide preview" : "Preview"}" data-tip="${open ? "Hide preview" : "Preview"} · →">${ic(open ? "chev-down" : "chev-right")}</button></span>${lines}</div>${preview}`
+              })
+              .join("")
+          )
+        }
+        const toggleHistoryPreview = (i) => {
+          historyExpanded = historyExpanded === i ? -1 : i
+        }
+        const ALT_ENTER = `${isMac ? "⌥" : "Alt+"}↵`
+        // `label` replaces the on/off wording for the sidebar's button, which opens the pop-up instead of toggling.
+        const messageToggle = (on, label) => {
+          const text = label || (on ? "Search session titles" : "Search history instead of titles")
+          return `<button type="button" class="ibtn msgtoggle wts-search-mode ${on ? "on" : ""}" data-msgtoggle ${label ? "" : `aria-pressed="${on}"`} aria-label="${text}" data-tip="${text} · ${ALT_ENTER}"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg></button>`
+        }
+        // Set by the pop-up demo; pages without it say what the click would do.
+        let openDemoMessages = () => toast("Opens Sessions on the History tab with this search")
+
         function mountSidebar(root, model, cfg) {
           const filter = { open: false, only: null, hideIdle: false, hideIdleFolders: false, idleAfter: 0 }
           root.classList.add("demo-sidebar")
           root.innerHTML = `<div class="wts-search">
-            <div class="wts-search-field">${desktopPreview.searchField("Search sessions")}<button type="button" class="aclear wts-search-clear" data-sidebar-clear aria-label="Clear search" hidden>${ic("x")}</button></div>
+            <div class="wts-search-field">${desktopPreview.searchField("Search sessions")}<span class="wts-search-end">${messageToggle(false, "Search history in Sessions")}<button type="button" class="aclear wts-search-clear" data-sidebar-clear aria-label="Clear search" hidden>${ic("x")}</button></span></div>
             <div class="wts-filter cp-flt-wrap sfwrap"><button type="button" class="ibtn" data-sfilter data-tip="Filter sessions and folders" aria-label="Filter sessions and folders" aria-haspopup="menu" aria-expanded="false">${ic("filter")}</button><div data-filter-menu></div></div>
           </div><div class="astrip" role="group" aria-label="Activity strip"></div><div class="sidebar-rows"></div>`
           const input = $("input", root),
@@ -5956,6 +6324,11 @@
               strip.hidden = !html
             }
           }
+          // The sidebar is too narrow for excerpts, so the speech bubble (or ⌥↵) opens the pop-up's History tab.
+          const openMessages = () => openDemoMessages(input.value.trim())
+          root.addEventListener("click", (event) => {
+            if (event.target.closest("[data-msgtoggle]")) openMessages()
+          })
           function paint() {
             clear.hidden = !input.value
             rows.innerHTML = renderTree(model, { q: input.value, cfg, filter })
@@ -5976,6 +6349,10 @@
             rows.scrollTop = 0
           }
           input.onkeydown = (event) => {
+            if (event.key === "Enter" && event.altKey && !event.isComposing) {
+              event.preventDefault()
+              return openMessages()
+            }
             if (event.key === "Enter" && !event.isComposing) {
               event.preventDefault()
               rows.querySelector("[data-wts-highlight]")?.click()
@@ -8143,7 +8520,7 @@
           { ...PRS[2], ticket: "PAY-421", status: "In Progress", assignee: "Sam Rivera", state: "open" },
           { ...PRS[1], ticket: "WEB-207", status: "In Review", assignee: "Jo Park", state: "open" },
         ]
-        const TABS = ["All", "Active", "New", "PRs"]
+        const TABS = ["All", "Active", "New", "PRs", "History"]
         const TAB_VISIBILITY_KEY = "loom-demo-hidden-tabs"
         let hiddenTabs = ""
         try {
@@ -8159,11 +8536,12 @@
         const P = {
           tab: visiblePopTabs()[0],
           hl: -1,
-          qs: ["", "", "", ""],
+          qs: ["", "", "", "", ""],
           step: null,
           aq: "",
           typed: false,
           prf: "mine",
+          msg: false,
           footer: true,
           remember: false,
           remembered: null,
@@ -8251,7 +8629,11 @@
                 .join("") || emptyHTML("No matching models", clearBtn)
             )
           }
-          if (P.tab === 0) return renderTree(popM, { nav: true, q, cfg: { ...setCfg, time: true } })
+          if (P.tab === 0) {
+            if (P.msg) return messagesHTML(popQuery().trim(), clearBtn)
+            return renderTree(popM, { nav: true, q, cfg: { ...setCfg, time: true } })
+          }
+          if (P.tab === 4) return messagesHTML(popQuery().trim(), clearBtn)
           if (P.tab === 1) {
             const l = activeList().filter((x) => x.s.title.toLowerCase().includes(q) || folderMatches(x.f, q))
             if (!l.length)
@@ -8329,7 +8711,15 @@
             np = prsNeedingYou()
           const ph = P.step
             ? "Search aliases"
-            : ["Search sessions", "Search sessions", "Search folders", "Search pull requests"][P.tab]
+            : P.tab === 0 && P.msg
+              ? "Search history"
+              : [
+                  "Search sessions",
+                  "Search sessions",
+                  "Search folders",
+                  "Search pull requests",
+                  "Search session history",
+                ][P.tab]
           const count = (i) =>
             i === 1 && n
               ? `<span class="tcount" aria-label="${n} sessions need a look">${n}</span>`
@@ -8348,13 +8738,17 @@
     <span class="ibtn kb" data-tip-html="${P.step ? "alias" : P.tab === 3 ? "prs" : "main"}" aria-label="Keyboard shortcuts">${ic("keyboard")}</span>
     ${P.step ? "" : `<button type="button" class="ibtn" data-tab-visibility data-tip="Visible tabs · F6" aria-label="Visible tabs" aria-haspopup="dialog">${ic("eye")}</button>`}
     <button type="button" class="ibtn" data-close data-tip="Close" aria-label="Close">${ic("x")}</button></div>
-    <div class="pop-s wts-search">${desktopPreview.searchField(ph, popQuery())}</div>
+    <div class="pop-s wts-search">${
+      P.tab === 0 && !P.step
+        ? `<div class="wts-search-field">${desktopPreview.searchField(ph, popQuery())}<span class="wts-search-end">${messageToggle(P.msg)}</span></div>`
+        : desktopPreview.searchField(ph, popQuery())
+    }</div>
     <div class="pop-list" role="tabpanel">${popBody()}</div>${foot}`
           const rows = $$("[data-nav]", pop)
           if (P.hl >= rows.length) P.hl = rows.length - 1
           // Every list keeps its first openable row highlighted, so Enter always acts.
           if (P.hl < 0 && rows.length) {
-            const first = rows.findIndex((r) => r.matches(".sess, .newrow, .prrow, .choice"))
+            const first = rows.findIndex((r) => r.matches(".sess, .newrow, .prrow, .choice, .txtrow"))
             P.hl = first >= 0 ? first : 0
             P.typed = true
             P.src = "typed"
@@ -8403,6 +8797,10 @@
             return paintPop(true)
           }
           if (row.dataset.prn) return openDemoPr(Number(row.dataset.prn))
+          if (row.dataset.msg != null) {
+            pop.blur()
+            return toast(`Opened “${esc(MESSAGE_HITS[+row.dataset.msg].title)}”`)
+          }
           if (row.dataset.act === "more" || row.dataset.act === "less") {
             const f = popM.folders[+row.dataset.f]
             f.limit = row.dataset.act === "more" ? (f.limit || setCfg.per) + setCfg.per : 0
@@ -8452,6 +8850,25 @@
           const q = (s) => e.target.closest(s)
           if (q("input, .remember")) return
           if (q("[data-tab-visibility]")) return openTabVisibility()
+          if (q("[data-preview]")) {
+            toggleHistoryPreview(+q("[data-preview]").dataset.preview)
+            return paintPop("input")
+          }
+          if (q("[data-history-sort]")) {
+            historySort = q("[data-history-sort]").dataset.historySort
+            P.hl = -1
+            return paintPop("input")
+          }
+          if (q("[data-history-scope]")) {
+            historyScope = q("[data-history-scope]").dataset.historyScope
+            P.hl = -1
+            return paintPop("input")
+          }
+          if (q("[data-msgtoggle]")) {
+            P.msg = !P.msg
+            P.hl = -1
+            return paintPop("input")
+          }
           const t = q("[data-tab]")
           if (t) return popTab(+t.dataset.tab)
           const g = q("[data-gotab]")
@@ -8534,16 +8951,23 @@
         $$("[data-pop-example]").forEach((button) =>
           button.addEventListener("click", () => {
             const example = button.dataset.popExample
-            const tab = { pr: 3, sprint: 3, active: 1, alias: 2 }[example]
+            const tab = { pr: 3, sprint: 3, active: 1, alias: 2, messages: 4 }[example]
             if (example === "pr") P.prf = "mine"
             if (example === "sprint") P.prf = "sprint"
-            P.qs[tab] = example === "pr" ? `#${reviewFixtures.refunds.number}` : ""
+            P.qs[tab] =
+              example === "pr" ? `#${reviewFixtures.refunds.number}` : example === "messages" ? "webhook retry" : ""
             P.step = example === "alias" ? newList()[0]?.name : null
             P.aq = ""
             popTab(tab)
             pop.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" })
           }),
         )
+        openDemoMessages = (text) => {
+          P.step = null
+          P.qs[4] = text
+          popTab(4)
+          pop.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" })
+        }
         // The pointer moves the same highlight as the arrow keys.
         pop.addEventListener("pointermove", (e) => {
           const row = e.target.closest("[data-nav]")
@@ -8566,7 +8990,31 @@
             if (!e.repeat) openTabVisibility()
             return
           }
-          if (mod && !P.step && /^[1-4]$/.test(e.key)) {
+          const historyShown = !P.step && (P.tab === 4 || (P.tab === 0 && P.msg))
+          if (historyShown && e.altKey && e.code === "KeyP") {
+            e.preventDefault()
+            historyScope = historyScope === "all" ? "project" : "all"
+            P.hl = -1
+            return paintPop("input")
+          }
+          const highlightedHit = rows[P.hl]?.dataset.msg
+          if (historyShown && highlightedHit != null && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+            const open = historyExpanded === +highlightedHit
+            const field = inInput ? e.target : null
+            const atEnd = !field || field.selectionStart === field.value.length
+            if (atEnd && (e.key === "ArrowRight" ? !open : open)) {
+              e.preventDefault()
+              toggleHistoryPreview(+highlightedHit)
+              return paintPop(inInput ? "input" : true)
+            }
+          }
+          if (e.altKey && e.key === "Enter" && !P.step && P.tab === 0) {
+            e.preventDefault()
+            P.msg = !P.msg
+            P.hl = -1
+            return paintPop("input")
+          }
+          if (mod && !P.step && /^[1-5]$/.test(e.key)) {
             e.preventDefault()
             if (visiblePopTabs().includes(+e.key - 1)) popTab(+e.key - 1)
             return
@@ -8672,6 +9120,40 @@
         paintPop()
         // Right-click works in the pop-up's lists too, with the same menus as the sidebar.
         bindTree(pop, popM, () => paintPop(true), { clicks: false })
+        // History results get Open, Reference in current session and, for archived ones, Unarchive.
+        pop.addEventListener("contextmenu", (e) => {
+          const row = e.target.closest("[data-msg]")
+          if (!row) return
+          e.preventDefault()
+          const hit = MESSAGE_HITS[+row.dataset.msg]
+          openMenu(e.clientX, e.clientY, [
+            ["Open", () => toast(`Opened “${esc(hit.title)}”`)],
+            [
+              historyExpanded === +row.dataset.msg ? "Hide preview" : "Preview",
+              () => {
+                toggleHistoryPreview(+row.dataset.msg)
+                paintPop(true)
+              },
+            ],
+            [
+              "Reference in current session",
+              () => toast(`Adds “See message msg_… in earlier session ${esc(hit.title)} (ses_…)” to the prompt`),
+            ],
+            ...(hit.archived
+              ? [
+                  "-",
+                  [
+                    "Unarchive",
+                    () => {
+                      hit.archived = false
+                      paintPop(true)
+                      toast(`Unarchived “${esc(hit.title)}”`)
+                    },
+                  ],
+                ]
+              : []),
+          ])
+        })
         document.addEventListener("keydown", (e) => {
           if ((isMac ? e.metaKey : e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "e") {
             e.preventDefault()

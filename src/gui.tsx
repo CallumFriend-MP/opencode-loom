@@ -62,6 +62,10 @@ import {
   type ReviewCheckout,
   type ReviewPrItem,
   type ReviewPrSearch,
+  type SessionTextMatch,
+  type SessionTextPreview,
+  type SessionTextResult,
+  type SessionTextSearch,
   type SprintPullRequest,
   type SprintPullRequests,
   type SprintTicket,
@@ -110,7 +114,10 @@ const GIT_FOLDER_PRIORITY = {
 } as const
 type GitFolderActivity = keyof typeof GIT_FOLDER_PRIORITY
 const DEFAULT_DIFF_CONTEXT_LINES = 3
-const DIALOG_TABS = ["all", "active", "new", "prs"] as const
+const MESSAGE_SEARCH_DEBOUNCE_MS = 250
+const MESSAGE_CACHE_SIZE = 20
+const MESSAGE_SEARCH_SETTING = `"experimental": { "sqlite_fts": true }`
+const DIALOG_TABS = ["all", "active", "new", "prs", "messages"] as const
 type DialogTab = (typeof DIALOG_TABS)[number]
 // The PRs tab's lists, in the order Left and Right move through them.
 type PrView = "mine" | "requested" | "sprint"
@@ -824,6 +831,54 @@ export default Plugin.define({
       "dialog.active": "Active",
       "dialog.new": "New",
       "dialog.prs": "PRs",
+      "dialog.messages": "History",
+      "messages.search": "Search session history",
+      "messages.intro":
+        "Finds sessions by what was said in them: your prompts, the agent's replies and compaction summaries.",
+      "messages.syntax": 'Use "quotes" for an exact phrase, word* for a prefix and AND to require every word.',
+      "messages.unsupported":
+        "History search isn't available: the SQLite in this OpenCode can't build the full-text index it needs.",
+      "messages.scope": "Switch where to search",
+      "messages.scope.all": "All projects",
+      "messages.count.one": "1 session",
+      "messages.count.other": "{{count}} sessions",
+      "messages.limited": "Top matches only",
+      "messages.limitedHint": "Only the best matches are shown. Add words to narrow it down.",
+      "messages.kind.user": "You",
+      "messages.kind.assistant": "Agent",
+      "messages.kind.compaction": "Summary",
+      "messages.kind.title": "Title",
+      "messages.titleMatch": "Matched the title",
+      "messages.fork": "Fork",
+      "messages.open": "Open",
+      "messages.unarchive": "Unarchive",
+      "messages.reference": "Reference in current session",
+      "messages.referenceText": "See earlier session “{{title}}” ({{id}}). ",
+      "messages.referenceMessage": "See message {{message}} in earlier session “{{title}}” ({{id}}). ",
+      "messages.kind.subagent": "Subagent",
+      "messages.sort": "Sort by",
+      "messages.sort.best": "Best match",
+      "messages.sort.newest": "Newest",
+      "messages.preview": "Preview",
+      "messages.hidePreview": "Hide preview",
+      "messages.previewLoading": "Reading the conversation…",
+      "messages.previewFailed": "Couldn't read this part of the session",
+      "messages.previewEmpty": "No text around this match",
+      "messages.searching": "Searching…",
+      "messages.none": "No session mentions that",
+      "messages.archived": "Archived",
+      "messages.searchShort": "Search history",
+      "messages.toggleOn": "Search history instead of titles",
+      "messages.toggleOff": "Search session titles",
+      "messages.toggleOpen": "Search history in Sessions",
+      "messages.unavailable":
+        "History search uses OpenCode's experimental full-text index, which is off. Add this to your opencode.json(c) to turn it on:",
+      "messages.unavailableNote":
+        "Or set OPENCODE_FLAGS=sqlite_fts. OpenCode builds the index in the background, so older sessions show up as it finishes.",
+      "messages.copySetting": "Copy setting",
+      "messages.copied": "Setting copied",
+      "messages.failed": "Search failed",
+      "command.searchMessages": "Search session history",
       "dialog.tabVisibility": "Visible tabs",
       "dialog.tabVisibilityDescription": "Choose which tabs to show in Sessions. At least one tab stays visible.",
       "hints.title": "Keyboard shortcuts",
@@ -833,6 +888,9 @@ export default Plugin.define({
       "hints.open": "open",
       "hints.create": "create",
       "hints.search": "search",
+      "hints.messages": "search history",
+      "hints.preview": "preview",
+      "hints.scope": "this project or all",
       "hints.close": "close",
       "hints.back": "back",
       "hints.review": "review here",
@@ -1875,11 +1933,17 @@ export default Plugin.define({
     }
     const [error, setError] = createSignal<unknown>()
     const [query, setQuery] = createSignal("")
-    // Each pop-up tab searches something different, so each keeps its own text; all four clear when the pop-up opens.
+    // Each pop-up tab searches something different, so each keeps its own text; all of them clear when the pop-up opens.
     const [dialogQuery, setDialogQuery] = createSignal("")
     const [activeQuery, setActiveQuery] = createSignal("")
     const [newQuery, setNewQuery] = createSignal("")
     const [prQuery, setPrQuery] = createSignal("")
+    const [messagesQuery, setMessagesQuery] = createSignal("")
+    type MessageScope = "all" | "project"
+    const [messageScope, setMessageScope] = createSignal<MessageScope>("all")
+    const [messageSort, setMessageSort] = createSignal<"best" | "newest">("best")
+    // History search answers by project choice and text, most recent last.
+    const messageCache = new Map<string, SessionTextSearch>()
 
     type ProjectInfo = Awaited<ReturnType<OpenCodeClient["project"]["list"]>>[number]
     // Every project the server knows, including the ones the sidebar leaves out, so their sessions don't look new.
@@ -5074,6 +5138,7 @@ export default Plugin.define({
       narrow?: () => Narrow | undefined,
     ) => {
       const needle = createMemo(() => query().trim().toLowerCase())
+      const [messages, setMessages] = createSignal(false)
       const groups = createMemo(() => groupsFor(needle(), narrow?.()))
       const keep = () => narrow?.()?.session
       const flatWorktrees = createMemo(() => flatOf(groups()))
@@ -5091,6 +5156,9 @@ export default Plugin.define({
         sidebar,
         query,
         set,
+        /** The search box looks through what was said in sessions instead of their titles. */
+        messages,
+        setMessages,
         /** A strip group narrows the sessions, so collapsed folders open to show its matches. */
         narrowed: () => !!narrow?.()?.focus,
         /** A search or a session state filter narrows the list, so folders list every match instead of a first few. */
@@ -5653,6 +5721,7 @@ export default Plugin.define({
       )
     }
 
+    const isMac = ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
     const Tree = (props: { flat?: boolean; onPick?: () => void }) => {
       const search = useContext(SearchContext)
       let scrollTimer: ReturnType<typeof setTimeout> | undefined
@@ -5718,10 +5787,29 @@ export default Plugin.define({
       }
       createEffect(() => {
         search.query()
+        search.messages()
         markFirstMatch()
       })
       onCleanup(() => cancelAnimationFrame(firstFrame))
+      // The sidebar is too narrow for excerpts, so its toggle hands the search to the pop-up's History tab; the pop-up
+      // switches its own list in place.
+      const toggleMessages = () => {
+        if (search.sidebar) return showMessageSearch(search.query().trim())
+        search.setMessages(!search.messages())
+        root?.querySelector<HTMLInputElement>(".wts-search input")?.focus()
+      }
+      const toggleLabel = () =>
+        search.sidebar
+          ? ctx.t("messages.toggleOpen")
+          : search.messages()
+            ? ctx.t("messages.toggleOff")
+            : ctx.t("messages.toggleOn")
       const openFirstMatch = (event: KeyboardEvent) => {
+        if (event.key === "Enter" && event.altKey && !event.isComposing && event.target instanceof HTMLInputElement) {
+          event.preventDefault()
+          toggleMessages()
+          return
+        }
         if (!search.sidebar || event.key !== "Enter" || event.isComposing || !firstMatch?.isConnected) return
         if (!(event.target instanceof HTMLInputElement)) return
         event.preventDefault()
@@ -5762,28 +5850,44 @@ export default Plugin.define({
       }
       return (
         <div class="wts" ref={root}>
-          <div class="wts-search" onKeyDown={openFirstMatch}>
+          <div class="wts-search" data-wts-message-toggle onKeyDown={openFirstMatch}>
             <div class="wts-search-field">
               <ui.TextInput
                 type="search"
-                label={ctx.t("search")}
-                placeholder={ctx.t("search")}
+                label={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search")}
+                placeholder={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search")}
                 value={search.query()}
                 onInput={search.set}
               />
-              <Show when={search.query()}>
-                <ui.IconButton
-                  icon="close-small"
-                  size="small"
-                  variant="ghost-muted"
-                  label={ctx.t("dialog.clearSearch")}
-                  class="wts-search-clear"
-                  onClick={(event) => {
-                    search.set("")
-                    ;(event.currentTarget as HTMLElement).parentElement?.querySelector("input")?.focus()
-                  }}
-                />
-              </Show>
+              <span class="wts-search-end">
+                <ui.Tooltip placement="bottom" value={toggleLabel()} keys={[isMac ? "⌥" : "Alt", "↵"]}>
+                  <ui.IconButton
+                    icon="speech-bubble"
+                    size="small"
+                    variant="ghost-muted"
+                    label={toggleLabel()}
+                    class="wts-search-mode"
+                    pressed={search.sidebar ? undefined : search.messages()}
+                    onClick={toggleMessages}
+                  />
+                </ui.Tooltip>
+                <Show when={search.query()}>
+                  <ui.IconButton
+                    icon="close-small"
+                    size="small"
+                    variant="ghost-muted"
+                    label={ctx.t("dialog.clearSearch")}
+                    class="wts-search-clear"
+                    onClick={(event) => {
+                      search.set("")
+                      ;(event.currentTarget as HTMLElement)
+                        .closest(".wts-search-field")
+                        ?.querySelector("input")
+                        ?.focus()
+                    }}
+                  />
+                </Show>
+              </span>
             </div>
             <Show when={search.sidebar}>
               <SidebarFilter />
@@ -5793,67 +5897,80 @@ export default Plugin.define({
             <ActivityStrip />
           </Show>
           <Show
-            when={search.groups()}
+            when={!search.messages()}
             fallback={
-              <Show
-                when={error()}
-                fallback={
-                  <EmptyState>
-                    <ui.Loader size="small" /> {ctx.t("loading")}
-                  </EmptyState>
-                }
-              >
-                <EmptyState
-                  actions={
-                    <ui.Button size="small" variant="ghost" onClick={() => void load(true)}>
-                      {ctx.t("retry")}
-                    </ui.Button>
-                  }
-                >
-                  {ctx.t("failed")}
-                </EmptyState>
-              </Show>
+              <MessageResults
+                query={search.query}
+                set={search.set}
+                onPick={props.onPick}
+                listRef={bindList}
+                onScroll={onScroll}
+              />
             }
           >
-            {(list) => (
-              <Show
-                when={list().length > 0}
-                fallback={
+            <Show
+              when={search.groups()}
+              fallback={
+                <Show
+                  when={error()}
+                  fallback={
+                    <EmptyState>
+                      <ui.Loader size="small" /> {ctx.t("loading")}
+                    </EmptyState>
+                  }
+                >
                   <EmptyState
                     actions={
-                      <Show when={!search.sidebar && search.query().trim()}>{<ClearSearch set={search.set} />}</Show>
+                      <ui.Button size="small" variant="ghost" onClick={() => void load(true)}>
+                        {ctx.t("retry")}
+                      </ui.Button>
                     }
                   >
-                    {search.sidebar && search.query().trim() ? (
-                      <span class="wts-empty-search">{ctx.t("empty.search")}</span>
-                    ) : (
-                      ctx.t("empty")
-                    )}
+                    {ctx.t("failed")}
                   </EmptyState>
-                }
-              >
-                <div class="wts-list-frame">
-                  <div class="wts-list" ref={bindList} onScroll={onScroll}>
-                    <Show
-                      when={!(search.sidebar && sidebarFiltered())}
-                      fallback={<StripFilteredList flat={props.flat} onPick={props.onPick} />}
+                </Show>
+              }
+            >
+              {(list) => (
+                <Show
+                  when={list().length > 0}
+                  fallback={
+                    <EmptyState
+                      actions={
+                        <Show when={!search.sidebar && search.query().trim()}>{<ClearSearch set={search.set} />}</Show>
+                      }
                     >
-                      <SidebarRows flat={props.flat} onPick={props.onPick} />
-                    </Show>
+                      {search.sidebar && search.query().trim() ? (
+                        <span class="wts-empty-search">{ctx.t("empty.search")}</span>
+                      ) : (
+                        ctx.t("empty")
+                      )}
+                    </EmptyState>
+                  }
+                >
+                  <div class="wts-list-frame">
+                    <div class="wts-list" ref={bindList} onScroll={onScroll}>
+                      <Show
+                        when={!(search.sidebar && sidebarFiltered())}
+                        fallback={<StripFilteredList flat={props.flat} onPick={props.onPick} />}
+                      >
+                        <SidebarRows flat={props.flat} onPick={props.onPick} />
+                      </Show>
+                    </div>
+                    <div
+                      class="wts-scroll-thumb"
+                      ref={thumb}
+                      data-idle=""
+                      aria-hidden="true"
+                      onPointerDown={onThumbDown}
+                      onPointerMove={onThumbMove}
+                      onPointerUp={onThumbUp}
+                      onPointerCancel={onThumbUp}
+                    />
                   </div>
-                  <div
-                    class="wts-scroll-thumb"
-                    ref={thumb}
-                    data-idle=""
-                    aria-hidden="true"
-                    onPointerDown={onThumbDown}
-                    onPointerMove={onThumbMove}
-                    onPointerUp={onThumbUp}
-                    onPointerCancel={onThumbUp}
-                  />
-                </div>
-              </Show>
-            )}
+                </Show>
+              )}
+            </Show>
           </Show>
         </div>
       )
@@ -6256,6 +6373,21 @@ export default Plugin.define({
       },
     }))
 
+    // Opens the History tab, with `text` as its search when given.
+    const showMessageSearch = (text?: string) => {
+      if (!dialog) openDialog("messages")
+      else if (visibleTabs().includes("messages")) setDialogTab("messages")
+      else setDialogTabSignal({ tab: "messages", direct: true })
+      if (text !== undefined) setMessagesQuery(text)
+    }
+    ctx.add(Command, (): Command => ({
+      id: "search-messages",
+      title: ctx.t("command.searchMessages"),
+      group: ctx.t("title"),
+      section: "navigation",
+      run: () => showMessageSearch(),
+    }))
+
     // Shift+Tab also opens the pop-up, except where it still has a job: moving back through form fields, and inside
     // dialogs, menus and lists. The message box and plain page focus are taken over; the open pop-up cycles its tabs.
     const shiftTab = (event: KeyboardEvent) => {
@@ -6341,6 +6473,528 @@ export default Plugin.define({
             </For>
           </div>
         </Show>
+      </div>
+    )
+
+    // Drops the common markdown markers from an excerpt, so agent replies read as text: fences, headings, bullets,
+    // bold, inline code ticks and link targets.
+    const plainText = (markdown: string) =>
+      markdown
+        .replace(/^\s*```[^\n]*$/gm, "")
+        .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+        .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
+        .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, "$1")
+        .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "$1")
+        .replace(/`([^`\n]+)`/g, "$1")
+        // Excerpts are cut mid-text, so a marker can lose its partner at the edge.
+        .replace(/\*\*|`/g, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+
+    // Marks the search's words in a snippet, as the index matches them: case-insensitively and by word prefix.
+    // AND, OR and NOT are operators only in capitals, as the index reads them, and a word after NOT is excluded.
+    const markTerms = (snippet: string, query: string) => {
+      const words = query.match(/[\p{L}\p{N}_]+/gu) ?? []
+      const terms = [
+        ...new Set(
+          words
+            .filter((word, index) => !["AND", "OR", "NOT"].includes(word) && words[index - 1] !== "NOT")
+            .map((word) => word.toLowerCase()),
+        ),
+      ].sort((a, b) => b.length - a.length)
+      if (terms.length === 0) return snippet
+      const pattern = new RegExp(
+        `(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
+        "giu",
+      )
+      return snippet.split(pattern).map((part, index) => (index % 2 ? <mark>{part}</mark> : part))
+    }
+
+    // Sessions whose text matches `query`, through OpenCode's full-text index. Typing searches after a short pause; an
+    // empty query asks once anyway, so a missing index shows its setup note straight away. Answers are kept per text
+    // and project choice, so showing the list again draws the last answer at once while a fresh one loads.
+    const MessageResults = (props: {
+      query: () => string
+      set: (value: string) => void
+      onPick?: () => void
+      listRef?: (element: HTMLDivElement) => void
+      onScroll?: (event: Event) => void
+    }) => {
+      type Searched = { query: string; scope: MessageScope; value: SessionTextSearch }
+      const [result, setResult] = createSignal<Searched>()
+      const [expanded, setExpanded] = createSignal<string>()
+      // The project of the session on screen, which the second chip narrows the search to.
+      // Compared by value: the open session and the project list update often, and a new object would search again.
+      const here = createMemo(
+        () => {
+          const directory = ctx.sessions.current()?.directory
+          if (!directory) return undefined
+          // A session outside every listed project belongs to OpenCode's catch-all project for folders without git,
+          // which a folder name would misdescribe, so the chip only shows inside a listed project.
+          // Projects can nest (a repo inside a folder that is itself a project), so the deepest folder holding the
+          // session names it.
+          let best: { name: string; depth: number } | undefined
+          for (const row of projects() ?? [])
+            for (const folder of row.directories)
+              if ((directory === folder || directory.startsWith(`${folder}/`)) && folder.length > (best?.depth ?? -1))
+                best = { name: row.name, depth: folder.length }
+          return best ? { directory, name: best.name } : undefined
+        },
+        undefined,
+        { equals: (a, b) => a?.directory === b?.directory && a?.name === b?.name },
+      )
+      const scope = (): MessageScope => (here() ? messageScope() : "all")
+      const cacheKey = (text: string, scoped: MessageScope) =>
+        `${scoped}\n${scoped === "project" ? here()?.directory : ""}\n${text}`
+      let seq = 0
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const run = (text: string, scoped: MessageScope) => {
+        const current = ++seq
+        const rpc = server()?.client.rpc(Loom)
+        if (!rpc) return setResult({ query: text, scope: scoped, value: { status: "error", results: [] } })
+        const directory = here()?.directory
+        const key = cacheKey(text, scoped)
+        ;(
+          rpc.sessionTextSearch(
+            { query: text, scope: scoped },
+            scoped === "project" && directory ? { location: { directory } } : undefined,
+          ) as Promise<SessionTextSearch>
+        )
+          .catch((cause: unknown): SessionTextSearch => ({
+            status: "error",
+            message: cause instanceof Error ? cause.message : String(cause),
+            results: [],
+          }))
+          .then((value) => {
+            if (value.status !== "error") {
+              messageCache.delete(key)
+              messageCache.set(key, value)
+              if (messageCache.size > MESSAGE_CACHE_SIZE) messageCache.delete(messageCache.keys().next().value!)
+            }
+            if (current === seq) setResult({ query: text, scope: scoped, value })
+          })
+      }
+      createEffect(() => {
+        const text = props.query().trim()
+        const scoped = scope()
+        clearTimeout(timer)
+        setExpanded(undefined)
+        const cached = messageCache.get(cacheKey(text, scoped))
+        if (cached) setResult({ query: text, scope: scoped, value: cached })
+        timer = setTimeout(() => run(text, scoped), text && !cached ? MESSAGE_SEARCH_DEBOUNCE_MS : 0)
+      })
+      onCleanup(() => {
+        clearTimeout(timer)
+        seq++
+      })
+      const rerun = () => run(text(), scope())
+      // Archiving or unarchiving from a result's menu changes its badge, so the results are fetched again.
+      createEffect(() => {
+        const data = server()?.data
+        if (!data) return
+        const stops = [data.on("session.archived", rerun), data.on("session.unarchived", rerun)]
+        onCleanup(() => stops.forEach((stop) => stop()))
+      })
+      const text = () => props.query().trim()
+      const settled = () => result()?.query === text() && result()?.scope === scope()
+      const status = () => result()?.value.status
+      const latest = (item: SessionTextResult) => Math.max(0, ...item.matches.map((match) => match.time ?? 0))
+      const results = () => {
+        const list = result()?.query ? (result()?.value.results ?? []) : []
+        return messageSort() === "newest" ? [...list].sort((a, b) => latest(b) - latest(a)) : list
+      }
+      const copySetting = () =>
+        void navigator.clipboard
+          .writeText(MESSAGE_SEARCH_SETTING)
+          .then(() => ctx.toast.show({ variant: "success", title: ctx.t("messages.copied") }))
+      const titleOf = (item: SessionTextResult) => item.title || ctx.t("untitled")
+      const anchorOf = (item: SessionTextResult) => item.matches.find((match) => match.messageID && match.session)
+
+      // Puts a pointer to the match in the open session's prompt; with the index on, the agent can read around it.
+      const reference = (item: SessionTextResult): MenuAction | undefined => {
+        const screen = ctx.screen.current()
+        if (!screen || ctx.sessions.current()?.id === item.sessionID) return undefined
+        const anchor = anchorOf(item)
+        return {
+          label: ctx.t("messages.reference"),
+          run: () => {
+            props.onPick?.()
+            screen.composer.insert(
+              anchor
+                ? ctx.t("messages.referenceMessage", {
+                    title: titleOf(item),
+                    id: anchor.session!,
+                    message: anchor.messageID!,
+                  })
+                : ctx.t("messages.referenceText", { title: titleOf(item), id: item.sessionID }),
+            )
+            screen.composer.focus()
+          },
+        }
+      }
+      const resultMenu = (item: SessionTextResult): MenuEntry[] => {
+        const row = sessionsById().get(item.sessionID)
+        const open: MenuAction = {
+          label: ctx.t("messages.open"),
+          run: () => {
+            props.onPick?.()
+            openSession(item.sessionID)
+          },
+        }
+        const preview: MenuAction | undefined = anchorOf(item)
+          ? {
+              label: expanded() === item.sessionID ? ctx.t("messages.hidePreview") : ctx.t("messages.preview"),
+              run: () => togglePreview(item.sessionID),
+            }
+          : undefined
+        const rest: MenuEntry[] = row
+          ? sessionMenu(row)
+          : item.archived
+            ? [
+                {
+                  label: ctx.t("messages.unarchive"),
+                  run: () => void setArchived(item.sessionID, false),
+                },
+              ]
+            : []
+        const linked = reference(item)
+        return [
+          open,
+          ...(preview ? [preview] : []),
+          ...(linked ? [linked] : []),
+          ...(rest.length ? ["separator" as const, ...rest] : []),
+        ]
+      }
+      const who = (match: Pick<SessionTextMatch, "kind" | "time" | "subagent">) =>
+        [
+          match.subagent ? ctx.t("messages.kind.subagent") : ctx.t(`messages.kind.${match.kind}`),
+          match.time ? relativeTime(match.time, labelNow()) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+
+      // One result at a time shows the messages around its first match, read from the session's history.
+      const [previews, setPreviews] = createSignal<Record<string, SessionTextPreview | "loading">>({})
+      const togglePreview = (sessionID: string) => {
+        if (expanded() === sessionID) return setExpanded(undefined)
+        setExpanded(sessionID)
+        const item = results().find((entry) => entry.sessionID === sessionID)
+        const anchor = item && anchorOf(item)
+        if (!anchor) return
+        const key = `${anchor.session}\n${anchor.messageID}`
+        revealPreview(sessionID)
+        // A failed read is tried again the next time the preview opens.
+        const existing = previews()[key]
+        if (existing === "loading" || existing?.status === "ok") return
+        setPreviews((all) => ({ ...all, [key]: "loading" }))
+        const rpc = server()?.client.rpc(Loom)
+        ;(
+          (rpc?.sessionTextRead({ sessionID: anchor.session!, messageID: anchor.messageID! }) ??
+            Promise.reject(new Error(ctx.t("messages.failed")))) as Promise<SessionTextPreview>
+        )
+          .catch((cause: unknown): SessionTextPreview => ({
+            status: "error",
+            message: cause instanceof Error ? cause.message : String(cause),
+            messages: [],
+          }))
+          .then((value) => {
+            setPreviews((all) => ({ ...all, [key]: value }))
+            if (expanded() === sessionID) revealPreview(sessionID)
+          })
+      }
+      // Scrolls the result and its preview into view once drawn, so a preview opened at the bottom isn't hidden.
+      const revealPreview = (sessionID: string) =>
+        requestAnimationFrame(() =>
+          list
+            ?.querySelector(`[data-result="${CSS.escape(sessionID)}"]`)
+            ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+        )
+      const previewOf = (item: SessionTextResult) => {
+        const anchor = anchorOf(item)
+        return anchor ? previews()[`${anchor.session}\n${anchor.messageID}`] : undefined
+      }
+
+      let list: HTMLDivElement | undefined
+      // ⌥P switches where to search; → and ← open and close the highlighted row's preview.
+      const keys = (event: KeyboardEvent) => {
+        // Keys the pop-up already acted on (switching tabs), and keys aimed at a menu or a dialog stacked on top.
+        if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || menu()) return
+        const owner = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null
+        if (owner && list && !owner.contains(list)) return
+        // Swallowed even with no project to switch to, so the key doesn't type a character (⌥P is π on a Mac).
+        if (event.altKey && !event.shiftKey && event.code === "KeyP") {
+          event.preventDefault()
+          event.stopPropagation()
+          if (here()) setMessageScope(scope() === "all" ? "project" : "all")
+          return
+        }
+        if (event.altKey || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) return
+        // In the search box the arrows keep moving the caret until it reaches the end of the text.
+        const field = event.target instanceof HTMLInputElement ? event.target : undefined
+        if (field && (field.selectionStart !== field.value.length || field.selectionEnd !== field.value.length)) return
+        const row = list?.querySelector<HTMLElement>(".wts-text-row[data-wts-highlight]")
+        const sessionID = row?.dataset.sessionId
+        if (!sessionID || !list?.closest("[data-wts-keys]")) return
+        const open = expanded() === sessionID
+        if (event.key === "ArrowRight" ? open : !open) return
+        event.preventDefault()
+        event.stopPropagation()
+        togglePreview(sessionID)
+      }
+      document.addEventListener("keydown", keys, true)
+      onCleanup(() => document.removeEventListener("keydown", keys, true))
+      // Escape closes an open preview before it clears the search. The pop-up handles Escape on the document, so this
+      // listens on the window, which sees the key first.
+      const escape = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.isComposing || !expanded() || menu()) return
+        const owner = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null
+        if (owner && list && !owner.contains(list)) return
+        event.preventDefault()
+        event.stopPropagation()
+        setExpanded(undefined)
+      }
+      window.addEventListener("keydown", escape, true)
+      onCleanup(() => window.removeEventListener("keydown", escape, true))
+
+      return (
+        <>
+          <Show when={here() && status() !== "unavailable" && status() !== "unsupported"}>
+            <ui.Tooltip placement="bottom" value={ctx.t("messages.scope")} keys={[isMac ? "⌥" : "Alt", "P"]}>
+              <div class="wts-text-scope" role="radiogroup" aria-label={ctx.t("messages.scope")}>
+                <For each={["all", "project"] as const}>
+                  {(value) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      class="wts-text-chip"
+                      aria-checked={scope() === value}
+                      onClick={() => setMessageScope(value)}
+                    >
+                      {value === "all" ? ctx.t("messages.scope.all") : here()?.name}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </ui.Tooltip>
+          </Show>
+          <Switch
+            fallback={
+              <div class="wts-list-frame">
+                <div class="wts-text-status">
+                  <span aria-live="polite" title={result()?.value.limited ? ctx.t("messages.limitedHint") : undefined}>
+                    {result()?.value.limited
+                      ? ctx.t("messages.limited")
+                      : ctx.plural("messages.count", results().length)}
+                  </span>
+                  <Show when={!settled()}>
+                    <span class="wts-spinner" title={ctx.t("messages.searching")} />
+                  </Show>
+                  <Show when={results().length > 1}>
+                    <span class="wts-text-sort" role="radiogroup" aria-label={ctx.t("messages.sort")}>
+                      <For each={["best", "newest"] as const}>
+                        {(value) => (
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={messageSort() === value}
+                            onClick={() => setMessageSort(value)}
+                          >
+                            {ctx.t(`messages.sort.${value}`)}
+                          </button>
+                        )}
+                      </For>
+                    </span>
+                  </Show>
+                </div>
+                <div
+                  class="wts-list wts-active-list wts-text-list"
+                  role="listbox"
+                  aria-label={ctx.t("dialog.messages")}
+                  aria-busy={!settled()}
+                  ref={(element) => {
+                    list = element
+                    props.listRef?.(element)
+                  }}
+                  onScroll={props.onScroll}
+                >
+                  <For each={results()}>
+                    {(item) => (
+                      <div role="group" aria-label={titleOf(item)} data-result={item.sessionID}>
+                        <button
+                          type="button"
+                          role="option"
+                          class="wts-row wts-session-row wts-text-row"
+                          classList={{ "wts-active": activeID() === item.sessionID }}
+                          data-session-id={item.sessionID}
+                          aria-expanded={anchorOf(item) ? expanded() === item.sessionID : undefined}
+                          title={titleOf(item)}
+                          onClick={() => {
+                            props.onPick?.()
+                            openSession(item.sessionID)
+                          }}
+                          onContextMenu={(event) => openMenu(event, resultMenu(item))}
+                        >
+                          <span class="wts-stack">
+                            <span class="wts-text-head">
+                              <span class="wts-label">{titleOf(item)}</span>
+                              <Show when={item.fork}>
+                                <span class="wts-badge">{ctx.t("messages.fork")}</span>
+                              </Show>
+                              <Show when={item.archived}>
+                                <span class="wts-badge">{ctx.t("messages.archived")}</span>
+                              </Show>
+                              <span class="wts-muted wts-context" title={item.directory}>
+                                {basename(item.directory)}
+                              </span>
+                              <Show when={anchorOf(item)}>
+                                <span
+                                  class="wts-add wts-text-expand"
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={
+                                    expanded() === item.sessionID
+                                      ? ctx.t("messages.hidePreview")
+                                      : ctx.t("messages.preview")
+                                  }
+                                  title={`${expanded() === item.sessionID ? ctx.t("messages.hidePreview") : ctx.t("messages.preview")} (→)`}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    togglePreview(item.sessionID)
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key !== "Enter" && event.key !== " ") return
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                    togglePreview(item.sessionID)
+                                  }}
+                                >
+                                  <ui.Icon
+                                    name={expanded() === item.sessionID ? "chevron-down" : "chevron-right"}
+                                    size="small"
+                                  />
+                                </span>
+                              </Show>
+                            </span>
+                            <For each={item.matches}>
+                              {(match) => (
+                                <Show
+                                  when={match.kind !== "title"}
+                                  fallback={<span class="wts-text-snippet">{ctx.t("messages.titleMatch")}</span>}
+                                >
+                                  <span class="wts-text-snippet">
+                                    <span class="wts-text-who">{who(match)}</span>
+                                    {markTerms(plainText(match.text), result()?.query ?? "")}
+                                  </span>
+                                </Show>
+                              )}
+                            </For>
+                          </span>
+                        </button>
+                        <Show when={expanded() === item.sessionID}>
+                          <div class="wts-text-preview">
+                            <Switch>
+                              <Match when={previewOf(item) === "loading" || !previewOf(item)}>
+                                <span class="wts-text-preview-note">
+                                  <span class="wts-spinner" /> {ctx.t("messages.previewLoading")}
+                                </span>
+                              </Match>
+                              <Match when={(previewOf(item) as SessionTextPreview).status !== "ok"}>
+                                <span class="wts-text-preview-note">
+                                  {(previewOf(item) as SessionTextPreview).message || ctx.t("messages.previewFailed")}
+                                </span>
+                              </Match>
+                              <Match when={(previewOf(item) as SessionTextPreview).messages.length === 0}>
+                                <span class="wts-text-preview-note">{ctx.t("messages.previewEmpty")}</span>
+                              </Match>
+                              <Match when={true}>
+                                <For each={(previewOf(item) as SessionTextPreview).messages}>
+                                  {(message) => (
+                                    <div
+                                      class="wts-text-preview-message"
+                                      classList={{
+                                        "wts-text-preview-anchor": message.messageID === anchorOf(item)?.messageID,
+                                      }}
+                                    >
+                                      <span class="wts-text-who">
+                                        {who({ ...message, subagent: anchorOf(item)?.subagent })}
+                                      </span>
+                                      {markTerms(plainText(message.text), result()?.query ?? "")}
+                                    </div>
+                                  )}
+                                </For>
+                              </Match>
+                            </Switch>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </div>
+            }
+          >
+            <Match when={status() === "unavailable"}>
+              <EmptyState
+                actions={
+                  <ui.Button size="small" variant="ghost" onClick={copySetting}>
+                    {ctx.t("messages.copySetting")}
+                  </ui.Button>
+                }
+              >
+                <span class="wts-text-setup wts-text-unavailable">
+                  {ctx.t("messages.unavailable")}
+                  <code>{MESSAGE_SEARCH_SETTING}</code>
+                  <span>{ctx.t("messages.unavailableNote")}</span>
+                </span>
+              </EmptyState>
+            </Match>
+            <Match when={status() === "unsupported"}>
+              <EmptyState>{ctx.t("messages.unsupported")}</EmptyState>
+            </Match>
+            <Match when={!text()}>
+              <EmptyState>
+                <span class="wts-text-setup">
+                  {ctx.t("messages.intro")}
+                  <span>{ctx.t("messages.syntax")}</span>
+                </span>
+              </EmptyState>
+            </Match>
+            <Match when={!settled() && results().length === 0}>
+              <EmptyState>
+                <ui.Loader size="small" /> {ctx.t("messages.searching")}
+              </EmptyState>
+            </Match>
+            <Match when={settled() && status() === "error"}>
+              <EmptyState
+                actions={
+                  <ui.Button size="small" variant="ghost" onClick={rerun}>
+                    {ctx.t("retry")}
+                  </ui.Button>
+                }
+              >
+                {result()?.value.message || ctx.t("messages.failed")}
+              </EmptyState>
+            </Match>
+            <Match when={settled() && results().length === 0}>
+              <EmptyState actions={<ClearSearch set={props.set} />}>{ctx.t("messages.none")}</EmptyState>
+            </Match>
+          </Switch>
+        </>
+      )
+    }
+
+    const MessageSearch = (props: { onPick?: () => void }) => (
+      <div class="wts">
+        <div class="wts-search">
+          <ui.TextInput
+            type="search"
+            label={ctx.t("messages.search")}
+            placeholder={ctx.t("messages.search")}
+            value={messagesQuery()}
+            onInput={setMessagesQuery}
+          />
+        </div>
+        <MessageResults query={messagesQuery} set={setMessagesQuery} onPick={props.onPick} />
       </div>
     )
 
@@ -7624,6 +8278,9 @@ export default Plugin.define({
     }
 
     type HintLabel =
+      | "hints.messages"
+      | "hints.preview"
+      | "hints.scope"
       | "hints.tabs"
       | "hints.tabVisibility"
       | "hints.jump"
@@ -7639,7 +8296,6 @@ export default Plugin.define({
       | "hints.noCheckout"
     // An optional second set of keys does the same thing, shown as "keys / other keys".
     type Hint = [readonly string[], HintLabel, (readonly string[])?]
-    const isMac = ctx.desktop?.os === "macos" || (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform))
     const noCheckoutHint = (): Hint => [[isMac ? "⇧" : "Shift", "↵"], "hints.noCheckout", [isMac ? "⌥" : "Alt", "↵"]]
     // The pop-up's keyboard shortcuts: all of them in the keyboard button's tooltip, the essentials in the footer.
     const hintList = (essentials = false): Hint[] => {
@@ -7667,7 +8323,7 @@ export default Plugin.define({
       if (essentials) return [tabs, ...prFilterKeys, move, open, ...prOpenKeys, actions]
       return [
         tabs,
-        [[...ctx.keybinds.keys("mod+1").slice(0, -1), "1–4"], "hints.jump"],
+        [[...ctx.keybinds.keys("mod+1").slice(0, -1), `1–${DIALOG_TABS.length}`], "hints.jump"],
         [["F6"], "hints.tabVisibility"],
         ...prFilterKeys,
         move,
@@ -7675,6 +8331,13 @@ export default Plugin.define({
         ...prOpenKeys,
         actions,
         [ctx.keybinds.keys("mod+f"), "hints.search"],
+        ...(dialogTab() === "all" ? [[[isMac ? "⌥" : "Alt", "↵"], "hints.messages"] as Hint] : []),
+        ...(dialogTab() === "messages"
+          ? ([
+              [["→", "←"], "hints.preview"],
+              [[isMac ? "⌥" : "Alt", "P"], "hints.scope"],
+            ] as Hint[])
+          : []),
         [["esc"], "hints.back"],
         [ctx.keybinds.keys("mod+w"), "hints.close"],
       ]
@@ -7756,7 +8419,9 @@ export default Plugin.define({
           ? [activeQuery, setActiveQuery]
           : tab === "new"
             ? [newQuery, setNewQuery]
-            : [prQuery, setPrQuery]
+            : tab === "prs"
+              ? [prQuery, setPrQuery]
+              : [messagesQuery, setMessagesQuery]
     let dialog: { close(): void } | undefined
     // `tab` opens on that tab regardless of the Opens on setting.
     const openDialog = (tab?: DialogTab) => {
@@ -7765,6 +8430,7 @@ export default Plugin.define({
       setActiveQuery("")
       setNewQuery("")
       setPrQuery("")
+      setMessagesQuery("")
       const start = stores.popupTab.value.open
       const preferred =
         start === "last"
@@ -7830,7 +8496,7 @@ export default Plugin.define({
             current < 0 ? (direction === 1 ? 0 : tabs.length - 1) : (current + tabs.length + direction) % tabs.length
           setDialogTab(tabs[next])
         }
-        // Tab and Shift+Tab switch between the pop-up's tabs instead of moving focus; Cmd/Ctrl+1–4 jump to one.
+        // Tab and Shift+Tab switch between the pop-up's tabs instead of moving focus; Cmd/Ctrl+1–5 jump to one.
         const cycleTabs = (event: KeyboardEvent) => {
           if (event.isComposing || elsewhere(event)) return
           // Cmd/Ctrl+W closes the whole pop-up, even from a row's menu or the alias step.
@@ -7861,7 +8527,7 @@ export default Plugin.define({
             if (!event.repeat) openTabVisibility()
             return
           }
-          if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && /^[1-4]$/.test(event.key)) {
+          if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && /^[1-5]$/.test(event.key)) {
             consume(event)
             setDialogTab(DIALOG_TABS[Number(event.key) - 1])
             return
@@ -7942,6 +8608,8 @@ export default Plugin.define({
           if (event.metaKey || event.ctrlKey || (event.altKey && event.key !== "Enter")) return
           if (event.target instanceof Element && event.target.closest(".wts-tabs-end")) return
           const field = event.target instanceof HTMLInputElement ? event.target : undefined
+          // ⌥↵ in a search box with a message toggle flips the toggle rather than opening the highlighted row.
+          if (event.altKey && field?.closest("[data-wts-message-toggle]")) return
           const move = MOVES[event.key]
           if (move !== undefined) {
             // Home and End keep moving the caret in a search that has text.
@@ -8183,6 +8851,9 @@ export default Plugin.define({
                               </Match>
                               <Match when={dialogTab() === "prs"}>
                                 <PrList />
+                              </Match>
+                              <Match when={dialogTab() === "messages"}>
+                                <MessageSearch onPick={handle.close} />
                               </Match>
                             </Switch>
                           </div>

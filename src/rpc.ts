@@ -253,6 +253,47 @@ export type ReviewPrSearch = {
   items: ReviewPrItem[]
 }
 
+/** One excerpt of a history search match: who said it and when, or `title` when only the session's title matched. */
+export type SessionTextMatch = {
+  text: string
+  kind: "user" | "assistant" | "compaction" | "title"
+  time?: number
+  /** The session the text is in: the result's own, or one of its subagents' (`subagent`). */
+  session?: string
+  messageID?: string
+  subagent?: boolean
+}
+
+/** Messages around a match, read from the session's history. */
+export type SessionTextPreview = {
+  status: "ok" | "unavailable" | "error"
+  message?: string
+  messages: { messageID: string; kind: "user" | "assistant" | "compaction"; text: string; time?: number }[]
+}
+
+/** A session whose text matched a history search; matches in its subagents count as its own. */
+export type SessionTextResult = {
+  sessionID: string
+  title: string
+  directory: string
+  updated: number
+  archived: boolean
+  fork: boolean
+  /** Up to three excerpts; a fork lists only what it added after splitting off. */
+  matches: SessionTextMatch[]
+}
+
+/**
+ * `unavailable`: OpenCode's full-text index is off, which its experimental `sqlite_fts` flag turns on. `unsupported`:
+ * this OpenCode's SQLite can't build the index. `limited`: the search returned as many sessions as it lists at most.
+ */
+export type SessionTextSearch = {
+  status: "ok" | "unavailable" | "unsupported" | "error"
+  message?: string
+  limited?: boolean
+  results: SessionTextResult[]
+}
+
 /**
  * The outcome of checking a PR out for review. `dirty`: the folder has uncommitted changes; `worktree`: the PR's
  * branch is checked out in another worktree (`worktree`); `mismatch`: the PR is in another repo than the folder.
@@ -1498,6 +1539,90 @@ export const Loom = Rpc.define({
           },
         },
         required: ["status", "items"],
+        additionalProperties: false,
+      },
+    },
+    // Searches the text of sessions, in every project or the one this location belongs to; an empty query only
+    // reports whether search is available.
+    sessionTextSearch: {
+      input: {
+        type: "object",
+        properties: { query: { type: "string" }, scope: { type: "string", enum: ["all", "project"] } },
+        required: ["query"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "unavailable", "unsupported", "error"] },
+          message: { type: "string" },
+          limited: { type: "boolean" },
+          results: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                sessionID: { type: "string" },
+                title: { type: "string" },
+                directory: { type: "string" },
+                updated: { type: "number" },
+                archived: { type: "boolean" },
+                fork: { type: "boolean" },
+                matches: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      text: { type: "string" },
+                      kind: { type: "string", enum: ["user", "assistant", "compaction", "title"] },
+                      time: { type: "number" },
+                      session: { type: "string" },
+                      messageID: { type: "string" },
+                      subagent: { type: "boolean" },
+                    },
+                    required: ["text", "kind"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["sessionID", "title", "directory", "updated", "archived", "fork", "matches"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["status", "results"],
+        additionalProperties: false,
+      },
+    },
+    // The messages around one history search match, for its preview.
+    sessionTextRead: {
+      input: {
+        type: "object",
+        properties: { sessionID: { type: "string" }, messageID: { type: "string" } },
+        required: ["sessionID", "messageID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          status: { type: "string", enum: ["ok", "unavailable", "error"] },
+          message: { type: "string" },
+          messages: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                messageID: { type: "string" },
+                kind: { type: "string", enum: ["user", "assistant", "compaction"] },
+                text: { type: "string" },
+                time: { type: "number" },
+              },
+              required: ["messageID", "kind", "text"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["status", "messages"],
         additionalProperties: false,
       },
     },

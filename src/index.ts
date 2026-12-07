@@ -55,6 +55,7 @@ import {
 } from "./linear"
 import { DEFAULT_COMMIT_INSTRUCTIONS } from "./prompts"
 import { createGitStatusQueue } from "./git-status-queue"
+import { readSessionText, searchSessionText } from "./session-search"
 import {
   type AgentPr,
   type ConversationCursors,
@@ -759,6 +760,16 @@ export default Plugin.define({
           directories.filter((directory) => isAbsolute(directory)).slice(0, MAX_DIRECTORIES),
           only === "requested" ? "requested" : "mine",
         )
+      },
+
+      sessionTextSearch: (input) => {
+        const { query, scope } = input as { query: string; scope?: "all" | "project" }
+        return searchSessionText(ctx, query, scope === "project" ? "project" : "all")
+      },
+
+      sessionTextRead: (input) => {
+        const { sessionID, messageID } = input as { sessionID: string; messageID: string }
+        return readSessionText(ctx, sessionID, messageID)
       },
 
       linearAvailable: async () => ({ available: await linearAvailable(ctx) }),

@@ -63,8 +63,13 @@ Press <kbd>Shift+Tab</kbd> in the message box to open Sessions (<kbd>⌘⇧E</kb
 - **Active:** only sessions waiting for you, running or unread
 - **New:** start a session in any folder
 - **PRs:** your PRs, PRs waiting on your review and, with a Linear MCP server connected, the current sprint's tickets with open PRs
+- **History:** find a session by what was said in it, in every project
 
-Search matches sessions, folders and branches. `#123` finds the folder with that PR checked out.
+Search matches sessions, folders and branches. `#123` finds the folder with that PR checked out. To look through what was said instead, click the speech bubble in the search box or press <kbd>⌥↵</kbd> (<kbd>Alt+Enter</kbd>). In the sidebar this opens Sessions on the **History** tab with your search; on the pop-up's **All** tab it switches the list in place, and pressing it again goes back to titles.
+
+History searches your prompts, the agent's replies and compaction summaries, but not tool output. Each excerpt says who wrote it (you, the agent, a subagent or a summary) and when, and a fork only shows what it added after splitting off. Press <kbd>→</kbd> on a result, or click its chevron, to preview the conversation around the match without opening it. Sort by best match or newest, narrow the search to the open session's project with the chip under the search box (<kbd>⌥P</kbd>), and use `"quotes"`, `word*` and `AND` for tighter matches. Right-click a result for the usual session actions, **Unarchive** for archived ones, or **Reference in current session**, which puts a pointer to the matching message in your prompt so the agent can read the conversation from there.
+
+History uses OpenCode's experimental full-text index, which is off by default. Add `"experimental": { "sqlite_fts": true }` to your `opencode.json(c)` or set `OPENCODE_FLAGS=sqlite_fts` to turn it on. OpenCode then builds the index in the background, newest sessions first, so older sessions appear once it finishes.
 
 ## Review their code. Keep your place.
 

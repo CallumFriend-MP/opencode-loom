@@ -668,14 +668,26 @@
   padding-right: 26px;
 }
 
+.wts-search-field:has(.wts-search-mode) input[type="search"] {
+  padding-right: 30px;
+}
+
+.wts-search-field:has(.wts-search-mode):has(.wts-search-clear) input[type="search"] {
+  padding-right: 52px;
+}
+
 .wts-search-field input[type="search"]::-webkit-search-cancel-button {
   display: none;
 }
 
-.wts-search-field .wts-search-clear {
+/* The message toggle, and the clear button while the box holds text, sit inside its right edge. */
+.wts-search-end {
   position: absolute;
   top: 50%;
   right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   transform: translateY(-50%);
 }
 
@@ -1800,6 +1812,214 @@
 
 .wts-pr-row {
   text-align: left;
+}
+
+/* Message search: a session per row, with the excerpts that matched under its title. */
+.wts-text-row {
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.wts-text-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wts-text-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.6;
+}
+
+.wts-text-row:hover .wts-text-snippet,
+.wts-text-row[data-wts-highlight] .wts-text-snippet {
+  opacity: 0.8;
+}
+
+.wts-text-who {
+  margin-right: 6px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.wts-text-who:empty {
+  display: none;
+}
+
+/* Where the search looks: every project, or the one the open session belongs to. */
+.wts-text-scope {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 6px 6px;
+}
+
+.wts-text-chip {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 260px;
+  height: 22px;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.wts-text-chip:first-child {
+  flex-shrink: 0;
+}
+
+.wts-text-chip:hover {
+  opacity: 1;
+}
+
+.wts-text-chip[aria-checked="true"] {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  opacity: 1;
+}
+
+.wts-text-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 8px 4px 14px;
+  font-size: 12px;
+}
+
+.wts-text-status > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.5;
+}
+
+.wts-text-sort {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.wts-text-sort button {
+  white-space: nowrap;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.wts-text-sort button:hover {
+  opacity: 0.85;
+}
+
+.wts-text-sort button[aria-checked="true"] {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  opacity: 0.9;
+}
+
+/* The preview toggle shows on hover and while its preview is open, like the archive button on session rows. */
+.wts-text-expand {
+  visibility: hidden;
+  flex-shrink: 0;
+}
+
+.wts-text-row:hover .wts-text-expand,
+.wts-text-row[data-wts-highlight] .wts-text-expand,
+.wts-text-row[aria-expanded="true"] .wts-text-expand {
+  visibility: visible;
+}
+
+.wts-text-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 8px 8px;
+  padding: 8px 10px;
+  border-left: 2px solid color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.wts-text-preview-message {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: pre-line;
+  opacity: 0.62;
+}
+
+.wts-text-preview-anchor {
+  -webkit-line-clamp: 8;
+  opacity: 1;
+}
+
+.wts-text-preview-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.55;
+}
+
+.wts-text-snippet mark,
+.wts-text-preview mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+  font-weight: 600;
+}
+
+.wts-text-list > [role="group"] + [role="group"] {
+  margin-top: 2px;
+}
+
+.wts-text-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+}
+
+/* The setup note is something to act on, so it isn't dimmed like other empty states; only its explanation is. */
+.wts-status.wts-empty:has(.wts-text-unavailable) {
+  opacity: 1;
+}
+
+.wts-text-unavailable > span {
+  opacity: 0.65;
+}
+
+.wts-text-setup code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  user-select: all;
 }
 
 .wts-pr-line {
