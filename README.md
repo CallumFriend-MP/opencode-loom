@@ -35,7 +35,7 @@ Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts a
 | Spinner with `1m 05s` | Running, timed through subagent handoffs and queued prompts   |
 | Dot, bold title       | Finished and not opened yet, or marked unread                 |
 
-A collapsed folder shows its most urgent mark. The strip under the search lists everything waiting, running or unread, plus your open PRs.
+A collapsed folder shows its most urgent mark. The strip under the search lists everything waiting, running or unread, plus your open PRs. Set **Activity strip style** to **Counts** under **Settings › Loom** to show one icon and a number per state instead of a mark per session.
 
 ## Every shade of pull request
 

@@ -4282,6 +4282,19 @@
                   </div>
                   <div class="set-row">
                     <div class="lab">
+                      <b id="l-strip-style">Activity strip style</b
+                      ><span
+                        >Marks gives up to three sessions in a state a mark each; Counts always shows one icon and a
+                        number per state.</span
+                      >
+                    </div>
+                    <select class="asel" data-set="stripStyle" aria-labelledby="l-strip-style">
+                      <option value="marks">Marks</option>
+                      <option value="counts">Counts</option>
+                    </select>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
                       <b id="l-size">Folder name size</b
                       ><span>Text size for folder names in the left sidebar and the pop-up's All tab.</span>
                     </div>
@@ -5488,7 +5501,7 @@
     <div class="sfsub">No shown sessions, changes, commits to push or open PR</div>
   </div>`
         }
-        function activityStrip(m, only, width) {
+        function activityStrip(m, only, width, countsOnly) {
           const all = m.folders.flatMap((f, fi) =>
             f.hidden ? [] : f.sessions.map((s, si) => ({ s, folder: f.name, target: `data-f="${fi}" data-s="${si}"` })),
           )
@@ -5512,6 +5525,7 @@
             if (!width || needed() <= width) break
             if (counts[st] > 1) folded.add(st)
           }
+          if (countsOnly) for (const st of [...states, "pr"]) folded.add(st)
           const mark = {
             waiting: `<span class="attn">${ic("attn")}</span>`,
             running: '<span class="spin"></span>',
@@ -6317,7 +6331,10 @@
             menu = $("[data-filter-menu]", root)
           let stripHTML
           function paintStrip() {
-            const html = cfg.strip === false ? "" : activityStrip(model, filter.only, strip.clientWidth)
+            const html =
+              cfg.strip === false
+                ? ""
+                : activityStrip(model, filter.only, strip.clientWidth, cfg.stripStyle === "counts")
             if (html !== stripHTML) {
               stripHTML = html
               strip.innerHTML = html
@@ -8110,6 +8127,7 @@
           counts: true,
           time: false,
           strip: true,
+          stripStyle: "marks",
           size: 14,
           order: "name",
           per: 5,
