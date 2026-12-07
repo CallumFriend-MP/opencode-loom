@@ -9793,7 +9793,7 @@ export default Plugin.define({
             >
               <ui.Select
                 label={ctx.t("settings.perFolder")}
-                options={(["3", "5", "10", "20"] as const).map((value) => ({ value, label: value }))}
+                options={(["3", "5", "10", "20", "25", "30"] as const).map((value) => ({ value, label: value }))}
                 value={String(sessionStep())}
                 onChange={(value) => {
                   setLimits(reconcile({}))
