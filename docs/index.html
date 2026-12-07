@@ -4822,8 +4822,6 @@
     <script src="journeys.js"></script>
     <script src="mini-demos.js"></script>
     <script src="changes-examples.js"></script>
-    <script src="content-drafts.js"></script>
-    <script src="content-preview.js"></script>
     <script>
       ;(() => {
         "use strict"
@@ -5125,7 +5123,6 @@
               name: "checkout-api",
               branch: "main",
               down: 3,
-              baseBehind: 3,
               up: 0,
               changed: 0,
               sessions: [
@@ -5467,7 +5464,7 @@
             const st = collapsed ? rollup(f) : ""
             const git = c.counts && chips(f)
             const dot =
-              c.counts && f.baseBehind && !(f.branch === "main" && f.down)
+              c.counts && f.baseBehind
                 ? `<button type="button" class="wts-git-item wts-base-dot" style="background:transparent;color:inherit" data-act="merge" aria-label="Merge ${demoBase(f)}" data-tip="${f.baseBehind} behind ${demoBase(f)} · Merge ${demoBase(f)}"><span></span></button>`
                 : ""
             const meta = `${c.branch || c.counts ? prIcon(f) : ""}${c.branch && f.branch ? `<span class="wts-branch-line"><span class="br wts-branch" data-mq="mid">${esc(f.branch)}</span>${dot}</span>` : dot}${git ? `<span class="counts wts-git">${git}</span>` : ""}`
@@ -5594,10 +5591,8 @@
         function showSection(id) {
           if (psEl) {
             const index = SLIDES.findIndex((s) => s.parts && s.parts.includes(id))
-            psGo(index)
-            return preview?.reveal(SLIDES[psIndex].id)
+            return psGo(index)
           }
-          preview?.reveal(id)
           if (id === "prs") selectReviewDemo("prs")
           document.getElementById(id).scrollIntoView()
         }
@@ -5698,7 +5693,6 @@
                 }
                 if (dialog.open) dialog.close()
                 f[kind === "pull" ? "down" : "up"] = 0
-                if (kind === "pull" && f.branch === "main") f.baseBehind = 0
                 rerender()
                 toast(`${title} finished · ${esc(f.name)}`)
               }, 1100)
@@ -8664,7 +8658,6 @@
               document.activeElement.blur()
               return
             }
-            preview?.reveal("keyboard")
             pop.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" })
             reopenSessions()
           }
@@ -8695,15 +8688,15 @@
             siteId: "intro",
             cover: true,
             chapter: "Opening",
-            title: "Same repo.|Different cwd.",
-            cue: "One agent is rounding cents. Another is fixing refunds. Let’s find the one that actually has the refund patch.",
+            title: "Start with an issue.|Finish with a reviewed change.",
+            cue: "",
           },
           {
             id: "tour-flat",
             siteId: "flat-list",
             chapter: "The flat list",
-            title: "A correct but unhelpful C.",
-            cue: "Find “Partial refunds.” The badge says checkout-api. So do the badges on the other checkouts.",
+            title: "Somewhere in here is an unpushed commit.",
+            cue: "",
             w: 1080,
             split: true,
             parts: ["default-sidebar", "questions"],
@@ -8714,7 +8707,7 @@
             chapter: "Session status",
             title: "The exclamation mark survives the fold.",
             w: 1080,
-            cue: "Open the funnel beside Search and pick <strong>2w</strong> to hide sessions that have been idle for two weeks. Click <strong>↑1</strong> beside <strong>fix/fx-rounding</strong> to try Fix in new session after a rejected push. The branch dot lets you stash local edits, merge main and reapply, with a backup kept. On main itself, the ↓ count already shows what origin/main has, so no dot appears.",
+            cue: "",
             split: true,
             parts: ["status-sidebar", "legend"],
           },
@@ -8732,18 +8725,18 @@
             id: "tour-settings",
             siteId: "settings",
             chapter: "Settings",
-            title: "Change the instruction, keep the evidence.",
+            title: "Make it your own.",
             parts: ["settings"],
-            cue: "Open <strong>Git status › Status and setup</strong>. The highlighted current session explains which folder gets 10s. Filter the folders to compare timings, look below the watcher badge for its config scope, or use <strong>Refresh now</strong> to check every folder.",
+            cue: "",
           },
           {
             id: "tour-keys",
             siteId: "keyboard",
             chapter: "Keyboard",
-            title: "A PR number is a search term.",
+            title: "Leave the mouse where it is.",
             parts: ["keys", "pop"],
             split: true,
-            cue: `Press <kbd>Shift+Tab</kbd> in Desktop’s message box to open Sessions. Try the eye beside the keyboard icon (or <kbd>F6</kbd>) to hide a tab, then press <kbd>Tab</kbd> to cycle through the tabs you kept. On <strong>PRs</strong>, <kbd>→</kbd> reaches <strong>Sprint</strong>: your Linear cycle’s tickets with open pull requests.`,
+            cue: "",
           },
           {
             id: "tour-review-flow",
@@ -8758,10 +8751,10 @@
             id: "tour-author-flow",
             siteId: "your-pr",
             chapter: "Your PR",
-            title: "Changes requested. Then merged.",
+            title: "Resolve the threads. Land your PR.",
             parts: ["author-flow"],
             w: 1180,
-            cue: "Three green checks, three open threads. Try #481: refresh, then open Conversation to see why the coverage bot’s edit needs a read.",
+            cue: "",
           },
           {
             id: "tour-ticket-flow",
@@ -8770,25 +8763,25 @@
             title: "Turn a ticket into a pull request.",
             parts: ["ticket-flow"],
             w: 1180,
-            cue: "With the default setting, Loom offers your model aliases when you start a session. If you haven’t added any, the session opens directly. If Commit &amp; Push saves the commit but the push fails, Fix in new session sends Git’s output to the agent in that folder.",
+            cue: "",
           },
           {
             id: "tour-lines",
             siteId: "changes",
             chapter: "Git changes live demos",
-            title: "Review the patch before you push.",
+            title: "Your new favorite diff viewer.",
             parts: ["changes"],
             fit: false,
-            cue: "Start with Spot the real change: turn on Ignore whitespace to see which amount limits the refund. In Ask about lines, drag across the line numbers to see the yellow gutter. In Stage file by file, stage one hunk, then use Stage all to the left of Draft to stage the rest. Try a message starting with <code>wip:</code> to see Fix in new session after a hook rejects the commit.",
+            cue: "",
           },
           {
             id: "tour-pr-tools",
             siteId: "prs",
             chapter: "PR live demos",
-            title: "Review a pull request.",
+            title: "From checkout to merge.",
             parts: ["review-demos"],
             fit: false,
-            cue: "Start with Review threads: click the line count on #481 to open its diff beside the PR. Choose Check out a PR to try #1131 in a clean worktree.",
+            cue: "",
           },
           {
             id: "tour-close",
@@ -8832,16 +8825,12 @@
         }
         function launchReviewDemo(key) {
           if (psEl) showSection("review-demos")
-          else preview?.reveal("prs")
           selectReviewDemo(key).focus({ preventScroll: true })
           reviewGallery.scrollIntoView({ block: "nearest" })
         }
         $("[data-try-pr-link]").addEventListener("click", () => {
           if (psEl) showSection("pop")
-          else {
-            preview?.reveal("keyboard")
-            pop.scrollIntoView({ block: "center" })
-          }
+          else pop.scrollIntoView({ block: "center" })
           P.step = null
           P.qs[3] = reviewFixtures.flags.url
           popTab(3)
@@ -8850,17 +8839,12 @@
         function launchChangesCase(id) {
           selectChangesCase(id)
           if (psEl) showSection("changes")
-          else {
-            preview?.reveal("changes")
-            $("#diff-workspace").scrollIntoView({ block: "start" })
-          }
+          else $("#diff-workspace").scrollIntoView({ block: "start" })
           document.getElementById(`${id}-tab-0`).click()
         }
         $("[data-try-lines]").onclick = () => launchChangesCase("diff-ask")
         mountJourneys({ renderTree, reviewPickerRow, commitBoxHTML })
-        const inPlayground = window !== parent && new URLSearchParams(location.search).has("playground")
-        let preview = null,
-          psEl = null,
+        let psEl = null,
           psIndex = 0,
           psRO = null,
           psReturnFocus = null,
@@ -8994,7 +8978,7 @@
         }
         function psCover(sl, deck) {
           const [first, second] = sl.title.split("|")
-          const lede = `<p class="ed-lede">${sl.cue}</p>`
+          const lede = `<p class="ed-lede" ${sl.cue ? "" : "hidden"}>${sl.cue}</p>`
           const kicker = deck ? (sl.end ? sl.chapter : "Loom / Interactive tour") : "Loom"
           let actions = ""
           if (sl.end) {
@@ -9043,7 +9027,6 @@
               } else fitEl.append(...nodes)
             }
           }
-          renderEditorialBlock(el)
           return el
         }
         function psBuild() {
@@ -9115,7 +9098,6 @@
           $('[data-ps="prev"]', psEl).disabled = psIndex === 0
           $('[data-ps="next"]', psEl).disabled = psIndex === SLIDES.length - 1
           history.replaceState(null, "", "#present-" + (psIndex + 1))
-          preview?.slideChanged(psIndex + 1)
           tip.classList.remove("on")
           closeMenu()
           psFit()
@@ -9130,7 +9112,7 @@
           psBuild()
           $$("body > .wrap, main#top").forEach((el) => (el.inert = true))
           psGo(at)
-          if (full && !inPlayground) psFull(true)
+          if (full) psFull(true)
           const next = $('[data-ps="next"]', psEl)
           ;(next.disabled ? $(".ps-slide.on", psEl) : next).focus({ preventScroll: true })
         }
@@ -9154,7 +9136,6 @@
           if (psEl) return
           if (section) section.scrollIntoView({ block: "start", behavior: "instant" })
           else scrollTo({ top: psReturnY, behavior: "instant" })
-          preview?.slideChanged(0)
           const back =
             section ||
             (psReturnFocus?.isConnected && psReturnFocus !== document.body ? psReturnFocus : $("[data-present-open]"))
@@ -9197,7 +9178,6 @@
               e.preventDefault()
               e.stopImmediatePropagation()
               psGo(SLIDES.findIndex((s) => s.parts && s.parts.includes("pop")))
-              preview?.reveal("tour-keys")
               reopenSessions()
               return
             }
@@ -9239,13 +9219,7 @@
         const nameResize = new ResizeObserver(fitAll)
         $$(".app").forEach((el) => nameResize.observe(el))
         const psHash = /^#present(?:-(\d+))?$/.exec(location.hash)
-        if (inPlayground) {
-          preview = window.initContentPreview({
-            slides: SLIDES,
-            fit: psFit,
-            go: (slide) => (slide ? psOpen(slide - 1) : psClose()),
-          })
-        } else if (psHash) psOpen((+psHash[1] || 1) - 1)
+        if (psHash) psOpen((+psHash[1] || 1) - 1)
       })()
     </script>
   </body>

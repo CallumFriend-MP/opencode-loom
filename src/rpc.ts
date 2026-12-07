@@ -11,6 +11,8 @@ export type GitState = {
   head?: string
   /** Commits on the upstream branch that are not local; absent without an upstream. */
   behind?: number
+  /** The upstream branch, such as `origin/main`; absent without one. */
+  upstream?: string
   base?: string
   baseBehind?: number
   /** Local commits that are not on the upstream branch; absent without an upstream. */

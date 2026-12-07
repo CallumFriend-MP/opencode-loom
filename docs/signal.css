@@ -288,9 +288,6 @@ body > .wrap:has(> .nav) {
 .sec-head[hidden] {
   display: none;
 }
-.sec-head[data-draft-intro]:not([hidden]) {
-  margin-bottom: 16px;
-}
 .demo-picker {
   display: flex;
   align-items: center;
@@ -1049,89 +1046,6 @@ body > .wrap:has(> .nav) {
   width: min(100%, 1380px);
   margin: auto;
 }
-.lab-preview .playground-link {
-  display: none;
-}
-.draft-evidence {
-  padding: clamp(16px, 2vw, 28px);
-  margin: 18px 0 0;
-  border-top: 2px solid var(--ink);
-  background: var(--plate);
-  color: var(--g10);
-}
-.draft-evidence .evidence-label {
-  max-width: none;
-  margin: 0 0 12px;
-  color: var(--ink);
-  font: 11px/1.4 var(--mono);
-  letter-spacing: 0.08em;
-}
-.draft-evidence ol {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  gap: 16px;
-  counter-reset: step;
-}
-.draft-evidence li {
-  counter-increment: step;
-  font: 15px/1.45 var(--sans);
-}
-.draft-evidence li::before {
-  content: counter(step, decimal-leading-zero);
-  display: block;
-  font: 12px var(--mono);
-  margin-bottom: 5px;
-  color: var(--ink);
-}
-.draft-evidence .case-text {
-  margin: 0;
-  max-width: 54ch;
-  color: var(--g11);
-  font: 400 clamp(20px, 2.2vw, 32px)/1.25 var(--display);
-}
-.draft-evidence button {
-  margin-top: 15px;
-  color: var(--ink);
-  font: 12px var(--mono);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-[data-treatment="guide"] .ed-spread > .draft-evidence {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.ps-slide > .draft-evidence {
-  margin: 0;
-  flex: none;
-}
-.ps-slide[data-treatment="case"]:not([data-revealed]) > .draft-evidence {
-  margin-block: auto;
-}
-.sec[data-treatment="case"]:not([data-revealed]) > .wrap > :not(.sec-head, .draft-evidence),
-.site-slide[data-treatment="case"]:not([data-revealed]) > .ps-body,
-.ps-slide[data-treatment="case"]:not([data-revealed]) > .ps-body,
-[data-treatment="case"]:not([data-revealed]) .ed-spread > #hero-figure {
-  display: none;
-}
-@media (min-width: 1080px) and (min-height: 551px) {
-  .ps-slide.on[data-treatment="guide"]:not(.ps-cover) {
-    display: grid;
-    grid-template-columns: minmax(190px, 0.3fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .ps-slide[data-treatment="guide"] > .ps-head {
-    grid-column: 1 / -1;
-  }
-  .ps-slide[data-treatment="guide"] > .draft-evidence {
-    align-self: center;
-  }
-  .ps-slide[data-treatment="guide"] > .draft-evidence ol {
-    grid-template-columns: 1fr;
-  }
-}
 @media (max-width: 980px), (max-height: 550px) {
   .ps-slide {
     overflow: auto;
@@ -1159,14 +1073,6 @@ body > .wrap:has(> .nav) {
   }
   :is(#tour-status, #sidebar) .ps-head:has(> .ed-cue[hidden]) h2 {
     font-size: min(28px, 5.5vw);
-  }
-  .draft-evidence ol {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-  .draft-evidence li::before {
-    display: inline;
-    margin-right: 8px;
   }
   .req th:nth-child(2) {
     display: none;

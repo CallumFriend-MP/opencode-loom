@@ -177,6 +177,9 @@ async function compareBase(state: GitState, hint: BaseHint | undefined, signal: 
     if (!row) continue
     const name = base === "HEAD" ? row[2]?.slice(prefix.length) : base
     if (!name) return state
+    // A branch that tracks the base itself, like main or a worktree branch made from origin/main, already shows
+    // those commits as its pull count.
+    if (state.upstream === `origin/${name}`) return state
     const range = `${state.head}..${row[1]}`
     const cached = baseCounts.get(state.directory)
     if (cached?.range === range) return { ...state, base: name, baseBehind: cached.count }
@@ -226,6 +229,7 @@ const parseStatus = (directory: string, output: string, watched: boolean): GitSt
   let head: string | undefined
   let ahead: number | undefined
   let behind: number | undefined
+  let upstream: string | undefined
   let changes = 0
   for (const line of output.split("\n")) {
     if (!line) continue
@@ -235,6 +239,8 @@ const parseStatus = (directory: string, output: string, watched: boolean): GitSt
     } else if (line.startsWith("# branch.head ")) {
       const head = line.slice("# branch.head ".length)
       if (head !== "(detached)") branch = head
+    } else if (line.startsWith("# branch.upstream ")) {
+      upstream = line.slice("# branch.upstream ".length)
     } else if (line.startsWith("# branch.ab ")) {
       const match = /\+(\d+) -(\d+)/.exec(line)
       if (match) {
@@ -253,6 +259,7 @@ const parseStatus = (directory: string, output: string, watched: boolean): GitSt
     ...(head === undefined ? {} : { head }),
     ...(ahead === undefined ? {} : { ahead }),
     ...(behind === undefined ? {} : { behind }),
+    ...(upstream === undefined ? {} : { upstream }),
   }
 }
 

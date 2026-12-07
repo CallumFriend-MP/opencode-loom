@@ -273,7 +273,8 @@ const middleEllipsis = (text: string, maxWidth: number, font: string, letterSpac
   return best
 }
 
-function ScrollingText(props: { text: string; class?: string; ellipsis?: "middle" | "end" }) {
+// `fit` narrows a shortened name's box to the shortened text, so whatever follows it on the line sits right after it.
+function ScrollingText(props: { text: string; class?: string; ellipsis?: "middle" | "end"; fit?: boolean }) {
   let outer!: HTMLSpanElement
   let inner!: HTMLSpanElement
   let animation: Animation | undefined
@@ -288,16 +289,23 @@ function ScrollingText(props: { text: string; class?: string; ellipsis?: "middle
       return
     }
     if (!outer) return
+    if (props.fit) outer.style.maxWidth = ""
     const style = getComputedStyle(outer)
-    const room = outer.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    const room = outer.getBoundingClientRect().width - padding
     // A shrink-wrapped branch can fit exactly. Compare the rendered full name before computing an ellipsis.
     const natural = inner?.getBoundingClientRect().width
     if (room <= 0 || (natural && natural <= room)) {
       setDisplay(props.text)
       return
     }
-    const spacing = parseFloat(style.letterSpacing)
-    setDisplay(middleEllipsis(props.text, room, fontOf(style), Number.isFinite(spacing) ? spacing : 0))
+    const font = fontOf(style)
+    const parsed = parseFloat(style.letterSpacing)
+    const spacing = Number.isFinite(parsed) ? parsed : 0
+    const shortened = middleEllipsis(props.text, room, font, spacing)
+    setDisplay(shortened)
+    const width = textWidth(shortened, font, spacing)
+    if (props.fit && width > 0) outer.style.maxWidth = `${Math.min(room, Math.ceil(width)) + padding}px`
   }
   const cutOff = () => (props.ellipsis === "end" ? outer.scrollWidth > outer.clientWidth : display() !== props.text)
   createEffect(() => {
@@ -366,6 +374,8 @@ function ScrollingText(props: { text: string; class?: string; ellipsis?: "middle
     if (props.ellipsis !== "end") {
       resize = new ResizeObserver(update)
       resize.observe(outer)
+      // A fitted box no longer grows with the line, so the line's own size tells when more of the name fits.
+      if (props.fit && outer.parentElement) resize.observe(outer.parentElement)
       // Re-measure if unread/active toggles change font-weight without changing box width.
       classes = new MutationObserver(update)
       classes.observe(row, { attributes: true, attributeFilter: ["class"] })
@@ -567,6 +577,7 @@ export default Plugin.define({
             branch: Schema.optional(Schema.String),
             head: Schema.optional(Schema.String),
             behind: Schema.optional(Schema.Number),
+            upstream: Schema.optional(Schema.String),
             base: Schema.optional(Schema.String),
             baseBehind: Schema.optional(Schema.Number),
             ahead: Schema.optional(Schema.Number),
@@ -4759,10 +4770,7 @@ export default Plugin.define({
     const BaseDot = (props: { directory: string; onPick?: () => void }) => {
       const behind = () => {
         const state = baseState(props.directory)
-        if (!state?.count) return
-        // On the base branch itself, the ↓ count already shows the commits on origin.
-        if (state.branch === state.base && gitStates()[props.directory]?.behind) return
-        return state
+        return state?.count ? state : undefined
       }
       return (
         <Show when={stores.gitLine.value.shown && behind()}>
@@ -4913,7 +4921,7 @@ export default Plugin.define({
                               >
                                 {(current) => (
                                   <span class="wts-branch-line">
-                                    <ScrollingText text={current()} class="wts-subtext wts-branch" />
+                                    <ScrollingText text={current()} class="wts-subtext wts-branch" fit />
                                     <BaseDot directory={directory()} onPick={props.onPick} />
                                   </span>
                                 )}
