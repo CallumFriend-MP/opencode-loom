@@ -1191,7 +1191,8 @@ export default Plugin.define({
       }
       const check = await checkMergeCheckout(directory, target)
       const backup = saved ? `\nLocal edits remain in stash ${saved} (${message}).` : ""
-      if (!check.ok) return { ok: false, output: output + check.output + backup }
+      const stopped = { ok: false, mergeStep: "merge", ...(saved && { stashBackup: saved }) } as const
+      if (!check.ok) return { ...stopped, output: output + check.output + backup }
       const merged = await step(
         "merge",
         branch === base ? "--ff" : "--no-ff",
@@ -1202,12 +1203,14 @@ export default Plugin.define({
         `Merge origin/${base} into ${branch}`,
         target,
       )
-      if (!merged) return { ok: false, output: output + backup }
+      if (!merged) return { ...stopped, output: output + backup }
       if (saved) {
         if (!(await step("stash", "apply", "--index", saved)))
           return {
             ok: false,
             output: `${output}error: Merged ${base}, but couldn't reapply local edits. Stash ${saved} (${message}) is preserved.`,
+            mergeStep: "reapply",
+            stashBackup: saved,
           }
         // Stash positions are shared with other worktrees; Git cannot drop one conditionally by object ID.
         return {

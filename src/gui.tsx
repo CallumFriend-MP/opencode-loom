@@ -1444,11 +1444,16 @@ export default Plugin.define({
       "git.mergedBase": "Merged {{base}}",
       "git.mergedWithBackup": "Merged {{base}} · local changes reapplied, stash backup kept",
       "git.baseTip": "{{count}} behind {{base}} as of the last fetch · Merge {{base}}",
+      "git.baseBehind": "{{count}} behind {{base}} as of the last fetch",
       "git.stashMerge": "Stash, merge and reapply",
       "git.stashWarning":
         "Stash local changes (including untracked files), merge {{base}} into {{branch}}, then reapply your changes? A named stash backup is kept.",
       "git.fixMergePrompt":
-        "Finish the local merge of {{base}} into {{branch}} without losing work. Inspect git status and the attached output first: the merge may have succeeded and only stash reapplication failed. Resolve conflicts, preserving both sides; ask if intent is unclear. If a Loom stash is recorded, recover its staged and unstaged changes without applying them twice. Do not pull, push, reset or discard changes.",
+        "Merging {{base}} into {{branch}} stopped before the merge commit; git's output is attached. Loom stashed nothing: all local changes are still in the worktree.\n1. Work out from the output what stopped the merge.\n2. Complete the merge of {{base}} into {{branch}} without losing local changes. Resolve conflicts so both sides' changes keep working, and stop and ask when you can't tell what the right result is.\n3. Commit the merge.\n4. Don't pull, push, reset, rebase or discard changes.\n5. Tell me what you did and where the branch ended up.",
+      "git.fixMergeStashedPrompt":
+        "Merging {{base}} into {{branch}} stopped before the merge commit; git's output is attached. Before merging, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. That stash has not been applied yet.\n1. Work out from the output what stopped the merge.\n2. Complete the merge of {{base}} into {{branch}}. Resolve conflicts so both sides' changes keep working, and stop and ask when you can't tell what the right result is.\n3. Commit the merge.\n4. Restore the local changes exactly once with `git stash apply --index {{stash}}`. Resolve the conflicts it reports so the merged code and the local changes both survive, and leave staged what the stash had staged.\n5. Keep stash {{stash}}; don't drop or pop it.\n6. Don't pull, push, reset, rebase or discard changes.\n7. Tell me what you did and where the branch ended up.",
+      "git.fixReapplyPrompt":
+        "{{base}} is merged into {{branch}}, but restoring the local changes afterwards failed; git's output is attached. Before merging, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. After the merge it ran `git stash apply --index {{stash}}` once, and that run stopped partway: the worktree may hold some of the changes, conflict markers, or none of them.\n1. Don't run `git stash apply` or `git stash pop` again; changes already restored would be applied twice.\n2. Compare the worktree with the stash: `git stash show -p --include-untracked {{stash}}` lists every stashed change, and `git diff {{stash}}^1 {{stash}}^2` shows which of them were staged.\n3. Resolve conflict markers and restore the missing changes by hand, so the merged code and the local changes both survive. Stop and ask when you can't tell what the right result is.\n4. Stage exactly what the stash had staged.\n5. Keep stash {{stash}}; don't drop it.\n6. Don't pull, push, reset, rebase or discard changes, and keep the merge commit.\n7. Tell me what you did and list any changes you couldn't restore.",
       "git.title.push": "Push",
       "git.title.switch": "Switch branch",
       "git.running.pull": "Pulling…",
@@ -1766,6 +1771,8 @@ export default Plugin.define({
       "prompts.name.mergeBase": "Merge base",
       "prompts.name.fixPull": "Fix a failed pull",
       "prompts.name.fixMerge": "Fix a failed base merge",
+      "prompts.name.fixMergeStashed": "Fix a failed base merge with stashed changes",
+      "prompts.name.fixReapply": "Restore changes after a base merge",
       "prompts.name.fixPush": "Fix a failed push",
       "prompts.name.fixCommitHook": "Fix a failed commit hook",
       "prompts.where.explainFile": "Git changes › Explain on a file header.",
@@ -1782,7 +1789,12 @@ export default Plugin.define({
       "prompts.where.fixConflicts": "Pull request › Fix conflicts.",
       "prompts.where.mergeBase": "Pull request › Ask agent (behind base).",
       "prompts.where.fixPull": "Pull › Fix in new session, after a pull fails.",
-      "prompts.where.fixMerge": "Merge base branch › Fix in new session, after a merge or stash fails.",
+      "prompts.where.fixMerge":
+        "Merge base branch › Fix in new session, after a merge without local changes stops before its commit.",
+      "prompts.where.fixMergeStashed":
+        "Merge base branch › Fix in new session, after Stash, merge and reapply stops before the merge commit.",
+      "prompts.where.fixReapply":
+        "Merge base branch › Fix in new session, after Stash, merge and reapply merges but can't reapply the stash.",
       "prompts.where.fixPush": "Sidebar Push or Git changes › Commit & Push › Fix in new session, after a push fails.",
       "prompts.where.fixCommitHook": "Git changes › Fix in new session, when a hook blocks a commit.",
       "hidden.title": "Hidden folders",
@@ -2535,8 +2547,9 @@ export default Plugin.define({
     type PrFact = { label: string; tone: "good" | "bad" | "wait" | "neutral" | "new" }
     const prStateLabel = (pr: BranchPullRequest) =>
       ctx.t(pr.state === "draft" ? "prs.draft" : pr.state === "merged" ? "pr.merged" : "pr.open")
-    // What GitHub reported about an open PR's review, checks and merging, one fact each.
-    const prFacts = (pr: BranchPullRequest): PrFact[] => {
+    // What GitHub reported about an open PR's review, checks and merging, one fact each, plus how far an unmerged PR's
+    // folder is behind its base as of the last fetch.
+    const prFacts = (pr: BranchPullRequest, directory?: string): PrFact[] => {
       const unread = pr.state === "merged" ? 0 : unreadOf(pr.repo, pr.number)
       const unreadFact: PrFact[] =
         unread > 0
@@ -2544,7 +2557,11 @@ export default Plugin.define({
           : pr.state !== "merged" && commentedSince(pr)
             ? [{ label: ctx.t("prs.newComments"), tone: "new" }]
             : []
-      if (pr.state !== "open") return unreadFact
+      const base = pr.state !== "merged" && directory ? baseState(directory) : undefined
+      const baseFact: PrFact[] = base?.count
+        ? [{ label: ctx.t("git.baseBehind", { base: base.label, count: base.count }), tone: "neutral" }]
+        : []
+      if (pr.state !== "open") return [...baseFact, ...unreadFact]
       const facts: PrFact[] = []
       if (pr.review === "APPROVED") facts.push({ label: ctx.t("prs.approved"), tone: "good" })
       if (pr.review === "CHANGES_REQUESTED") facts.push({ label: ctx.t("prs.changes"), tone: "bad" })
@@ -2557,6 +2574,7 @@ export default Plugin.define({
       if (pr.mergeState === "CLEAN") facts.push({ label: ctx.t("pr.readyToMerge"), tone: "good" })
       if (pr.mergeState === "DIRTY") facts.push({ label: ctx.t("pr.conflicts"), tone: "bad" })
       if (pr.mergeState === "BEHIND") facts.push({ label: ctx.t("prs.behindBlocks"), tone: "neutral" })
+      facts.push(...baseFact)
       // GitHub doesn't say which rule blocks, so the line shows only when no other fact accounts for it.
       const blockExplained =
         pr.review === "REVIEW_REQUIRED" ||
@@ -2568,9 +2586,10 @@ export default Plugin.define({
       return [...facts, ...unreadFact]
     }
     // One line for screen readers; the tooltip shows the same as a card.
-    const prSummary = (pr: BranchPullRequest) =>
-      [`#${pr.number}`, prStateLabel(pr), ...prFacts(pr).map((fact) => fact.label)].join(" · ") + ` — ${pr.title}`
-    const PrTooltip = (props: { pr: BranchPullRequest }) => (
+    const prSummary = (pr: BranchPullRequest, directory?: string) =>
+      [`#${pr.number}`, prStateLabel(pr), ...prFacts(pr, directory).map((fact) => fact.label)].join(" · ") +
+      ` — ${pr.title}`
+    const PrTooltip = (props: { pr: BranchPullRequest; directory?: string }) => (
       <div class="wts-pr-tip">
         <div class="wts-pr-tip-head">
           <span class="wts-pr-tip-num">#{props.pr.number}</span>
@@ -2579,9 +2598,9 @@ export default Plugin.define({
           </span>
         </div>
         <div class="wts-pr-tip-title">{props.pr.title}</div>
-        <Show when={prFacts(props.pr).length > 0}>
+        <Show when={prFacts(props.pr, props.directory).length > 0}>
           <div class="wts-pr-tip-facts">
-            <For each={prFacts(props.pr)}>
+            <For each={prFacts(props.pr, props.directory)}>
               {(fact) => (
                 <span class="wts-pr-tip-fact" data-tone={fact.tone}>
                   <span class="wts-pr-tip-glyph" aria-hidden="true">
@@ -3188,7 +3207,7 @@ export default Plugin.define({
       /** Runs after the action finished and its dialog closed or stayed open on failure. */
       onDone?: (result: GitResult) => void
       /** Offers a failed run to the agent in a fresh session: the prompt sent with git's output quoted. */
-      fix?: { prompt: () => string; command: string; when?: (output: string) => boolean }
+      fix?: { prompt: (result: GitResult) => string; command: string; when?: (result: GitResult) => boolean }
     }) => {
       const summarize = (done: GitResult) => input.summary?.(done) ?? gitSummary(input.action, done, input.target)
       const rpc = gitRpc()
@@ -3207,12 +3226,12 @@ export default Plugin.define({
       })
 
       const canFix = (done: GitResult | undefined) =>
-        done?.ok === false && !!input.fix && (input.fix.when?.(done.output) ?? true)
+        done?.ok === false && !!input.fix && (input.fix.when?.(done) ?? true)
       const fix = () => {
         const failed = result()
         if (!input.fix || !failed) return
         handle?.close()
-        void sendGitFailure(input.directory, input.fix.command, failed.output, input.fix.prompt())
+        void sendGitFailure(input.directory, input.fix.command, failed.output, input.fix.prompt(failed))
       }
 
       const show = () => {
@@ -3341,7 +3360,7 @@ export default Plugin.define({
         fix: {
           command: "git push",
           prompt: () => pushRecoveryPrompt(target),
-          when: canFixPush,
+          when: (done) => canFixPush(done.output),
         },
       })
     }
@@ -3994,7 +4013,14 @@ export default Plugin.define({
             rpc.gitMergeBase({ directory, runID, branch, base, stash: changes > 0 }) as Promise<GitResult>,
           fix: {
             command: `git merge origin/${base}`,
-            prompt: () => prompt("git.fixMergePrompt", { base: label, branch }),
+            // Failures before the merge starts, like a moved branch or an incomplete stash, leave nothing to finish.
+            when: (done) => !!done.mergeStep,
+            prompt: ({ mergeStep, stashBackup: stash }) =>
+              !stash
+                ? prompt("git.fixMergePrompt", { base: label, branch })
+                : mergeStep === "reapply"
+                  ? prompt("git.fixReapplyPrompt", { base: label, branch, stash })
+                  : prompt("git.fixMergeStashedPrompt", { base: label, branch, stash }),
           },
         })
       })
@@ -4744,8 +4770,8 @@ export default Plugin.define({
         {(current) => (
           <GitItem
             class={`wts-branch-pr wts-branch-pr-${current().state}`}
-            title={prSummary(current())}
-            tooltip={<PrTooltip pr={current()} />}
+            title={prSummary(current(), props.directory)}
+            tooltip={<PrTooltip pr={current()} directory={props.directory} />}
             placement={props.placement}
             run={() => {
               props.onPick?.()
@@ -4767,7 +4793,8 @@ export default Plugin.define({
       </Show>
     )
 
-    const BaseDot = (props: { directory: string; onPick?: () => void }) => {
+    // `lead` puts the dot in the PR icon's slot before the branch.
+    const BaseDot = (props: { directory: string; onPick?: () => void; lead?: boolean }) => {
       const behind = () => {
         const state = baseState(props.directory)
         return state?.count ? state : undefined
@@ -4776,7 +4803,7 @@ export default Plugin.define({
         <Show when={stores.gitLine.value.shown && behind()}>
           {(state) => (
             <GitItem
-              class="wts-base-dot"
+              class={props.lead ? "wts-base-dot wts-base-dot-lead" : "wts-base-dot"}
               title={ctx.t("git.baseTip", { base: state().label, count: state().count })}
               run={() => {
                 void mergeBase(props.directory, state())
@@ -4915,14 +4942,14 @@ export default Plugin.define({
                               <Show when={stores.branchLine.value.shown || stores.gitLine.value.shown}>
                                 <BranchPrIcon directory={directory()} onPick={props.onPick} />
                               </Show>
-                              <Show
-                                when={stores.branchLine.value.shown && branch(directory())}
-                                fallback={<BaseDot directory={directory()} onPick={props.onPick} />}
-                              >
+                              {/* With a PR, the PR icon's hover card says how far behind the base the branch is. */}
+                              <Show when={!branchPr(directory())}>
+                                <BaseDot directory={directory()} onPick={props.onPick} lead />
+                              </Show>
+                              <Show when={stores.branchLine.value.shown && branch(directory())}>
                                 {(current) => (
                                   <span class="wts-branch-line">
                                     <ScrollingText text={current()} class="wts-subtext wts-branch" fit />
-                                    <BaseDot directory={directory()} onPick={props.onPick} />
                                   </span>
                                 )}
                               </Show>
@@ -5100,8 +5127,9 @@ export default Plugin.define({
     const hideIdle = () => stores.idleSessions.value.hide
     const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
     const idleAfterDays = () => stores.idleAfter.value.days
-    // Idle: nothing waiting, running or unread, not pinned, and inactive for at least the chosen time.
+    // Idle: not open, nothing waiting, running or unread, not pinned, and inactive for at least the chosen time.
     const idleSession = (session: SessionRow) =>
+      session.id !== activeID() &&
       !stripKindOf(session) &&
       !pinnedSession(session) &&
       (idleAfterDays() === 0 || session.updated < Date.now() - idleAfterDays() * DAY_MS)
@@ -8187,6 +8215,8 @@ export default Plugin.define({
       "pr.mergeBasePrompt": "prompts.name.mergeBase",
       "git.fixPullPrompt": "prompts.name.fixPull",
       "git.fixMergePrompt": "prompts.name.fixMerge",
+      "git.fixMergeStashedPrompt": "prompts.name.fixMergeStashed",
+      "git.fixReapplyPrompt": "prompts.name.fixReapply",
     } as const satisfies Record<PromptKey, string>
     const PROMPT_WHERE = {
       "changes.explainPrompt": "prompts.where.explainFile",
@@ -8206,6 +8236,8 @@ export default Plugin.define({
       "pr.mergeBasePrompt": "prompts.where.mergeBase",
       "git.fixPullPrompt": "prompts.where.fixPull",
       "git.fixMergePrompt": "prompts.where.fixMerge",
+      "git.fixMergeStashedPrompt": "prompts.where.fixMergeStashed",
+      "git.fixReapplyPrompt": "prompts.where.fixReapply",
     } as const satisfies Record<PromptKey, string>
 
     // Starts from the user's version or the default; saving the default text (or nothing) goes back to the default.

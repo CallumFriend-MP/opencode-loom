@@ -3968,7 +3968,10 @@
           <li>
             <span aria-hidden="true">?</span>Is anything waiting to push? Try ↑1 to see how a rejected push is handled.
           </li>
-          <li><span aria-hidden="true">?</span>Is my branch behind its base? Hover the dot after its name.</li>
+          <li>
+            <span aria-hidden="true">?</span>Is my branch behind its base? Hover the PR icon, or the dot where a PR icon
+            would be.
+          </li>
           <li><span aria-hidden="true">?</span>What did the agent change?</li>
         </ul>
         <div class="app win sidebar-specimen" data-present="status-sidebar" style="justify-self: center"></div>
@@ -5168,7 +5171,15 @@
                 { title: "Ledger rounding audit", time: "2d" },
               ],
             },
-            { name: "design-system", branch: "main", down: 0, up: 0, changed: 0, sessions: [] },
+            {
+              name: "design-system",
+              branch: "chore/icon-sizes",
+              baseBehind: 64,
+              down: 0,
+              up: 0,
+              changed: 0,
+              sessions: [],
+            },
             {
               name: "web-app",
               branch: "feat/surface-tokens",
@@ -5211,7 +5222,11 @@
         }
         // Mirrors the plugin: GitHub's review, checks and merge state for an open PR, as tooltip facts and a corner dot.
         function prFacts(f) {
-          if (f.pr !== "open") return []
+          const base =
+            f.baseBehind && f.pr !== "merged"
+              ? [["neutral", `${f.baseBehind} behind ${demoBase(f)} as of the last fetch`]]
+              : []
+          if (f.pr !== "open") return base
           const facts = []
           if (f.review === "APPROVED") facts.push(["good", "Approved"])
           if (f.review === "CHANGES_REQUESTED") facts.push(["bad", "Changes requested"])
@@ -5222,6 +5237,7 @@
           if (f.merge === "CLEAN") facts.push(["good", "Ready to merge"])
           if (f.merge === "DIRTY") facts.push(["bad", "Conflicts"])
           if (f.merge === "BEHIND") facts.push(["neutral", "Behind base, blocks merging"])
+          facts.push(...base)
           const blockExplained =
             f.review === "REVIEW_REQUIRED" ||
             f.review === "CHANGES_REQUESTED" ||
@@ -5288,13 +5304,17 @@
         const SF_LABEL = { waiting: "Waiting for you", running: "Running", unread: "Unread", other: "Other" }
         // Idle folder: no sessions, changes, commits to push or open/draft PR (merged PRs and pulls don't count).
         // While idle sessions are hidden, only the sessions still shown keep a folder active.
-        // Demo times are "now", "5h", "2d" or "1w"; a session is idle once it's read, unpinned and older than the chosen days.
+        // Demo times are "now", "5h", "2d" or "1w"; a session is idle once it's closed, read, unpinned and older than the
+        // chosen days.
         const ageDays = (s) => {
           const m = /^(\d+)([hdw])$/.exec(s.time || "")
           return !m ? 0 : m[2] === "h" ? 0 : m[2] === "d" ? +m[1] : +m[1] * 7
         }
         const idleSession = (s, days) =>
-          !s.pinned && !["waiting", "running", "unread"].includes(s.status) && (!days || ageDays(s) >= days)
+          !s.active &&
+          !s.pinned &&
+          !["waiting", "running", "unread"].includes(s.status) &&
+          (!days || ageDays(s) >= days)
         const IDLE_AFTER = [
           [0, "Now"],
           [1, "1d"],
@@ -5463,11 +5483,12 @@
             const hasActive = f.sessions.some((s) => s.active)
             const st = collapsed ? rollup(f) : ""
             const git = c.counts && chips(f)
+            // With a PR, the PR icon's hover card carries the behind-base count instead of the dot.
             const dot =
-              c.counts && f.baseBehind
-                ? `<button type="button" class="wts-git-item wts-base-dot" style="background:transparent;color:inherit" data-act="merge" aria-label="Merge ${demoBase(f)}" data-tip="${f.baseBehind} behind ${demoBase(f)} · Merge ${demoBase(f)}"><span></span></button>`
+              c.counts && f.baseBehind && !f.pr
+                ? `<button type="button" class="wts-git-item wts-base-dot wts-base-dot-lead" style="background:transparent;color:inherit" data-act="merge" aria-label="Merge ${demoBase(f)}" data-tip="${f.baseBehind} behind ${demoBase(f)} as of the last fetch · Merge ${demoBase(f)}"><span${f.baseBehind >= 50 ? ' data-stale="true"' : ""}></span></button>`
                 : ""
-            const meta = `${c.branch || c.counts ? prIcon(f) : ""}${c.branch && f.branch ? `<span class="wts-branch-line"><span class="br wts-branch" data-mq="mid">${esc(f.branch)}</span>${dot}</span>` : dot}${git ? `<span class="counts wts-git">${git}</span>` : ""}`
+            const meta = `${c.branch || c.counts ? prIcon(f) : ""}${dot}${c.branch && f.branch ? `<span class="wts-branch-line"><span class="br wts-branch" data-mq="mid">${esc(f.branch)}</span></span>` : ""}${git ? `<span class="counts wts-git">${git}</span>` : ""}`
             rows += `<div class="fgroup wts-worktree wts-flat ${collapsed || !list.length ? "wts-collapsed" : ""}">`
             rows += `<div class="row wts-row wts-worktree-row fold ${collapsed && hasActive ? "active" : ""} ${empty ? "empty" : ""}" data-f="${fi}"${nav} data-tip="~/dev/${esc(f.name)}">
       <span class="ficon wts-folder-icon">${ic(collapsed || empty ? "folder" : "folder-open")}</span>

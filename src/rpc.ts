@@ -49,7 +49,14 @@ export type GitBranch = {
   worktree?: string
 }
 
-export type GitResult = { ok: boolean; output: string; stashBackup?: string }
+export type GitResult = {
+  ok: boolean
+  output: string
+  /** The stash commit holding the local changes a base merge set aside. */
+  stashBackup?: string
+  /** Where a failed base merge stopped: before the merge commit, or while reapplying the stash after it. */
+  mergeStep?: "merge" | "reapply"
+}
 export type CommitResult = { ok: boolean; committed: boolean; pushed: boolean; output: string }
 export type DraftCommitResult = { ok: boolean; message: string; output: string }
 
@@ -1369,7 +1376,14 @@ export const Loom = Rpc.define({
         required: ["directory", "runID", "branch", "base", "stash"],
         additionalProperties: false,
       },
-      output: { ...result, properties: { ...result.properties, stashBackup: { type: "string" } } },
+      output: {
+        ...result,
+        properties: {
+          ...result.properties,
+          stashBackup: { type: "string" },
+          mergeStep: { type: "string", enum: ["merge", "reapply"] },
+        },
+      },
     },
     gitPull: {
       input: {

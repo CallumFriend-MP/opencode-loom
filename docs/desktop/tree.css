@@ -1001,6 +1001,16 @@
   margin-left: -2px;
 }
 
+/* Takes the PR icon's slot and box so the branch name lines up with rows that have a PR. */
+.wts-git-item.wts-base-dot.wts-base-dot-lead {
+  box-sizing: border-box;
+  justify-content: center;
+  width: 18px;
+  min-height: 16px;
+  margin: -2px -8px -2px -3px;
+  padding: 1px 2px;
+}
+
 .wts-base-dot > span {
   width: 5px;
   height: 5px;
@@ -1338,6 +1348,7 @@
 }
 
 .wts-spinner {
+  display: inline-block;
   flex-shrink: 0;
   box-sizing: border-box;
   width: 10px;
@@ -4170,8 +4181,11 @@
 }
 
 .wts-pr-tip-glyph {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
   width: 10px;
-  text-align: center;
   font-size: 10px;
   opacity: 0.6;
 }

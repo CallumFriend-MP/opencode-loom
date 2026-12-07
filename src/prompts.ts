@@ -30,6 +30,8 @@ export const EDITABLE_PROMPTS = [
   { key: "pr.mergeBasePrompt", group: "pr", vars: ["branch", "base"] },
   { key: "git.fixPullPrompt", group: "git", vars: ["branch"] },
   { key: "git.fixMergePrompt", group: "git", vars: ["branch", "base"] },
+  { key: "git.fixMergeStashedPrompt", group: "git", vars: ["branch", "base", "stash"] },
+  { key: "git.fixReapplyPrompt", group: "git", vars: ["branch", "base", "stash"] },
 ] as const
 
 export type PromptKey = (typeof EDITABLE_PROMPTS)[number]["key"]

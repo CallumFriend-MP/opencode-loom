@@ -61,7 +61,8 @@ const formatDuration = (seconds?: number) => {
 
 const isLongBotComment = (body: string) => body.length > BOT_CLAMP_CHARS || body.split("\n").length > BOT_CLAMP_LINES
 
-// GitHub's own alert blocks and warning emoji mark a comment as a warning from anyone; for bots, warning words do too.
+// GitHub's own alert blocks and warning emoji mark a comment as a warning from anyone. For bots, warning words do too,
+// but only on the first visible line: bots lead with their verdict, and the rest is often quoted tickets or logs.
 const ALERT_BLOCK = /^\s*>\s*\[!(WARNING|CAUTION|IMPORTANT)\]/im
 const WARNING_EMOJI = /⚠|🚨|❌|⛔|🔴/u
 const BOT_WARNING_WORDS =
@@ -69,7 +70,7 @@ const BOT_WARNING_WORDS =
 const warningKind = (body: string, isBot: boolean): "alert" | "keyword" | undefined =>
   ALERT_BLOCK.test(body) || WARNING_EMOJI.test(body)
     ? "alert"
-    : isBot && BOT_WARNING_WORDS.test(body)
+    : isBot && BOT_WARNING_WORDS.test(botFirstLine(body))
       ? "keyword"
       : undefined
 
@@ -86,14 +87,19 @@ const collapseClosedDetails = (text: string) => {
   return text
 }
 
-// The first meaningful line of a bot comment (markup-only lines skipped) followed by every GitHub alert block in it.
-const botPreview = (body: string) => {
-  const lines = body.replace(/<!--[\s\S]*?-->/g, "").split("\n")
-  const first = collapseClosedDetails(lines.join("\n"))
+// The first meaningful line of a bot comment, with markup-only lines skipped and closed <details> reduced to summaries.
+const botFirstLine = (body: string) =>
+  collapseClosedDetails(body.replace(/<!--[\s\S]*?-->/g, ""))
     .split("\n")
     .find(
       (line) => line.trim() && !/^\s*<\/?(details|summary|div|p|br|img|picture|source|hr|table|tr|td)\b/i.test(line),
     )
+    ?.trim() ?? ""
+
+// The first meaningful line of a bot comment followed by every GitHub alert block in it.
+const botPreview = (body: string) => {
+  const lines = body.replace(/<!--[\s\S]*?-->/g, "").split("\n")
+  const first = botFirstLine(body)
   const alerts: string[] = []
   for (let i = 0; i < lines.length; i++) {
     if (!/^\s*>\s*\[!(WARNING|CAUTION|IMPORTANT|NOTE|TIP)\]/i.test(lines[i])) continue
@@ -101,7 +107,7 @@ const botPreview = (body: string) => {
     while (i + 1 < lines.length && /^\s*>/.test(lines[i + 1])) block.push(lines[++i])
     alerts.push(block.join("\n"))
   }
-  return [first?.trim() ?? "", ...alerts].filter(Boolean).join("\n\n")
+  return [first, ...alerts].filter(Boolean).join("\n\n")
 }
 
 // Roughly the text a reader sees: no comments, tags, images or link targets. Bots often end with markup that renders
@@ -1695,21 +1701,13 @@ export function createPrPanel(
     // out; in a thread every comment is about a problem, so words like "fails" mark nothing special. Whether to fold
     // depends only on text outside closed <details>: a bot that already collapsed its report needs no second toggle.
     // Expanding opens every <details>, so one click shows the whole comment.
-    const CommentBody = (bodyProps: {
-      id: string
-      body: string
-      isBot: boolean
-      inThread?: boolean
-      onExpand?: () => void
-    }) => {
+    const CommentBody = (bodyProps: { id: string; body: string; isBot: boolean; onExpand?: () => void }) => {
       const preview = () => botPreview(bodyProps.body)
       const shown = () => collapseClosedDetails(stripHtmlComments(bodyProps.body))
       const expandedBody = () => openAllDetails(bodyProps.body)
-      const keywordOnly = () => !bodyProps.inThread && warningKind(bodyProps.body, bodyProps.isBot) === "keyword"
       const clampable = () =>
         bodyProps.isBot &&
         isLongBotComment(shown()) &&
-        !keywordOnly() &&
         visibleText(shown()).length - visibleText(preview()).length >= FOLD_MIN_HIDDEN_CHARS
       const clamped = () => clampable() && !expandedBots[bodyProps.id]
       const hiddenLines = () => Math.max(0, textLineCount(expandedBody()) - textLineCount(preview()))
@@ -2890,7 +2888,6 @@ export function createPrPanel(
                                         id={`t:${thread.id}:${index()}`}
                                         body={comment.body}
                                         isBot={comment.isBot}
-                                        inThread
                                         onExpand={() => markCommentsSeen([comment.url])}
                                       />
                                     </div>
