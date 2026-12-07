@@ -4271,26 +4271,18 @@
                   </div>
                   <div class="set-row">
                     <div class="lab">
-                      <b id="l-strip">Show activity strip</b
+                      <b id="l-strip-style">Activity strip</b
                       ><span
                         >A line under the left sidebar's search with sessions waiting for you, running and unread, and
-                        the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups list
-                        just those sessions when clicked.</span
-                      >
-                    </div>
-                    <button type="button" class="tog" role="switch" data-set="strip" aria-labelledby="l-strip"></button>
-                  </div>
-                  <div class="set-row">
-                    <div class="lab">
-                      <b id="l-strip-style">Activity strip style</b
-                      ><span
-                        >Marks gives up to three sessions in a state a mark each; Counts always shows one icon and a
-                        number per state.</span
+                        the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it,
+                        and larger groups list just those sessions when clicked. Counts always shows one icon and a
+                        number per state. Off hides the strip.</span
                       >
                     </div>
                     <select class="asel" data-set="stripStyle" aria-labelledby="l-strip-style">
                       <option value="marks">Marks</option>
                       <option value="counts">Counts</option>
+                      <option value="off">Off</option>
                     </select>
                   </div>
                   <div class="set-row">
@@ -6334,7 +6326,7 @@
           let stripHTML
           function paintStrip() {
             const html =
-              cfg.strip === false
+              cfg.stripStyle === "off"
                 ? ""
                 : activityStrip(model, filter.only, strip.clientWidth, cfg.stripStyle === "counts")
             if (html !== stripHTML) {
@@ -8128,7 +8120,6 @@
           branch: true,
           counts: true,
           time: false,
-          strip: true,
           stripStyle: "marks",
           size: 14,
           order: "name",

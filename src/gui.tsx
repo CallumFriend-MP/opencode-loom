@@ -1348,14 +1348,12 @@ export default Plugin.define({
       "settings.gitLine": "Show git counts under folders",
       "settings.gitLineDescription":
         "Shows commits to pull (↓), commits to push (↑), changed files (✱) and a dot when the branch is behind its base. Click the dot to merge the base.",
-      "settings.activityStrip": "Show activity strip",
-      "settings.activityStripDescription":
-        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups list just those sessions when clicked.",
-      "settings.stripStyle": "Activity strip style",
+      "settings.stripStyle": "Activity strip",
       "settings.stripStyleDescription":
-        "Marks gives up to three sessions in a state a mark each; Counts always shows one icon and a number per state.",
+        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it, and larger groups list just those sessions when clicked. Counts always shows one icon and a number per state. Off hides the strip.",
       "settings.stripStyle.marks": "Marks",
       "settings.stripStyle.counts": "Counts",
+      "settings.stripStyle.off": "Off",
       "strip.waiting.one": "1 waiting for you",
       "strip.waiting.other": "{{count}} waiting for you",
       "strip.running.one": "1 running",
@@ -9560,16 +9558,11 @@ export default Plugin.define({
           keywords: "git counts pull push changes ahead behind base dot folder loom",
         },
         {
-          id: "activity-strip",
-          title: ctx.t("settings.activityStrip"),
-          description: ctx.t("settings.activityStripDescription"),
-          keywords: "activity strip waiting running unread pr status sidebar search show hide loom",
-        },
-        {
           id: "strip-style",
           title: ctx.t("settings.stripStyle"),
           description: ctx.t("settings.stripStyleDescription"),
-          keywords: "activity strip style marks counts numbers waiting running unread sidebar loom",
+          keywords:
+            "activity strip style marks counts numbers off show hide waiting running unread pr status sidebar loom",
         },
         {
           id: "activity-time",
@@ -9727,33 +9720,26 @@ export default Plugin.define({
               />
             </ui.SettingsRow>
             <ui.SettingsRow
-              id="activity-strip"
-              title={ctx.t("settings.activityStrip")}
-              description={ctx.t("settings.activityStripDescription")}
-            >
-              <ui.Switch
-                label={ctx.t("settings.activityStrip")}
-                hideLabel
-                checked={stores.activityStrip.value.shown}
-                onChange={(shown) => {
-                  stores.activityStrip.set({ shown })
-                  if (!shown) setStripFilter(undefined)
-                }}
-              />
-            </ui.SettingsRow>
-            <ui.SettingsRow
               id="strip-style"
               title={ctx.t("settings.stripStyle")}
               description={ctx.t("settings.stripStyleDescription")}
             >
               <ui.Select
                 label={ctx.t("settings.stripStyle")}
-                options={(["marks", "counts"] as const).map((value) => ({
+                options={(["marks", "counts", "off"] as const).map((value) => ({
                   value,
                   label: ctx.t(`settings.stripStyle.${value}`),
                 }))}
-                value={stores.stripStyle.value.by}
-                onChange={(by) => stores.stripStyle.set({ by })}
+                value={stores.activityStrip.value.shown ? stores.stripStyle.value.by : "off"}
+                onChange={(value) => {
+                  if (value === "off") {
+                    stores.activityStrip.set({ shown: false })
+                    setStripFilter(undefined)
+                    return
+                  }
+                  stores.activityStrip.set({ shown: true })
+                  stores.stripStyle.set({ by: value })
+                }}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
