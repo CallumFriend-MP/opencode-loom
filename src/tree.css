@@ -45,10 +45,11 @@
 }
 
 /* The app clips the sidebar at its edge, leaving the gap before the main panel empty. Its inbox layout lets the sidebar
-   paint into that gap with a clip margin; the tree does the same so its row highlights can fill it. */
+   paint into that gap with a clip margin; the tree does the same so its row highlights can fill it, stopping 1px short
+   so a highlight never reaches into the main panel when the sidebar is resized. */
 [data-slot="vertical-tabs-panel"]:has(.wts-left[data-ready]),
 [data-slot="vertical-tabs-mount"]:has(.wts-left[data-ready]) {
-  overflow-clip-margin: var(--shell-inline-inset, 8px);
+  overflow-clip-margin: calc(var(--shell-inline-inset, 8px) - 1px);
 }
 
 /* The sidebar list spans from the sidebar's left edge to the main panel, so row highlights run edge to edge. Its native

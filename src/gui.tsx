@@ -684,6 +684,7 @@ export default Plugin.define({
     gitLine: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
     activityTime: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: false }),
     activityStrip: Store.global(Schema.Struct({ shown: Schema.Boolean }), { shown: true }),
+    stripStyle: Store.global(Schema.Struct({ by: Schema.Literals(["marks", "counts"]) }), { by: "marks" }),
     // "Hide idle sessions" in the sidebar filter.
     idleSessions: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
     // How long a session must be inactive to count as idle; 0 is as soon as it's read.
@@ -1426,9 +1427,12 @@ export default Plugin.define({
       "settings.gitLine": "Show git counts under folders",
       "settings.gitLineDescription":
         "Shows commits to pull (↓), commits to push (↑), changed files (✱) and a dot when the branch is behind its base. Click the dot to merge the base.",
-      "settings.activityStrip": "Show activity strip",
-      "settings.activityStripDescription":
-        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Up to three sessions get a mark each that opens it; larger groups list just those sessions when clicked.",
+      "settings.stripStyle": "Activity strip",
+      "settings.stripStyleDescription":
+        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it, and larger groups list just those sessions when clicked. When the line runs out of room, running, unread and PR groups shrink to one icon and a number. Counts always shows one icon and a number per state. Off hides the strip.",
+      "settings.stripStyle.marks": "Marks",
+      "settings.stripStyle.counts": "Counts",
+      "settings.stripStyle.off": "Off",
       "strip.waiting.one": "1 waiting for you",
       "strip.waiting.other": "{{count}} waiting for you",
       "strip.running.one": "1 running",
@@ -5340,7 +5344,7 @@ export default Plugin.define({
                 </Match>
                 <Match when={running(row().id)}>
                   <Show when={elapsed(row())}>{(time) => <span class="wts-muted wts-elapsed">{time()}</span>}</Show>
-                  <span class="wts-spinner" title={ctx.t("running")} />
+                  <span class="wts-spinner" title={ctx.t("running")} ref={syncSpin} />
                 </Match>
                 <Match when={unread(row())}>
                   <span class="wts-dot wts-dot-unread" />
@@ -5629,7 +5633,7 @@ export default Plugin.define({
                           </span>
                         </Match>
                         <Match when={anyRunning()}>
-                          <span class="wts-spinner" title={ctx.t("running")} />
+                          <span class="wts-spinner" title={ctx.t("running")} ref={syncSpin} />
                         </Match>
                         <Match when={unreadCount() > 0}>
                           <span class="wts-unread-count" title={ctx.t("unreadCount", { count: unreadCount() })}>
@@ -5821,6 +5825,13 @@ export default Plugin.define({
       if (kind && stripSessions(kind).length === 0) setStripFilter(undefined)
     })
 
+    // Spinners start at different moments; anchoring each animation to the timeline origin keeps them turning in step
+    // at any duration, including the reduced-motion one. The animation only exists once the element is attached.
+    const syncSpin = (element: HTMLElement) => {
+      requestAnimationFrame(() => {
+        for (const animation of element.getAnimations()) animation.startTime = 0
+      })
+    }
     // Groups this small show a mark per session, each opening it; larger groups join into one that narrows the list.
     const STRIP_SEPARATE_MAX = 3
     const STRIP_LABELS = { waiting: "strip.waiting", running: "strip.running", unread: "strip.unread" } as const
@@ -5830,7 +5841,7 @@ export default Plugin.define({
           <ui.Icon name="circle-exclamation" size="small" class="wts-strip-wait" />
         </Match>
         <Match when={props.kind === "running"}>
-          <span class="wts-spinner" />
+          <span class="wts-spinner" ref={syncSpin} />
         </Match>
         <Match when={props.kind === "unread"}>
           <span class="wts-dot wts-dot-unread" />
@@ -5856,7 +5867,7 @@ export default Plugin.define({
         pr: stripPrs().length,
       }))
       // Folds by importance until the line fits: running first (no action needed), then unread, then PRs. Waiting
-      // sessions always keep a mark each.
+      // sessions keep a mark each unless the Counts style folds every group.
       const folded = createMemo(() => {
         const n = counts()
         const set = new Set<keyof typeof STRIP_MARK>()
@@ -5868,6 +5879,9 @@ export default Plugin.define({
         for (const kind of ["running", "unread", "pr"] as const) {
           if (total() <= width() || width() === 0) break
           if (n[kind] > 1) set.add(kind)
+        }
+        if (stores.stripStyle.value.by === "counts") {
+          for (const kind of ["waiting", "running", "unread", "pr"] as const) set.add(kind)
         }
         return set
       })
@@ -10228,10 +10242,11 @@ export default Plugin.define({
           keywords: "git counts pull push changes ahead behind base dot folder loom",
         },
         {
-          id: "activity-strip",
-          title: ctx.t("settings.activityStrip"),
-          description: ctx.t("settings.activityStripDescription"),
-          keywords: "activity strip waiting running unread pr status sidebar search show hide loom",
+          id: "strip-style",
+          title: ctx.t("settings.stripStyle"),
+          description: ctx.t("settings.stripStyleDescription"),
+          keywords:
+            "activity strip style marks counts numbers off show hide waiting running unread pr status sidebar loom",
         },
         {
           id: "activity-time",
@@ -10389,17 +10404,25 @@ export default Plugin.define({
               />
             </ui.SettingsRow>
             <ui.SettingsRow
-              id="activity-strip"
-              title={ctx.t("settings.activityStrip")}
-              description={ctx.t("settings.activityStripDescription")}
+              id="strip-style"
+              title={ctx.t("settings.stripStyle")}
+              description={ctx.t("settings.stripStyleDescription")}
             >
-              <ui.Switch
-                label={ctx.t("settings.activityStrip")}
-                hideLabel
-                checked={stores.activityStrip.value.shown}
-                onChange={(shown) => {
-                  stores.activityStrip.set({ shown })
-                  if (!shown) setStripFilter(undefined)
+              <ui.Select
+                label={ctx.t("settings.stripStyle")}
+                options={(["marks", "counts", "off"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.stripStyle.${value}`),
+                }))}
+                value={stores.activityStrip.value.shown ? stores.stripStyle.value.by : "off"}
+                onChange={(value) => {
+                  if (value === "off") {
+                    stores.activityStrip.set({ shown: false })
+                    setStripFilter(undefined)
+                    return
+                  }
+                  stores.activityStrip.set({ shown: true })
+                  stores.stripStyle.set({ by: value })
                 }}
               />
             </ui.SettingsRow>
@@ -10440,7 +10463,7 @@ export default Plugin.define({
             >
               <ui.Select
                 label={ctx.t("settings.perFolder")}
-                options={(["3", "5", "10", "20"] as const).map((value) => ({ value, label: value }))}
+                options={(["3", "5", "10", "15", "20", "25", "30"] as const).map((value) => ({ value, label: value }))}
                 value={String(sessionStep())}
                 onChange={(value) => {
                   setLimits(reconcile({}))
