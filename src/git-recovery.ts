@@ -15,6 +15,8 @@ export function commitHookFailed(output: string): boolean {
   const text = plainGitOutput(output)
   return (
     /\b(?:pre-commit|(?:prepare-)?commit-msg) (?:hook|script) (?:failed|rejected)\b/i.test(text) ||
-    /\.{2,}Failed[ \t]*\r?\n[ \t]*- hook id: \S/i.test(text)
+    /\.{2,}Failed[ \t]*\r?\n[ \t]*- hook id: \S/i.test(text) ||
+    // A hook script that errors before reporting leaves only the shell's diagnostic, prefixed with its own path.
+    /^[ \t]*\S*\/(?:pre-commit|(?:prepare-)?commit-msg):[ \t]/m.test(text)
   )
 }

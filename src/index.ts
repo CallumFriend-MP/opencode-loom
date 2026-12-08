@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { accessSync, constants, statSync } from "node:fs"
-import { realpath, stat } from "node:fs/promises"
-import { delimiter, isAbsolute, resolve as resolvePath } from "node:path"
+import { readFile, realpath } from "node:fs/promises"
+import { basename, delimiter, dirname, isAbsolute, join, resolve as resolvePath } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import {
   approvePullRequest,
@@ -34,10 +34,13 @@ import {
   branchCommits,
   commitChanges,
   commitPromptContext,
+  discardAll,
+  fetchPullRequest,
   fileDiff,
   fileImage,
   checkMergeCheckout,
   listChanges,
+  operationInProgress,
   rangeFiles,
   revert,
   stage,
@@ -55,6 +58,7 @@ import {
 } from "./linear"
 import { DEFAULT_COMMIT_INSTRUCTIONS } from "./prompts"
 import { createGitStatusQueue } from "./git-status-queue"
+import { installQuickAction, quickActionStatus, readClipboard } from "./quick-action"
 import { readSessionText, searchSessionText } from "./session-search"
 import {
   type AgentPr,
@@ -69,6 +73,8 @@ import {
   type GitState,
   type GitWatcher,
   Loom,
+  type RepoHealth,
+  type RepoHealthIssue,
   type ReviewCheckout,
   type SprintPullRequests,
   type SprintTicket,
@@ -296,6 +302,142 @@ const fetchRepo = (directory: string) =>
       (error, stdout, stderr) => resolve({ ok: !error, output: `${stderr}${stdout}` }),
     )
   })
+
+// Folders grouped by the repository they belong to; worktrees of one repo share its common git dir. Folders outside
+// any repository are remembered for a while, so periodic callers don't start git for them on every call.
+const NOT_A_REPO_TTL_MS = 5 * 60_000
+const notRepos = new Map<string, number>()
+const foldersByRepo = async (directories: string[]) => {
+  const repos = new Map<string, string[]>()
+  const now = Date.now()
+  for (const directory of directories.slice(0, MAX_DIRECTORIES)) {
+    if (!isAbsolute(directory) || now - (notRepos.get(directory) ?? -Infinity) < NOT_A_REPO_TTL_MS) continue
+    const repo = await commonDir(directory)
+    if (!repo) {
+      notRepos.set(directory, now)
+      continue
+    }
+    notRepos.delete(directory)
+    repos.set(repo, [...(repos.get(repo) ?? []), directory])
+  }
+  return repos
+}
+
+// Each repository's health is read at most once per period, or sooner once a git run printed a new performance
+// warning. Warnings count for a day, so every check in that time, from any window, still reports them. A check whose
+// reads failed reports nothing and is retried after a short wait, rather than passing for a healthy repo.
+// The thresholds follow `git gc --auto`: loose objects above gc.auto, or pack files above gc.autoPackLimit.
+const HEALTH_PERIOD_MS = 60 * 60_000
+const HEALTH_RETRY_MS = 5 * 60_000
+const HEALTH_WARNING_TTL_MS = 24 * 60 * 60_000
+const DEFAULT_GC_AUTO = 6700
+const DEFAULT_GC_AUTO_PACK_LIMIT = 50
+const MAX_HEALTH_WARNINGS = 10
+const MAX_GC_LOG_CHARS = 2_000
+// Git's "Auto packing the repository" notice is left out: it means git is already doing the housekeeping.
+const PERFORMANCE_WARNING =
+  /too many unreachable loose objects|last gc run reported|inexact rename detection was skipped|(diff|merge)\.renameLimit|seconds to enumerate untracked files|seconds to compute the branch ahead\/behind/i
+const lastHealth = new Map<string, number>()
+const healthRetryAt = new Map<string, number>()
+const checkingHealth = new Set<string>()
+const healthWarnings = new Map<string, { lines: { text: string; at: number }[]; pending: boolean }>()
+
+const currentWarnings = (repo: string) => {
+  const entry = healthWarnings.get(repo)
+  if (!entry) return []
+  const since = Date.now() - HEALTH_WARNING_TTL_MS
+  entry.lines = entry.lines.filter((line) => line.at >= since)
+  if (entry.lines.length === 0 && !entry.pending) healthWarnings.delete(repo)
+  return entry.lines.map((line) => line.text)
+}
+
+const noteWarnings = async (directory: string, output: string) => {
+  const lines = output
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter((line) => PERFORMANCE_WARNING.test(line))
+  if (lines.length === 0) return
+  const repo = await commonDir(directory)
+  if (!repo) return
+  const entry = healthWarnings.get(repo) ?? { lines: [], pending: false }
+  const now = Date.now()
+  for (const text of lines) {
+    const known = entry.lines.find((line) => line.text === text)
+    if (known) known.at = now
+    else {
+      entry.lines.push({ text, at: now })
+      entry.pending = true
+    }
+  }
+  entry.lines = entry.lines.slice(-MAX_HEALTH_WARNINGS)
+  healthWarnings.set(repo, entry)
+}
+
+const lineCount = (text: string | undefined) => text?.split("\n").filter(Boolean).length ?? 0
+const positiveInt = (text: string | undefined, fallback: number) => {
+  const value = Number(text?.trim())
+  return Number.isInteger(value) && value > 0 ? value : fallback
+}
+
+const readRepoHealth = async (
+  repo: string,
+  directory: string,
+  limits: { branches: number; stashes: number },
+): Promise<RepoHealth | undefined> => {
+  const [branches, stashes, objects, gcAuto, packLimit, worktrees, gcLog, scheduled] = await Promise.all([
+    capture(directory, ["for-each-ref", "--format=x", "refs/heads"]),
+    capture(directory, ["stash", "list", "--format=%gd"]),
+    capture(directory, ["count-objects", "-v"]),
+    capture(directory, ["config", "--type=int", "--get", "gc.auto"]),
+    capture(directory, ["config", "--type=int", "--get", "gc.autoPackLimit"]),
+    capture(directory, ["worktree", "list", "--porcelain"]),
+    readFile(join(repo, "gc.log"), "utf8").then(
+      (text) => text.trim(),
+      () => "",
+    ),
+    capture(directory, ["config", "--global", "--get-all", "maintenance.repo"]),
+  ])
+  if (branches === undefined || stashes === undefined || objects === undefined) return undefined
+  const warnings = currentWarnings(repo)
+  const pending = healthWarnings.get(repo)
+  if (pending) pending.pending = false
+  const counts = Object.fromEntries(
+    objects.split("\n").flatMap((line) => {
+      const [key, value] = line.split(": ")
+      return key && value ? [[key, Number(value)]] : []
+    }),
+  ) as Record<string, number>
+  const main = /^worktree (.+)$/m.exec(worktrees ?? "")?.[1]
+  const name = basename(main ?? (basename(repo) === ".git" ? dirname(repo) : repo))
+  const prunable = (worktrees ?? "").split("\n").filter((line) => line.startsWith("prunable")).length
+  const registered = !!main && (scheduled ?? "").split("\n").includes(main)
+
+  const issues: RepoHealthIssue[] = []
+  const branchCount = lineCount(branches)
+  const stashCount = lineCount(stashes)
+  if (branchCount > limits.branches) issues.push({ kind: "branches", count: branchCount })
+  if (stashCount > limits.stashes) issues.push({ kind: "stashes", count: stashCount })
+  if ((counts.count ?? 0) > positiveInt(gcAuto, DEFAULT_GC_AUTO))
+    issues.push({ kind: "looseObjects", count: counts.count! })
+  if ((counts.packs ?? 0) > positiveInt(packLimit, DEFAULT_GC_AUTO_PACK_LIMIT))
+    issues.push({ kind: "packs", count: counts.packs! })
+  if (gcLog) issues.push({ kind: "gcFailed" })
+  if (warnings.length > 0) issues.push({ kind: "warnings", count: warnings.length })
+
+  const details = [
+    `Repository: ${main ?? repo}`,
+    `Local branches: ${branchCount} (Loom suggests cleanup above ${limits.branches})`,
+    `Stashes: ${stashCount} (Loom suggests cleanup above ${limits.stashes})`,
+    `Worktrees git can prune: ${prunable}`,
+    `Scheduled maintenance (git maintenance start): ${registered ? "registered" : "not registered"}`,
+    `\n$ git count-objects -v\n${objects.trim()}`,
+    gcLog ? `\n.git/gc.log, left by a failed background gc:\n${gcLog.slice(0, MAX_GC_LOG_CHARS)}` : "",
+    warnings.length > 0 ? `\nPerformance warnings git printed during Loom's git runs:\n${warnings.join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+  return { repo, directory, name, issues, details }
+}
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/i
 const PR_SHORT = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
@@ -537,9 +679,32 @@ export default Plugin.define({
       },
 
       gitCommits: (input, context) => {
-        const { directory, base, baseSha } = input as { directory: string; base?: string; baseSha?: string }
+        const { directory, base, baseSha, head } = input as {
+          directory: string
+          base?: string
+          baseSha?: string
+          head?: string
+        }
         if (!isAbsolute(directory)) throw new Error("Not an absolute path.")
-        return branchCommits(directory, context.signal, base, baseSha)
+        return branchCommits(directory, context.signal, base, baseSha, head)
+      },
+
+      gitFetchPr: async (input) => {
+        const { directory, repo, ...pr } = input as {
+          directory: string
+          repo: string
+          number: number
+          headSha?: string
+          base?: string
+          baseSha?: string
+        }
+        if (!isAbsolute(directory)) return { ok: false, reason: "error", output: "Not an absolute path." }
+        const origin = await repoOf(directory)
+        if (!origin || origin.toLowerCase() !== repo.toLowerCase()) {
+          return { ok: false, reason: "mismatch", output: origin ?? "" }
+        }
+        const fetched = await fetchPullRequest(directory, pr)
+        return fetched.ok ? fetched : { ...fetched, reason: "error" }
       },
 
       gitRangeFiles: async (input, context) => {
@@ -592,6 +757,14 @@ export default Plugin.define({
         return mutate(directory, () => revert(directory, tracked, untracked))
       },
 
+      gitDiscardAll: (input) => {
+        const { directory } = input as { directory: string }
+        return mutate(directory, async () => {
+          if (busy.has(directory)) return { ok: false, output: "Another git action is still running here." }
+          return discardAll(directory, `Loom discard in ${basename(directory)} (${randomUUID()})`)
+        })
+      },
+
       gitApplyPatch: (input) => {
         const { directory, patch, target } = input as {
           directory: string
@@ -606,10 +779,15 @@ export default Plugin.define({
         if (!isAbsolute(directory))
           return { ok: false, committed: false, pushed: false, output: "Not an absolute path." }
         const res = await queued(directory, () => commitChanges(directory, message, !!push))
+        void noteWarnings(directory, res.output)
         if (res.committed) void registration.events.emit("changed", { directory })
         if (res.pushed) await resumeFetching(directory, false)
         return res
       },
+
+      quickActionStatus: () => quickActionStatus(),
+      installQuickAction: () => installQuickAction(),
+      readClipboard: () => readClipboard(),
 
       polishText: async (input, context) => {
         const { text, kind, instructions } = input as { text: string; kind: string; instructions: string }
@@ -658,7 +836,11 @@ export default Plugin.define({
       },
 
       gitMergeBase: async (input) => {
-        const { directory, runID, branch, base, stash } = input as BaseHint & { runID: string; stash: boolean }
+        const { directory, runID, branch, base, stash, rebase } = input as BaseHint & {
+          runID: string
+          stash: boolean
+          rebase?: boolean
+        }
         return mutate(directory, async () => {
           if (busy.has(directory)) return { ok: false, output: "error: Another git action is still running here." }
           busy.add(directory)
@@ -666,7 +848,7 @@ export default Plugin.define({
             const repo = await commonDir(directory)
             if (!repo) return { ok: false, output: "error: Couldn't identify the repository." }
             // Stash selectors are shared by linked worktrees.
-            return await queued(`merge:${repo}`, () => mergeBase(directory, runID, branch, base, stash))
+            return await queued(`stash:${repo}`, () => mergeBase(directory, runID, branch, base, stash, !!rebase))
           } finally {
             busy.delete(directory)
           }
@@ -853,13 +1035,7 @@ export default Plugin.define({
       gitFetch: async (input) => {
         const { directories, periodMs } = input as { directories: string[]; periodMs?: number }
         const period = Math.max(MIN_FETCH_PERIOD_MS, periodMs ?? FETCH_PERIOD_MS)
-        const repos = new Map<string, string[]>()
-        for (const directory of directories.slice(0, MAX_DIRECTORIES)) {
-          if (!isAbsolute(directory)) continue
-          const repo = await commonDir(directory)
-          if (!repo) continue
-          repos.set(repo, [...(repos.get(repo) ?? []), directory])
-        }
+        const repos = await foldersByRepo(directories)
         const now = Date.now()
         const due = [...repos].filter(
           ([repo, folders]) =>
@@ -874,6 +1050,7 @@ export default Plugin.define({
             lastFetch.set(repo, now)
             try {
               const result = await fetchRepo(folders[0])
+              void noteWarnings(folders[0], result.output)
               if (!result.ok && AUTH_FAILURE.test(result.output)) fetchDisabled.add(repo)
               return result.ok ? folders : []
             } finally {
@@ -884,25 +1061,69 @@ export default Plugin.define({
         return { fetched: fetched.flat() }
       },
 
+      // Reads the health of the repositories behind these folders that are due; returns one entry per checked repo.
+      gitHealth: async (input) => {
+        const { directories, branches, stashes, fresh } = input as {
+          directories: string[]
+          branches: number
+          stashes: number
+          fresh?: boolean
+        }
+        const repos = await foldersByRepo(directories)
+        const now = Date.now()
+        const due = [...repos].filter(([repo]) => {
+          if (checkingHealth.has(repo)) return false
+          if (fresh) return true
+          if ((healthRetryAt.get(repo) ?? 0) > now) return false
+          return !!healthWarnings.get(repo)?.pending || now - (lastHealth.get(repo) ?? 0) >= HEALTH_PERIOD_MS
+        })
+        const checked = await Promise.all(
+          due.map(async ([repo, folders]) => {
+            checkingHealth.add(repo)
+            lastHealth.set(repo, now)
+            try {
+              const home = basename(repo) === ".git" ? dirname(repo) : undefined
+              const directory = folders.find((folder) => folder === home) ?? folders[0]!
+              const health = await readRepoHealth(repo, directory, { branches, stashes })
+              if (health) healthRetryAt.delete(repo)
+              else {
+                lastHealth.delete(repo)
+                healthRetryAt.set(repo, Date.now() + HEALTH_RETRY_MS)
+              }
+              return health
+            } finally {
+              checkingHealth.delete(repo)
+            }
+          }),
+        )
+        return { repos: checked.filter((health): health is RepoHealth => !!health) }
+      },
+
       gitSwitch: async (input) => {
-        const { directory, runID, branch, remote } = input as {
+        const { directory, runID, branch, remote, stash } = input as {
           directory: string
           runID: string
           branch: string
           remote: boolean
+          stash?: boolean
         }
-        const switched = async () => {
-          if (!remote) return run(directory, runID, ["switch", branch])
-          // A remote branch switches to its local counterpart, creating a tracking branch the first time.
-          const local = branch.slice(branch.indexOf("/") + 1)
-          const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
-          return exists === undefined
-            ? run(directory, runID, ["switch", "--track", branch])
-            : run(directory, runID, ["switch", local])
+        if (!stash) {
+          const result = await run(directory, runID, await switchArgs(directory, branch, remote))
+          void registration.events.emit("changed", { directory })
+          return result
         }
-        const result = await switched()
-        void registration.events.emit("changed", { directory })
-        return result
+        return mutate(directory, async () => {
+          if (busy.has(directory)) return { ok: false, output: "error: Another git action is still running here." }
+          busy.add(directory)
+          try {
+            const repo = await commonDir(directory)
+            if (!repo) return { ok: false, output: "error: Couldn't identify the repository." }
+            // Stash selectors are shared by linked worktrees.
+            return await queued(`stash:${repo}`, () => switchStashed(directory, runID, branch, remote))
+          } finally {
+            busy.delete(directory)
+          }
+        })
       },
 
       githubFolderRepos: async (input) => {
@@ -1118,6 +1339,7 @@ export default Plugin.define({
         child.stderr.on("data", onData)
         const finish = (ok: boolean, extra?: string) => {
           clearTimeout(timer)
+          if (command === "git") void noteWarnings(directory, output)
           resolve({ ok, output: extra ? `${output}${extra}` : output })
         }
         child.on("error", (error) =>
@@ -1142,12 +1364,79 @@ export default Plugin.define({
       }
     }
 
+    // Stashes all local changes, untracked included, under `message` and returns the stash commit. Stash positions are
+    // shared with other worktrees, so the stash is found by its unique message rather than as stash@{0}.
+    const stashAll = async (
+      directory: string,
+      message: string,
+      step: (...args: string[]) => Promise<boolean>,
+    ): Promise<string | { error: string }> => {
+      const read = (...args: string[]) => capture(directory, args)
+      const operation = await operationInProgress(directory)
+      if (operation) return { error: `error: Finish or abort the ${operation} first.` }
+      if (!(await step("stash", "push", "--include-untracked", "-m", message))) return { error: "" }
+      const list = await read("stash", "list", "--format=%H%x09%gs")
+      const saved = list
+        ?.split("\n")
+        .find((line) => line.endsWith(`: ${message}`))
+        ?.split("\t")[0]
+      if (!saved || (await read("status", "--porcelain", "--untracked-files=normal")) !== "")
+        return { error: "error: Couldn't stash all changes. Check the worktree and stash list before continuing." }
+      return saved
+    }
+
+    const switchArgs = async (directory: string, branch: string, remote: boolean) => {
+      if (!remote) return ["switch", branch]
+      // A remote branch switches to its local counterpart, creating a tracking branch the first time.
+      const local = branch.slice(branch.indexOf("/") + 1)
+      const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
+      return exists === undefined ? ["switch", "--track", branch] : ["switch", local]
+    }
+
+    const switchStashed = async (directory: string, runID: string, branch: string, remote: boolean) => {
+      const args = await switchArgs(directory, branch, remote)
+      const status = await capture(directory, ["status", "--porcelain", "--untracked-files=normal"])
+      if (status === undefined) return { ok: false, output: "error: Couldn't read git status." }
+      if (!status) return stream(directory, runID, "git", args)
+      const message = `Loom switch to ${args.at(-1)} (${randomUUID()})`
+      let output = ""
+      const step = async (...args: string[]) => {
+        const result = await stream(directory, runID, "git", args)
+        output += result.output + "\n"
+        return result.ok
+      }
+      const saved = await stashAll(directory, message, step)
+      if (typeof saved !== "string") return { ok: false, output: output + saved.error }
+      if (!(await step(...args))) {
+        // Still on the original branch, so the changes go back where they came from.
+        if (await step("stash", "apply", "--index", saved)) return { ok: false, output }
+        return {
+          ok: false,
+          output: `${output}error: Couldn't switch or restore local changes. Stash ${saved} (${message}) is preserved.`,
+          stashBackup: saved,
+        }
+      }
+      if (!(await step("stash", "apply", "--index", saved)))
+        return {
+          ok: false,
+          output: `${output}error: Switched, but couldn't reapply local changes. Stash ${saved} (${message}) is preserved.`,
+          mergeStep: "reapply" as const,
+          stashBackup: saved,
+        }
+      return {
+        ok: true,
+        output: `${output}Reapplied local changes. Backup kept in stash ${saved} (${message}).`,
+        stashBackup: saved,
+      }
+    }
+
     const mergeBase = async (
       directory: string,
       runID: string,
       branch: string,
       base: string,
       allowStash: boolean,
+      rebase: boolean,
     ): Promise<GitResult> => {
       const ref = `refs/remotes/origin/${base}`
       const read = (...args: string[]) => capture(directory, args)
@@ -1162,8 +1451,11 @@ export default Plugin.define({
       if (missing.trim() === "0") return { ok: true, output: "Already up to date." }
       const status = await read("status", "--porcelain", "--untracked-files=normal")
       if (status === undefined) return fail("Couldn't read git status.")
-      if (status && !allowStash) return fail("Local changes appeared. Reopen the menu to stash, merge and reapply.")
-      const message = `Loom merge ${base} into ${branch} (${randomUUID()})`
+      const verb = rebase ? "rebase" : "merge"
+      if (status && !allowStash) return fail(`Local changes appeared. Reopen the menu to stash, ${verb} and reapply.`)
+      const message = rebase
+        ? `Loom rebase ${branch} onto ${base} (${randomUUID()})`
+        : `Loom merge ${base} into ${branch} (${randomUUID()})`
       let saved: string | undefined
       let output = ""
       const step = async (...args: string[]) => {
@@ -1172,54 +1464,33 @@ export default Plugin.define({
         return result.ok
       }
       if (status) {
-        const progress = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]
-        const gitDir = (await read("rev-parse", "--absolute-git-dir"))?.trim()
-        if (
-          !gitDir ||
-          (
-            await Promise.all(
-              progress.map((marker) =>
-                stat(resolvePath(gitDir, marker)).then(
-                  () => true,
-                  () => false,
-                ),
-              ),
-            )
-          ).some(Boolean)
-        )
-          return fail("Finish the current git operation before stashing.")
-        if (!(await step("stash", "push", "--include-untracked", "-m", message))) return { ok: false, output }
-        const list = await read("stash", "list", "--format=%H%x09%gs")
-        saved = list
-          ?.split("\n")
-          .find((line) => line.endsWith(`: ${message}`))
-          ?.split("\t")[0]
-        if (!saved || (await read("status", "--porcelain", "--untracked-files=normal")) !== "")
-          return {
-            ok: false,
-            output: `${output}error: Couldn't stash all changes. Check the worktree and stash list before continuing.`,
-          }
+        const stashed = await stashAll(directory, message, step)
+        if (typeof stashed !== "string") return { ok: false, output: output + stashed.error }
+        saved = stashed
       }
       const check = await checkMergeCheckout(directory, target)
       const backup = saved ? `\nLocal edits remain in stash ${saved} (${message}).` : ""
       const stopped = { ok: false, mergeStep: "merge", ...(saved && { stashBackup: saved }) } as const
       if (!check.ok) return { ...stopped, output: output + check.output + backup }
-      const merged = await step(
-        "merge",
-        branch === base ? "--ff" : "--no-ff",
-        "--no-edit",
-        "--no-autostash",
-        "--no-overwrite-ignore",
-        "-m",
-        `Merge origin/${base} into ${branch}`,
-        target,
-      )
+      const merged = rebase
+        ? // A user's rebase.updateRefs would also move other branches stacked on this one.
+          await step("-c", "rebase.updateRefs=false", "rebase", "--no-autostash", target)
+        : await step(
+            "merge",
+            branch === base ? "--ff" : "--no-ff",
+            "--no-edit",
+            "--no-autostash",
+            "--no-overwrite-ignore",
+            "-m",
+            `Merge origin/${base} into ${branch}`,
+            target,
+          )
       if (!merged) return { ...stopped, output: output + backup }
       if (saved) {
         if (!(await step("stash", "apply", "--index", saved)))
           return {
             ok: false,
-            output: `${output}error: Merged ${base}, but couldn't reapply local edits. Stash ${saved} (${message}) is preserved.`,
+            output: `${output}error: ${rebase ? `Rebased onto ${base}` : `Merged ${base}`}, but couldn't reapply local edits. Stash ${saved} (${message}) is preserved.`,
             mergeStep: "reapply",
             stashBackup: saved,
           }

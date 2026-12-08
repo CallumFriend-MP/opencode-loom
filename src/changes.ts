@@ -24,6 +24,7 @@ const MAX_PATCH_BYTES = 4 * 1024 * 1024
 const FULL_CONTEXT = "-U100000"
 const COMPACT_CONTEXT = "-U20"
 const BATCH = 200
+const DISCARD_TIMEOUT_MS = 5 * 60_000
 const COUNT_CONCURRENCY = 16
 const COUNT_CACHE_MAX = MAX_FILES
 
@@ -31,12 +32,12 @@ const ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0",
 
 type Output = { code: number; stdout: string; stderr: string }
 
-const git = (directory: string, args: string[], signal?: AbortSignal) =>
+const git = (directory: string, args: string[], signal?: AbortSignal, timeout = TIMEOUT_MS) =>
   new Promise<Output>((resolve) => {
     execFile(
       "git",
       ["-C", directory, ...args],
-      { timeout: TIMEOUT_MS, maxBuffer: MAX_PATCH_BYTES * 2, signal, env: ENV },
+      { timeout, maxBuffer: MAX_PATCH_BYTES * 2, signal, env: ENV },
       (error, stdout, stderr) => {
         const code = error
           ? typeof (error as { code?: unknown }).code === "number"
@@ -348,29 +349,101 @@ const sumCounts = (counts: Map<string, { added: number; deleted: number }>) =>
     },
   )
 
-// Commits on this branch that its base doesn't have, newest first. Merge commits are left out: their changes
-// already arrive through the commits they merge.
+const FULL_SHA = /^[0-9a-f]{40}$/
+const FETCH_TIMEOUT_MS = 5 * 60_000
+// Another fetch or pull in the same repository holds a ref lock; it's usually done within a second or two.
+const REF_LOCKED = /cannot lock ref|unable to update local ref|Unable to create '[^']*\.lock'/i
+const LOCK_RETRIES = 2
+const LOCK_RETRY_MS = 1_500
+
+const hasCommit = async (directory: string, sha: string | undefined, signal?: AbortSignal) =>
+  !!sha && FULL_SHA.test(sha) && (await git(directory, ["cat-file", "-e", `${sha}^{commit}`], signal)).code === 0
+
+const fetchOrigin = async (directory: string, refspec: string) => {
+  for (let attempt = 0; ; attempt++) {
+    const fetched = await git(
+      directory,
+      ["fetch", "--quiet", "--no-tags", "origin", refspec],
+      undefined,
+      FETCH_TIMEOUT_MS,
+    )
+    if (fetched.code === 0 || attempt >= LOCK_RETRIES || !REF_LOCKED.test(fetched.stderr)) return fetched
+    await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS))
+  }
+}
+
+type PrFetchResult = { ok: true; head: string } | { ok: false; output: string }
+const prFetches = new Map<string, Promise<PrFetchResult>>()
+
+/**
+ * Makes a pull request's current head commit, and its base branch tip on GitHub, available locally without checking
+ * anything out, and returns that head. GitHub keeps every PR's head at `refs/pull/<number>/head` on the base repo, forks
+ * included. The head is fetched without a local ref, so nothing is added to the user's branches; if git later prunes
+ * it, the next call fetches again. When GitHub can't be reached, `headSha` is returned if it's already here.
+ */
+export function fetchPullRequest(
+  directory: string,
+  input: { number: number; headSha?: string; base?: string; baseSha?: string },
+): Promise<PrFetchResult> {
+  // Requests for the same PR share one run, which no single caller can cancel: two fetches at once would contend for
+  // the same ref locks.
+  const key = JSON.stringify([directory, input.number, input.headSha, input.base, input.baseSha])
+  const running = prFetches.get(key)
+  if (running) return running
+  const task = fetchPullRequestOnce(directory, input).finally(() => prFetches.delete(key))
+  prFetches.set(key, task)
+  return task
+}
+
+async function fetchPullRequestOnce(
+  directory: string,
+  input: { number: number; headSha?: string; base?: string; baseSha?: string },
+): Promise<PrFetchResult> {
+  const { number, headSha, base, baseSha } = input
+  if (!Number.isInteger(number) || number <= 0) return { ok: false, output: "Invalid pull request" }
+  const ref = `refs/pull/${number}/head`
+  const listed = await git(directory, ["ls-remote", "origin", ref])
+  const listedHead = listed.code === 0 ? listed.stdout.split(/\s/, 1)[0] : ""
+  if (!FULL_SHA.test(listedHead)) {
+    if (headSha && (await hasCommit(directory, headSha))) return { ok: true, head: headSha }
+    return {
+      ok: false,
+      output: listed.code === 0 ? `origin has no ${ref}` : listed.stderr.trim() || "git ls-remote failed",
+    }
+  }
+  const head = listedHead
+  if (!(await hasCommit(directory, head))) {
+    const fetched = await fetchOrigin(directory, ref)
+    if (fetched.code !== 0) return { ok: false, output: fetched.stderr.trim() || "git fetch failed" }
+    if (!(await hasCommit(directory, head))) return { ok: false, output: `Couldn't fetch ${head} from ${ref}` }
+  }
+  // A missing or protected base only costs measuring from GitHub's exact base commit, so its failure is ignored.
+  if (baseSha && base && BRANCH_NAME.test(base) && !(await hasCommit(directory, baseSha)))
+    await fetchOrigin(directory, `+refs/heads/${base}:refs/remotes/origin/${base}`)
+  return { ok: true, head }
+}
+
+// Commits on this branch (or on `head`, a commit that needn't be checked out) that its base doesn't have, newest
+// first. Merge commits are left out: their changes already arrive through the commits they merge.
 export async function branchCommits(
   directory: string,
   signal?: AbortSignal,
   preferredBase?: string,
   baseSha?: string,
+  headSha?: string,
 ): Promise<BranchCommits> {
+  if (headSha !== undefined && !FULL_SHA.test(headSha)) throw new Error("Invalid revision")
+  const head = headSha ?? "HEAD"
   const base = await baseRef(directory, signal, preferredBase)
   if (!base) return { commits: [], added: 0, deleted: 0 }
   // GitHub's PR diff starts at the merge base with its own tip of the base branch; measuring from that commit, when
   // it's present locally, makes "all commits" match the PR even if the local base ref is behind.
-  const githubBase =
-    baseSha && /^[0-9a-f]{40}$/.test(baseSha)
-      ? (await git(directory, ["cat-file", "-e", `${baseSha}^{commit}`], signal)).code === 0
-        ? baseSha
-        : undefined
-      : undefined
-  const mergeBase = await git(directory, ["merge-base", githubBase ?? base, "HEAD"], signal)
+  const githubBase = (await hasCommit(directory, baseSha, signal)) ? baseSha : undefined
+  const mergeBase = await git(directory, ["merge-base", githubBase ?? base, head], signal)
   if (mergeBase.code !== 0) return { base, commits: [], added: 0, deleted: 0 }
   const from = mergeBase.stdout.trim()
-  const [head, log, total] = await Promise.all([
-    git(directory, ["rev-parse", "HEAD"], signal),
+  const [tip, log, total] = await Promise.all([
+    git(directory, ["rev-parse", head], signal),
     git(
       directory,
       [
@@ -381,11 +454,11 @@ export async function branchCommits(
         `--max-count=${MAX_COMMITS}`,
         "--format=%x01%H%x1f%ct%x1f%s",
         "--numstat",
-        `${githubBase ?? base}..HEAD`,
+        `${githubBase ?? base}..${head}`,
       ],
       signal,
     ),
-    git(directory, ["diff", "--numstat", "-z", "--no-ext-diff", "-M", from, "HEAD"], signal),
+    git(directory, ["diff", "--numstat", "-z", "--no-ext-diff", "-M", from, head], signal),
   ])
   if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed")
   const commits = log.stdout
@@ -407,7 +480,7 @@ export async function branchCommits(
   return {
     base,
     from,
-    head: head.stdout.trim(),
+    head: tip.stdout.trim(),
     ...(githubBase ? { baseSha: githubBase } : {}),
     commits,
     ...sumCounts(parseNumstat(total.stdout)),
@@ -749,6 +822,111 @@ export async function revert(directory: string, tracked: string[], untracked: st
   }
   if (untracked.length > 0) return batched(directory, untracked, (batch) => ["clean", "-f", "-q", "--", ...batch])
   return { ok: true, output: "" }
+}
+
+const IN_PROGRESS = [
+  ["MERGE_HEAD", "merge"],
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["sequencer", "cherry-pick"],
+] as const
+
+/** The git operation stopped partway in this worktree, such as a merge waiting for conflicts to be resolved. */
+export async function operationInProgress(directory: string) {
+  const gitDir = await git(directory, ["rev-parse", "--absolute-git-dir"])
+  if (gitDir.code !== 0) return undefined
+  for (const [marker, operation] of IN_PROGRESS) {
+    if (
+      await stat(join(gitDir.stdout.trim(), marker)).then(
+        () => true,
+        () => false,
+      )
+    )
+      return operation
+  }
+  return undefined
+}
+
+// Untracked folders under `directory` that are git repositories or worktrees themselves, relative to the top level.
+async function nestedRepos(directory: string) {
+  const [top, status] = await Promise.all([
+    git(directory, ["rev-parse", "--show-toplevel"]),
+    git(directory, ["status", "--porcelain", "-z", "--untracked-files=normal", "--", "."]),
+  ])
+  if (top.code !== 0 || status.code !== 0) return []
+  const folders = status.stdout
+    .split("\0")
+    .filter((entry) => entry.startsWith("?? ") && entry.endsWith("/"))
+    .map((entry) => entry.slice(3))
+  const found = await Promise.all(
+    folders.map((path) =>
+      stat(join(top.stdout.trim(), path, ".git")).then(
+        () => path,
+        () => undefined,
+      ),
+    ),
+  )
+  return found.filter((path): path is string => !!path)
+}
+
+// Moves everything under `directory` into a named stash, leaving it at HEAD: staged and unstaged edits and untracked
+// files. Ignored files stay. Scoped to the folder, so a folder inside a larger checkout leaves the rest alone.
+export async function discardAll(directory: string, message: string): Promise<GitResult> {
+  // Resetting files would leave the operation itself unfinished, so the next commit would still complete it.
+  const operation = await operationInProgress(directory)
+  if (operation) return { ok: false, output: `Finish or abort the ${operation} first.` }
+  // git can't stash a nested repository: it records only a reference to it and leaves the files, so it would show up
+  // as a change again after every discard. They're left out and reported instead.
+  const nested = await nestedRepos(directory)
+  // Stashing a large untracked tree can take minutes.
+  const stashed = await git(
+    directory,
+    [
+      "stash",
+      "push",
+      "--include-untracked",
+      "-m",
+      message,
+      "--",
+      ".",
+      ...nested.map((path) => `:(top,exclude,literal)${path}`),
+    ],
+    undefined,
+    DISCARD_TIMEOUT_MS,
+  )
+  // Stash positions are shared with other worktrees, so the stash is found by its unique message.
+  const list = await git(directory, ["stash", "list", "--format=%H%x09%gs"])
+  const saved = list.stdout
+    .split("\n")
+    .find((line) => line.endsWith(`: ${message}`))
+    ?.split("\t")[0]
+  if (stashed.code !== 0) {
+    const result = fail(stashed, "Couldn't stash the changes.")
+    // git saves the stash before removing files, so a run stopped partway can leave both the stash and some files.
+    return saved
+      ? {
+          ...result,
+          output: `${result.output}\nStash ${saved} holds the changes; check the folder for any left behind.`,
+        }
+      : result
+  }
+  // Nested repositories and submodule edits stay where they are; git can't stash them.
+  const after = await git(directory, ["status", "--porcelain", "--untracked-files=normal", "--", "."])
+  const remaining =
+    after.code === 0
+      ? after.stdout
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => line.slice(3))
+      : []
+  return {
+    ok: true,
+    output: stashed.stdout.trim(),
+    ...(saved && { stashBackup: saved }),
+    ...(remaining.length > 0 && { remaining }),
+  }
 }
 
 const gitStdin = (directory: string, args: string[], input: string) =>

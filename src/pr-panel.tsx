@@ -7,12 +7,14 @@ import { highlightLines, languageOf } from "./highlight"
 import { isMacPlatform, KeyHint, submitKeys } from "./key-hint"
 import type { PromptKey, PromptVars } from "./prompts"
 import type {
+  BranchPullRequest,
   ConversationCursors,
   GitResult,
   Loom,
   OlderConversation,
   PrCheck,
   PrConversationComment,
+  PrReviewer,
   PullRequestDetails,
   ReviewThread,
 } from "./rpc"
@@ -28,6 +30,11 @@ export type PrSeen = { at: number; known: readonly string[] }
 const SEEN_KNOWN_KEPT = 200
 type PrTab = "threads" | "conversation" | "checks" | "description"
 export type ConvoRead = { id: string; at: number }
+/** A PR shown in Changes from GitHub, without checking it out. */
+export type PrPreview = Pick<
+  BranchPullRequest,
+  "repo" | "number" | "branch" | "base" | "title" | "url" | "id" | "headSha" | "baseSha"
+>
 
 // Polls only while the panel is on screen, focused, and the PR is still open.
 const POLL_MS = 30_000
@@ -325,6 +332,8 @@ export function createPrPanel(
     }
     /** The pull request shown for each session, kept across reloads. */
     targetOf: (sessionID: string) => PrTarget | undefined
+    /** The PR of the folder's checked-out branch, shown by a session's PR tab that has no PR of its own. */
+    branchPrOf?: (directory: string) => PrTarget | undefined
     /** The folder's checked-out branch, if known. */
     branchOf: (directory: string) => string | undefined
     checkoutBranch: (directory: string, branch: string) => void
@@ -357,7 +366,10 @@ export function createPrPanel(
     setConvoUnread: (key: string, count: number) => void
     /** Records when a PR's newest loaded conversation comment was posted (0 for none), for views outside the panel. */
     setConvoLatest: (key: string, at: number) => void
-    openChanges: (sessionID: string, path?: string, options?: { commits?: boolean }) => void
+    /** `preview` shows a PR in Changes without checking it out; null returns Changes to the folder's own commits. */
+    openChanges: (sessionID: string, path?: string, options?: { commits?: boolean; preview?: PrPreview | null }) => void
+    /** Updates the session's Changes preview of this PR, if it has one, to the PR as just loaded. */
+    refreshPreview?: (sessionID: string, pr: PrPreview) => void
     /** Opens a file of the folder in the app chosen in settings; undefined when there is nothing to offer. */
     openIn?: (directory: string, file: string) => { label: string; icon: IconName; run: () => void } | undefined
     /** An agent prompt: the user's version from settings, else the default. */
@@ -377,7 +389,12 @@ export function createPrPanel(
   // Without `pr`, the session's own PR tab (`targetOf`, under `panelKey`); with it, an extra tab for that PR under
   // `tabKey`.
   function View(props: { sessionID: string; directory: string; pr?: PrTarget; tabKey?: string }): JSX.Element {
-    const target = () => props.pr ?? deps.targetOf(props.sessionID)
+    // Keeps the same PR when its source refreshes, since a new target resets the view.
+    const target = createMemo(
+      (): PrTarget | undefined => props.pr ?? deps.targetOf(props.sessionID) ?? deps.branchPrOf?.(props.directory),
+      undefined,
+      { equals: (a, b) => a?.repo === b?.repo && a?.number === b?.number },
+    )
     const tabKey = () => props.tabKey ?? panelKey
     const memoryKey = () => `${props.sessionID}\n${tabKey()}`
     // Reconciled by stable id so 30s polls update in place without remounting threads or stealing reply focus.
@@ -1600,9 +1617,11 @@ export function createPrPanel(
     }
 
     const failingChecks = createMemo(() => (pr()?.checkItems ?? []).filter((check) => check.status === "fail"))
+    const cancelledChecks = createMemo(() => (pr()?.checkItems ?? []).filter((check) => check.status === "cancelled"))
     const pendingChecks = createMemo(() => (pr()?.checkItems ?? []).filter((check) => check.status === "pending"))
     const passingChecks = createMemo(() => (pr()?.checkItems ?? []).filter((check) => check.status === "pass"))
-    const hasNonPassingChecks = () => failingChecks().length > 0 || pendingChecks().length > 0
+    const unsuccessfulCount = () => failingChecks().length + cancelledChecks().length
+    const hasNonPassingChecks = () => unsuccessfulCount() > 0 || pendingChecks().length > 0
     const visibleChecks = createMemo(() => {
       const items = pr()?.checkItems ?? []
       if (!hasNonPassingChecks() || showPassedChecks()) return items
@@ -1615,6 +1634,27 @@ export function createPrPanel(
       if (!current || !value?.branch) return undefined
       return current === value.branch || current === value.localBranch ? undefined : current
     }
+
+    const snapshotOf = (value: Details): PrPreview => ({
+      repo: value.repo,
+      number: value.number,
+      branch: value.branch,
+      base: value.base,
+      title: value.title,
+      url: value.url,
+      ...(value.id ? { id: value.id } : {}),
+      ...(value.headSha ? { headSha: value.headSha } : {}),
+      ...(value.baseSha ? { baseSha: value.baseSha } : {}),
+    })
+    // Unless the folder is on the PR's branch, Changes shows the PR as fetched from GitHub rather than the checkout.
+    const previewOf = (value: Details): PrPreview | null => {
+      const current = deps.branchOf(props.directory)
+      return current === value.branch || current === value.localBranch ? null : snapshotOf(value)
+    }
+    createEffect(() => {
+      const value = pr()
+      if (value) untrack(() => deps.refreshPreview?.(props.sessionID, snapshotOf(value)))
+    })
 
     // The folder is on the PR's branch but not at its latest commit on GitHub, and isn't merely ahead with unpushed
     // work: there are commits to pull. The count comes from the last fetch; before one, it's known only that some exist.
@@ -1862,7 +1902,10 @@ export function createPrPanel(
                       size="small"
                       variant="ghost-muted"
                       label={ctx.t("pr.viewChanges")}
-                      onClick={() => deps.openChanges(props.sessionID)}
+                      onClick={() => {
+                        const value = pr()
+                        deps.openChanges(props.sessionID, undefined, value ? { preview: previewOf(value) } : undefined)
+                      }}
                     />
                   </ui.Tooltip>
                   <ui.Tooltip value={ctx.t("prs.refresh")}>
@@ -1929,7 +1972,10 @@ export function createPrPanel(
                         type="button"
                         class="wpr-meta-stats"
                         aria-label={ctx.t("pr.openDiff")}
-                        onClick={() => deps.openChanges(props.sessionID, undefined, { commits: !wrongBranch() })}
+                        onClick={() => {
+                          const preview = previewOf(currentPr())
+                          deps.openChanges(props.sessionID, undefined, { commits: true, preview })
+                        }}
                       >
                         <span class="wpr-added">+{currentPr().additions}</span>{" "}
                         <span class="wpr-deleted">−{currentPr().deletions}</span>
@@ -2153,17 +2199,21 @@ export function createPrPanel(
                       <span class="wpr-revs-inline">
                         <For each={currentPr().reviewers}>
                           {(reviewer) => {
-                            const glyph = () =>
-                              reviewer.state === "approved" ? "✓" : reviewer.state === "changes" ? "×" : "·"
-                            const status = () => {
-                              const state = ctx.t(`pr.reviewer.${reviewer.state}`)
-                              if (reviewer.team && reviewer.state === "pending") return ctx.t("pr.reviewer.teamPending")
-                              const age = reviewer.at ? relative(reviewer.at, now()) : ""
+                            const glyph = (state: PrReviewer["state"]) =>
+                              state === "approved" ? "✓" : state === "changes" ? "×" : state === "dismissed" ? "○" : "·"
+                            const withAge = (state: string, at: number | undefined) => {
+                              const age = at ? relative(at, now()) : ""
                               if (!age) return state
                               return age === "now"
                                 ? ctx.t("pr.reviewer.justNow", { state })
                                 : ctx.t("pr.reviewer.when", { state, age })
                             }
+                            const status = () => {
+                              if (reviewer.team && reviewer.state === "pending") return ctx.t("pr.reviewer.teamPending")
+                              return withAge(ctx.t(`pr.reviewer.${reviewer.state}`), reviewer.at)
+                            }
+                            // A re-requested reviewer keeps the dismissed mark until they review again.
+                            const inlineState = () => (reviewer.dismissed ? "dismissed" : reviewer.state)
                             const card = (
                               <span class="wpr-rev-card">
                                 <span class="wpr-rev-card-who">
@@ -2175,12 +2225,33 @@ export function createPrPanel(
                                     </Show>
                                   </span>
                                 </span>
-                                <span class="wpr-rev-card-state">
-                                  <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
-                                    {glyph()}
+                                <Show when={reviewer.state !== "dismissed"}>
+                                  <span class="wpr-rev-card-state">
+                                    <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
+                                      {glyph(reviewer.state)}
+                                    </span>
+                                    {status()}
                                   </span>
-                                  {status()}
-                                </span>
+                                </Show>
+                                <Show when={reviewer.dismissed}>
+                                  {(dismissed) => (
+                                    <span class="wpr-rev-card-state">
+                                      <span class="wpr-rev-glyph" data-state="dismissed" aria-hidden="true">
+                                        {glyph(dismissed().previous ?? "dismissed")}
+                                      </span>
+                                      {withAge(
+                                        ctx.t(
+                                          dismissed().previous === "approved"
+                                            ? "pr.reviewer.dismissedApproval"
+                                            : dismissed().previous === "changes"
+                                              ? "pr.reviewer.dismissedChanges"
+                                              : "pr.reviewer.dismissed",
+                                        ),
+                                        dismissed().at,
+                                      )}
+                                    </span>
+                                  )}
+                                </Show>
                                 <Show when={reviewer.url}>
                                   <span class="wpr-rev-card-hint">{ctx.t("pr.reviewer.open")}</span>
                                 </Show>
@@ -2188,8 +2259,8 @@ export function createPrPanel(
                             )
                             const content = (
                               <>
-                                <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
-                                  {glyph()}
+                                <span class="wpr-rev-glyph" data-state={inlineState()} aria-hidden="true">
+                                  {glyph(inlineState())}
                                 </span>
                                 <span>{reviewer.login}</span>
                               </>
@@ -2409,26 +2480,33 @@ export function createPrPanel(
                         </ui.Button>
                       </div>
                     </Show>
-                    <Show when={failingChecks().length > 0 && !closedOrMerged()}>
+                    <Show when={unsuccessfulCount() > 0 && !closedOrMerged()}>
                       <div class="wpr-blocker-row">
                         <span class="wpr-dot" data-state="changes" />
                         <button type="button" class="wpr-blocker-link" onClick={() => switchTab("checks")}>
-                          {ctx.plural("pr.checksFailing", failingChecks().length, {
-                            passed: passingChecks().length,
-                            total: currentPr().checkItems.length,
-                          })}
+                          {failingChecks().length > 0
+                            ? ctx.plural("pr.checksFailing", failingChecks().length, {
+                                passed: passingChecks().length,
+                                total: currentPr().checkItems.length,
+                              })
+                            : ctx.plural("pr.checksCancelled", cancelledChecks().length, {
+                                passed: passingChecks().length,
+                                total: currentPr().checkItems.length,
+                              })}
                         </button>
-                        <ui.Tooltip value={ctx.t("pr.fixCiHint")}>
-                          <ui.Button
-                            size="small"
-                            variant="ghost"
-                            icon="edit"
-                            disabled={!canAsk()}
-                            onClick={() => fixCi(currentPr(), failingChecks())}
-                          >
-                            {ctx.t("pr.fixCi")}
-                          </ui.Button>
-                        </ui.Tooltip>
+                        <Show when={failingChecks().length > 0}>
+                          <ui.Tooltip value={ctx.t("pr.fixCiHint")}>
+                            <ui.Button
+                              size="small"
+                              variant="ghost"
+                              icon="edit"
+                              disabled={!canAsk()}
+                              onClick={() => fixCi(currentPr(), failingChecks())}
+                            >
+                              {ctx.t("pr.fixCi")}
+                            </ui.Button>
+                          </ui.Tooltip>
+                        </Show>
                       </div>
                     </Show>
                     <Show when={currentPr().draft && !closedOrMerged()}>
@@ -2510,9 +2588,9 @@ export function createPrPanel(
                   data-active={activeTab() === "checks" ? "" : undefined}
                   onClick={() => switchTab("checks")}
                 >
-                  <Show when={failingChecks().length > 0 || pendingChecks().length > 0}>
+                  <Show when={hasNonPassingChecks()}>
                     <Show
-                      when={failingChecks().length > 0}
+                      when={unsuccessfulCount() > 0}
                       fallback={<span class="wts-spinner wpr-tab-spinner" title={ctx.t("prs.checksRunning")} />}
                     >
                       <span class="wpr-dot" data-state="changes" />
@@ -2541,11 +2619,6 @@ export function createPrPanel(
 
               <Show when={activeTab() === "threads" && (showThreadBar() || fresh().size > 0 || railAvailable())}>
                 <div class="wpr-thread-bar">
-                  <Show when={fresh().size > 0}>
-                    <ui.Button size="small" variant="ghost" icon="check" onClick={markSeen}>
-                      {ctx.t("pr.markSeen")}
-                    </ui.Button>
-                  </Show>
                   <Show when={unresolvedThreads().length > 1}>
                     <Show when={!closedOrMerged()}>
                       <ui.Tooltip value={ctx.t("pr.fixAllHint")}>
@@ -2571,6 +2644,11 @@ export function createPrPanel(
                         {ctx.t("pr.askAll")}
                       </ui.Button>
                     </ui.Tooltip>
+                  </Show>
+                  <Show when={fresh().size > 0}>
+                    <ui.Button size="small" variant="ghost" icon="check" onClick={markSeen}>
+                      {ctx.t("pr.markSeen")}
+                    </ui.Button>
                   </Show>
                   <Show when={resolvedThreads().length > 0}>
                     <ui.Button
@@ -3130,7 +3208,7 @@ export function createPrPanel(
                                   title={ctx.t("pr.openInChanges", { path })}
                                   onClick={(event) => {
                                     event.stopPropagation()
-                                    deps.openChanges(props.sessionID, path)
+                                    deps.openChanges(props.sessionID, path, { preview: previewOf(currentPr()) })
                                   }}
                                 >
                                   <bdi>
@@ -3235,7 +3313,16 @@ export function createPrPanel(
                                   when={check.status !== "pending"}
                                   fallback={<span class="wts-spinner" title={ctx.t("prs.checksRunning")} />}
                                 >
-                                  <ui.Icon name={check.status === "fail" ? "circle-x" : "circle-check"} size="small" />
+                                  <ui.Icon
+                                    name={
+                                      check.status === "fail"
+                                        ? "circle-x"
+                                        : check.status === "cancelled"
+                                          ? "circle-ban-sign"
+                                          : "circle-check"
+                                    }
+                                    size="small"
+                                  />
                                 </Show>
                               </span>
                               <span class="wpr-check-name" title={check.name}>

@@ -238,6 +238,29 @@
   white-space: pre;
 }
 
+.wcp-preview {
+  align-items: center;
+  gap: 2px;
+}
+
+.wcp-preview-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-color: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 40%, transparent);
+  cursor: default;
+}
+
+.wcp-preview-number {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.wcp-preview-error {
+  white-space: pre-wrap;
+}
+
 .wcp-bar-sep {
   flex-shrink: 0;
   width: 1px;
@@ -2108,11 +2131,12 @@ button.wcp-files-button:hover,
   margin-left: auto;
 }
 
+/* One code line tall, so wrapped rows keep their controls on the first line as unwrapped rows do. */
 .wcp-line-end {
   position: absolute;
   top: 0;
   right: 8px;
-  bottom: 0;
+  height: 22px;
   display: flex;
   align-items: center;
   gap: 4px;

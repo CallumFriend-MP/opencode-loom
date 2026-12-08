@@ -39,8 +39,9 @@ import { createChangesPanel } from "./changes-panel"
 import { canFixPush, plainGitOutput } from "./git-recovery"
 import { createPolishField } from "./polish"
 import { pickReviewPr } from "./review-pr"
+import { isMacPlatform } from "./key-hint"
 import { DEFAULT_COMMIT_INSTRUCTIONS, EDITABLE_PROMPTS, fillPrompt, type PromptKey, type PromptVars } from "./prompts"
-import { createPrPanel } from "./pr-panel"
+import { createPrPanel, type PrPreview } from "./pr-panel"
 import { LeftSidebarTree } from "./left-sidebar"
 import {
   type AgentPr,
@@ -59,6 +60,7 @@ import {
   type PullRequest,
   type PullRequests,
   type PullRequestStatuses,
+  type RepoHealth,
   type ReviewCheckout,
   type ReviewPrItem,
   type ReviewPrSearch,
@@ -87,6 +89,7 @@ import openIn from "./icons/open-in.svg?raw"
 import pr from "./icons/pr.svg?raw"
 import prMerged from "./icons/pr-merged.svg?raw"
 import split from "./icons/split.svg?raw"
+import textSearch from "./icons/text-search.svg?raw"
 import changesCss from "./changes.css?inline"
 import css from "./tree.css?inline"
 
@@ -487,6 +490,8 @@ const PAGE_ROWS = 8
 // How recently the view may have left a session for its archive event to still count as archiving the open session.
 const CLOSED_TAB_WINDOW_MS = 3_000
 const GIT_FETCH_TICK_MS = 30_000
+const MAINTENANCE_REMIND_MS = 24 * 60 * 60_000
+const MAINTENANCE_SHOWN_KEPT = 100
 // Startup retries while the plugin's server part may still be loading: 1s, 2s, 4s, then every 8s.
 const retryDelay = (attempt: number) => Math.min(1_000 * 2 ** attempt, 8_000)
 
@@ -547,6 +552,7 @@ export default Plugin.define({
     pr,
     prMerged,
     split,
+    textSearch,
   },
   stores: {
     tree: Store.global(Schema.Struct({ collapsed: Schema.Array(Schema.String) }), { collapsed: [] }),
@@ -651,6 +657,26 @@ export default Plugin.define({
       }),
       { list: [] },
     ),
+    // The PR each session's Changes panel shows from GitHub without a checkout, as last read from GitHub.
+    prPreviews: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({
+            session: Schema.String,
+            repo: Schema.String,
+            number: Schema.Number,
+            branch: Schema.String,
+            base: Schema.String,
+            title: Schema.String,
+            url: Schema.String,
+            id: Schema.optional(Schema.String),
+            headSha: Schema.optional(Schema.String),
+            baseSha: Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+      { list: [] },
+    ),
     marquee: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
     polishButton: Store.global(Schema.Struct({ enabled: Schema.Boolean }), { enabled: true }),
     layout: Store.global(Schema.Struct({ by: Schema.Literals(["folders", "sessions"]) }), { by: "folders" }),
@@ -695,6 +721,18 @@ export default Plugin.define({
     ),
     // Minutes between background fetches of each repo; 0 turns fetching off.
     fetch: Store.global(Schema.Struct({ minutes: Schema.Number }), { minutes: 3 }),
+    // Repository maintenance reminders, and the branch and stash counts above which they show.
+    maintenance: Store.global(
+      Schema.Struct({ enabled: Schema.Boolean, branches: Schema.Number, stashes: Schema.Number }),
+      { enabled: true, branches: 300, stashes: 50 },
+    ),
+    // Repositories (by common git dir) whose reminder was muted; they stay quiet until unmuted in settings.
+    maintenanceMuted: Store.global(Schema.Struct({ repos: Schema.Array(Schema.String) }), { repos: [] }),
+    // When each repository's reminder last showed, so a closed one comes back no sooner than a day later.
+    maintenanceShown: Store.global(
+      Schema.Struct({ list: Schema.Array(Schema.Struct({ repo: Schema.String, at: Schema.Number })) }),
+      { list: [] },
+    ),
     changesView: Store.global(Schema.Struct({ files: Schema.Boolean }), {
       files: true,
     }),
@@ -826,8 +864,10 @@ export default Plugin.define({
       "command.toggle": "Show sessions",
       "command.refresh": "Refresh sessions sidebar",
       search: "Search sessions",
+      "search.titles": "Search titles",
       empty: "No sessions",
-      "empty.search": "No sessions\nfound",
+      "empty.search": "No sessions found",
+      "empty.searchHistory": "Search history",
       "dialog.all": "All",
       "dialog.active": "Active",
       "dialog.new": "New",
@@ -983,6 +1023,8 @@ export default Plugin.define({
       "pr.checkout": "Checkout",
       "pr.checksFailing.one": "1 check failing ({{passed}}/{{total}} passed)",
       "pr.checksFailing.other": "{{count}} checks failing ({{passed}}/{{total}} passed)",
+      "pr.checksCancelled.one": "1 check cancelled ({{passed}}/{{total}} passed)",
+      "pr.checksCancelled.other": "{{count}} checks cancelled ({{passed}}/{{total}} passed)",
       "pr.conflictNotice": "Merge conflicts with {{base}}",
       "pr.fixConflicts": "Fix conflicts",
       "pr.fixConflictsPrompt":
@@ -1100,6 +1142,9 @@ export default Plugin.define({
       "pr.reviewers": "Reviewers",
       "pr.reviewer.approved": "Approved",
       "pr.reviewer.changes": "Changes requested",
+      "pr.reviewer.dismissed": "Review dismissed",
+      "pr.reviewer.dismissedApproval": "Approval dismissed",
+      "pr.reviewer.dismissedChanges": "Change request dismissed",
       "pr.reviewer.pending": "Review requested",
       "pr.reviewer.when": "{{state}} {{age}} ago",
       "pr.reviewer.justNow": "{{state}} just now",
@@ -1197,9 +1242,43 @@ export default Plugin.define({
       "settings.shiftTab": "Shift+Tab opens the pop-up",
       "settings.shiftTabDescription":
         "Works in the message box and on the page, not in text fields, dialogs or menus. Shift+Tab then no longer moves focus backwards there.",
+      "settings.quickAction": "Review PRs from other apps",
+      "settings.quickActionDescription":
+        "Adds Review PR in Loom to the macOS Services menu. Right-click a GitHub PR link in Slack, a browser or any other app to open it in PRs. macOS asks for Accessibility access the first time.",
+      "settings.quickActionInstall": "Install",
+      "settings.quickActionReinstall": "Reinstall",
+      "settings.quickActionDone": "Quick Action installed",
+      "settings.quickActionDoneDescription": "Right-click a GitHub PR link and choose Services › Review PR in Loom.",
+      "settings.quickActionFailed": "Couldn’t install the Quick Action",
       "settings.fetch": "Fetch in the background",
       "settings.fetchDescription":
         "Runs git fetch for each repo while OpenCode is focused, so the incoming-commit count stays current. Turn it off if each fetch asks your SSH agent for approval.",
+      "maintenance.section": "Repository maintenance",
+      "maintenance.setting": "Suggest repository maintenance",
+      "maintenance.settingDescription":
+        "Reminds you, at most once a day per repo, when it has piled up branches or stashes, needs git housekeeping, or git warned about performance. Clean up hands the findings to an agent, which asks before deleting anything.",
+      "maintenance.branches": "Branch limit",
+      "maintenance.branchesDescription": "Suggest cleanup when a repo has more local branches than this.",
+      "maintenance.stashes": "Stash limit",
+      "maintenance.stashesDescription": "Suggest cleanup when a repo has more stashes than this.",
+      "maintenance.title": "Git maintenance suggested for {{name}}",
+      "maintenance.cleanUp": "Clean up in new session",
+      "maintenance.cleanUpShort": "Clean up",
+      "maintenance.mute": "Mute",
+      "maintenance.unmute": "Unmute",
+      "maintenance.muted": "Muted",
+      "maintenance.quoteLabel": "Git maintenance check",
+      "maintenance.issue.branches.one": "1 local branch",
+      "maintenance.issue.branches.other": "{{count}} local branches",
+      "maintenance.issue.stashes.one": "1 stash",
+      "maintenance.issue.stashes.other": "{{count}} stashes",
+      "maintenance.issue.looseObjects.one": "1 loose object",
+      "maintenance.issue.looseObjects.other": "{{count}} loose objects",
+      "maintenance.issue.packs.one": "1 pack file",
+      "maintenance.issue.packs.other": "{{count}} pack files",
+      "maintenance.issue.gcFailed": "last background gc failed",
+      "maintenance.issue.warnings.one": "1 git performance warning",
+      "maintenance.issue.warnings.other": "{{count}} git performance warnings",
       "settings.gitWatcher": "Git status",
       "settings.gitWatcherDescription": "Refresh timing and watcher diagnostics for your folders.",
       "settings.gitWatcherSummary": "{{active}} active · {{idle}} idle",
@@ -1284,7 +1363,7 @@ export default Plugin.define({
       "settings.linearTeamsSummary": "{{shown}} of {{total}} teams shown in the Sprint list.",
       "settings.linearAccount": "Linear account",
       "settings.linearAccountDescription":
-        "Which Linear MCP server and sign-in Loom uses, who you're signed in as, and a way to sign in again.",
+        "Which Linear MCP server and sign-in Loom uses, who you're signed in as, and a way to reconnect.",
       "settings.linearAuthLoading": "Checking how Loom reaches Linear…",
       "settings.linearAuth.viewer": "Signed in as {{viewer}}.",
       "settings.linearAuth.connected": "Connected through the “{{server}}” MCP server with {{method}}.",
@@ -1299,7 +1378,7 @@ export default Plugin.define({
       "settings.linearMethod.env": "the {{name}} environment variable",
       "settings.linearMethod.none": "its own configuration, without an OpenCode sign-in",
       "linear.signIn": "Sign in",
-      "linear.signInAgain": "Sign in again",
+      "linear.reconnect": "Reconnect",
       "linear.signInWaiting": "Approve access in the browser, then come back here.",
       "linear.signInOpen": "Open browser again",
       "linear.signInCancel": "Cancel",
@@ -1445,12 +1524,15 @@ export default Plugin.define({
       "aliases.searchAliases": "Search aliases",
       "aliases.defaultModel": "Default model",
       "aliases.otherModel": "Other model…",
-      "aliases.remember.sidebar": "Don't ask again for + in the sidebar",
-      "aliases.remember.popup": "Don't ask again in the pop-up",
-      "aliases.rememberHint": "Uses what you pick from now on. Ask again in Loom's settings undoes it.",
-      "settings.remembered.sidebar": "Remembered model for + in the sidebar",
-      "settings.remembered.popup": "Remembered model in the pop-up",
-      "settings.rememberedDescription": "New sessions use {{choice}} without asking.",
+      "aliases.remember": "Don't ask again",
+      "aliases.rememberHint.sidebar":
+        "+ in the sidebar uses what you pick from now on. Ask again in Loom's settings undoes it.",
+      "aliases.rememberHint.popup":
+        "The pop-up uses what you pick from now on. Ask again in Loom's settings undoes it.",
+      "settings.remembered.sidebar": "Skip model alias step: + in the sidebar",
+      "settings.remembered.popup": "Skip model alias step: in pop-up",
+      "settings.rememberedDescription": "Always uses {{choice}}.",
+      "settings.notRememberedDescription": "Off. Tick “Don't ask again” when picking a model alias.",
       "settings.askAgain": "Ask again",
       "newSession.failed": "Couldn't create session",
       untitled: "Untitled session",
@@ -1518,6 +1600,38 @@ export default Plugin.define({
         "Merging {{base}} into {{branch}} stopped before the merge commit; git's output is attached. Before merging, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. That stash has not been applied yet.\n1. Work out from the output what stopped the merge.\n2. Complete the merge of {{base}} into {{branch}}. Resolve conflicts so both sides' changes keep working, and stop and ask when you can't tell what the right result is.\n3. Commit the merge.\n4. Restore the local changes exactly once with `git stash apply --index {{stash}}`. Resolve the conflicts it reports so the merged code and the local changes both survive, and leave staged what the stash had staged.\n5. Keep stash {{stash}}; don't drop or pop it.\n6. Don't pull, push, reset, rebase or discard changes.\n7. Tell me what you did and where the branch ended up.",
       "git.fixReapplyPrompt":
         "{{base}} is merged into {{branch}}, but restoring the local changes afterwards failed; git's output is attached. Before merging, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. After the merge it ran `git stash apply --index {{stash}}` once, and that run stopped partway: the worktree may hold some of the changes, conflict markers, or none of them.\n1. Don't run `git stash apply` or `git stash pop` again; changes already restored would be applied twice.\n2. Compare the worktree with the stash: `git stash show -p --include-untracked {{stash}}` lists every stashed change, and `git diff {{stash}}^1 {{stash}}^2` shows which of them were staged.\n3. Resolve conflict markers and restore the missing changes by hand, so the merged code and the local changes both survive. Stop and ask when you can't tell what the right result is.\n4. Stage exactly what the stash had staged.\n5. Keep stash {{stash}}; don't drop it.\n6. Don't pull, push, reset, rebase or discard changes, and keep the merge commit.\n7. Tell me what you did and list any changes you couldn't restore.",
+      "git.title.rebase": "Rebase onto base branch",
+      "git.running.rebase": "Rebasing onto {{branch}}…",
+      "git.rebaseBase": "Rebase {{base}}",
+      "git.rebasedBase": "Rebased onto {{base}}",
+      "git.rebasedWithBackup": "Rebased onto {{base}} · local changes reapplied, stash backup kept",
+      "git.stashRebase": "Stash, rebase and reapply",
+      "git.rebaseConfirm": "Rebase",
+      "git.rebasePushedWarning":
+        "Rebasing rewrites {{branch}}'s commits, and it's already pushed to {{upstream}}, so the next push has to be a force push.",
+      "git.stashRebaseWarning":
+        "Stash local changes (including untracked files), rebase {{branch}} onto {{base}}, then reapply your changes? A named stash backup is kept.",
+      "git.fixRebasePrompt":
+        "Rebasing {{branch}} onto {{base}} stopped partway; git's output is attached. Loom stashed nothing: all local changes are still in the worktree.\n1. Work out from the output what stopped the rebase.\n2. If a rebase is in progress, finish it with `git rebase --continue`, resolving each conflict so both sides' changes keep working. Stop and ask when you can't tell what the right result is, and don't abort the rebase without asking.\n3. If the rebase never started, rebase {{branch}} onto {{base}} without losing local changes.\n4. Don't pull, push, reset, merge or discard changes.\n5. Tell me what you did and where the branch ended up.",
+      "git.fixRebaseStashedPrompt":
+        "Rebasing {{branch}} onto {{base}} stopped partway; git's output is attached. Before rebasing, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. That stash has not been applied yet.\n1. Work out from the output what stopped the rebase.\n2. If a rebase is in progress, finish it with `git rebase --continue`, resolving each conflict so both sides' changes keep working. Stop and ask when you can't tell what the right result is, and don't abort the rebase without asking.\n3. If the rebase never started, rebase {{branch}} onto {{base}}.\n4. Restore the local changes exactly once with `git stash apply --index {{stash}}`. Resolve the conflicts it reports so the rebased code and the local changes both survive, and leave staged what the stash had staged.\n5. Keep stash {{stash}}; don't drop or pop it.\n6. Don't pull, push, reset, merge or discard changes.\n7. Tell me what you did and where the branch ended up.",
+      "git.fixRebaseReapplyPrompt":
+        "{{branch}} is rebased onto {{base}}, but restoring the local changes afterwards failed; git's output is attached. Before rebasing, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. After the rebase it ran `git stash apply --index {{stash}}` once, and that run stopped partway: the worktree may hold some of the changes, conflict markers, or none of them.\n1. Don't run `git stash apply` or `git stash pop` again; changes already restored would be applied twice.\n2. Compare the worktree with the stash: `git stash show -p --include-untracked {{stash}}` lists every stashed change, and `git diff {{stash}}^1 {{stash}}^2` shows which of them were staged.\n3. Resolve conflict markers and restore the missing changes by hand, so the rebased code and the local changes both survive. Stop and ask when you can't tell what the right result is.\n4. Stage exactly what the stash had staged.\n5. Keep stash {{stash}}; don't drop it.\n6. Don't pull, push, reset, merge or discard changes, and keep the rebased commits.\n7. Tell me what you did and list any changes you couldn't restore.",
+      "folder.copyPath": "Copy path",
+      "folder.copiedPath": "Copied path",
+      "folder.copyPrLink": "Copy PR link",
+      "folder.copiedPrLink": "Copied PR link",
+      "folder.discard": "Discard changes",
+      "folder.discardTitle.one": "Discard 1 change in {{folder}}?",
+      "folder.discardTitle.other": "Discard {{count}} changes in {{folder}}?",
+      "folder.discardDescription":
+        "Staged and unstaged edits and untracked files move to a named stash, and the folder goes back to its last commit. Ignored files stay.",
+      "folder.discardNone": "No changes to discard in {{folder}}",
+      "folder.discarded": "Discarded changes in {{folder}}",
+      "folder.discardedBackup": "Kept in stash {{stash}}. Get them back with git stash apply --index {{stash}}.",
+      "folder.discardFailed": "Couldn't discard changes in {{folder}}",
+      "folder.discardRemaining": "Left in place: {{paths}}. Git can't stash nested repositories or submodule edits.",
+      "folder.copyFailed": "Couldn't copy to the clipboard",
       "git.title.push": "Push",
       "git.title.switch": "Switch branch",
       "git.running.pull": "Pulling…",
@@ -1530,10 +1644,16 @@ export default Plugin.define({
       "git.pushed": "Pushed",
       "git.pushedTo": "Pushed to {{ref}}",
       "git.switchedTo": "Switched to {{branch}}",
+      "git.switchedWithBackup": "Switched to {{branch}} · local changes reapplied, stash backup kept",
+      "git.stashSwitch": "Stash, switch and reapply",
+      "git.fixSwitchReapplyPrompt":
+        "This folder is now on {{branch}}, but restoring the local changes afterwards failed; git's output is attached. Before switching, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. After the switch it ran `git stash apply --index {{stash}}` once, and that run stopped partway: the worktree may hold some of the changes, conflict markers, or none of them.\n1. Don't run `git stash apply` or `git stash pop` again; changes already restored would be applied twice.\n2. Compare the worktree with the stash: `git stash show -p --include-untracked {{stash}}` lists every stashed change, and `git diff {{stash}}^1 {{stash}}^2` shows which of them were staged.\n3. Resolve conflict markers and restore the missing changes by hand, so {{branch}}'s code and the local changes both survive. Stop and ask when you can't tell what the right result is.\n4. Stage exactly what the stash had staged.\n5. Keep stash {{stash}}; don't drop it.\n6. Don't switch branches, pull, push, reset, rebase or discard changes.\n7. Tell me what you did and list any changes you couldn't restore.",
       "git.failedGeneric": "git exited with an error",
       "git.fixInSession": "Fix in new session",
       "git.fixPullPrompt":
         "Pulling {{branch}} into this folder failed; git's output is attached. Get the pull done without losing work.\n1. Work out from the output why the pull failed.\n2. If local changes are in the way, keep them: commit them if they're clearly finished, otherwise stash them and reapply them after the pull. If it's unclear which, ask me.\n3. Pull again. Merge rather than rebase unless the repo clearly expects rebasing. Resolve any conflicts so both sides' changes keep working, and stop and ask if you can't tell what the right result is.\n4. Don't push, force-push, reset or discard changes without asking me first.\n5. Tell me what you did and where the branch ended up.",
+      "git.maintenancePrompt":
+        'Loom\'s health check suggests maintenance for the {{repo}} repository; its findings are attached. Clean it up without losing work.\n1. Look before changing anything: list local branches with their last commit date, upstream, whether a worktree has them checked out, whether they\'re merged into the default branch, and whether they have commits that exist on no other branch or remote. List stashes with their dates and messages. If `gh` is available, check which branches have open pull requests.\n2. Propose what to remove as two lists, branches and stashes, each item with a one-line reason, and wait for my go-ahead before deleting anything. Never propose the default branch, a branch checked out in any worktree, a branch with an open pull request, or a branch whose commits exist nowhere else. Stashes named "Loom merge…" or "Loom rebase…" are backups Loom kept; suggest dropping old ones, but keep those from the last 7 days.\n3. Stash positions are shared by every worktree of the repo, so re-read `git stash list` right before dropping and drop from the highest position down.\n4. Without asking you may run housekeeping that loses no work: `git worktree prune`, `git fetch --prune`, `git pack-refs --all` and `git gc` (without `--prune=now`). If `.git/gc.log` exists, read it, fix the cause if you can, then delete it. Ask before `git maintenance start`, since it changes global git config and installs a scheduled job.\n5. Finish with the branch, stash and object counts before and after, and what you left alone and why.',
       "git.continue": "Continue",
       "git.runningWarning": "A session in this folder is running. Changing files under it can confuse the agent.",
       "command.nav.show": "Show Home, Search and New session in left sidebar",
@@ -1560,6 +1680,11 @@ export default Plugin.define({
       "changes.noCommits": "No commits ahead of {{base}}",
       "changes.noBase": "No base branch found",
       "changes.comparedWith": "Compared with {{base}}",
+      "changes.previewHint": "#{{number}} ({{branch}}) as it is on GitHub · this folder isn't checked out to it",
+      "changes.previewExit": "Show this folder's changes",
+      "changes.previewFetching": "Fetching #{{number}} from GitHub…",
+      "changes.previewFailed": "Couldn't fetch #{{number}} from GitHub.",
+      "changes.previewMismatch": "#{{number}} is in {{other}}, but this folder is {{repo}}.",
       "review.menu": "Review PR",
       "review.title": "Review PR in {{folder}}",
       "review.search": "Search pull requests or paste a PR URL",
@@ -1576,7 +1701,10 @@ export default Plugin.define({
       "review.dirtyTitle": "{{folder}} has uncommitted changes",
       "review.whereTitle": "Where should #{{number}} be checked out?",
       "review.whereNoCheckout": "Where should #{{number}} open, without checking out?",
-      "review.noCheckout": "Opens here as it is · no checkout",
+      "review.noCheckout": "Opens on what's already checked out here",
+      "review.noCheckoutToggle": "No checkout",
+      "review.noCheckoutToggleTitle": "Open the PR in a folder as it is, without checking out its branch",
+      "review.newWorktreeNeedsCheckout": "Needs a checkout",
       "review.lastUsed": "Last used",
       "review.clean": "No uncommitted changes",
       "review.cleanRunning": "No uncommitted changes · a session here is running",
@@ -1686,6 +1814,8 @@ export default Plugin.define({
       "changes.prCommentBehind":
         "Your checkout isn't at the PR's latest commit on GitHub. Pull the new commits (or push yours) to comment.",
       "changes.prCommentBase": "The PR's base commit isn't in this repo yet. Pull or fetch, then try again.",
+      "changes.prCommentPreviewStale": "#{{number}} has newer commits on GitHub. Refresh the PR panel, then comment.",
+      "changes.prCommentPreviewBase": "GitHub's base commit for this PR couldn't be fetched. Refresh to try again.",
       "changes.prCommentWhitespace": "Turn off Ignore whitespace to comment on the PR",
       "changes.prCommentPlaceholder": "Leave a comment",
       "changes.prVisible": "Visible on GitHub",
@@ -1837,6 +1967,11 @@ export default Plugin.define({
       "prompts.name.fixMerge": "Fix a failed base merge",
       "prompts.name.fixMergeStashed": "Fix a failed base merge with stashed changes",
       "prompts.name.fixReapply": "Restore changes after a base merge",
+      "prompts.name.fixRebase": "Fix a failed base rebase",
+      "prompts.name.fixRebaseStashed": "Fix a failed base rebase with stashed changes",
+      "prompts.name.fixRebaseReapply": "Restore changes after a base rebase",
+      "prompts.name.maintenance": "Clean up a repository",
+      "prompts.name.fixSwitchReapply": "Restore changes after a branch switch",
       "prompts.name.fixPush": "Fix a failed push",
       "prompts.name.fixCommitHook": "Fix a failed commit hook",
       "prompts.where.explainFile": "Git changes › Explain on a file header.",
@@ -1859,8 +1994,18 @@ export default Plugin.define({
         "Merge base branch › Fix in new session, after Stash, merge and reapply stops before the merge commit.",
       "prompts.where.fixReapply":
         "Merge base branch › Fix in new session, after Stash, merge and reapply merges but can't reapply the stash.",
+      "prompts.where.fixRebase":
+        "Rebase onto base branch (hold ⌥, or Shift on Windows and Linux, in the folder menu) › Fix in new session, after a rebase without local changes stops.",
+      "prompts.where.fixRebaseStashed":
+        "Rebase onto base branch (hold ⌥, or Shift on Windows and Linux, in the folder menu) › Fix in new session, after Stash, rebase and reapply stops before the rebase finishes.",
+      "prompts.where.fixRebaseReapply":
+        "Rebase onto base branch (hold ⌥, or Shift on Windows and Linux, in the folder menu) › Fix in new session, after Stash, rebase and reapply rebases but can't reapply the stash.",
+      "prompts.where.fixSwitchReapply":
+        "Switch branch › Fix in new session, after Stash, switch and reapply switches but can't reapply the stash.",
       "prompts.where.fixPush": "Sidebar Push or Git changes › Commit & Push › Fix in new session, after a push fails.",
       "prompts.where.fixCommitHook": "Git changes › Fix in new session, when a hook blocks a commit.",
+      "prompts.where.maintenance":
+        "Git maintenance reminder or Settings › Repository maintenance › Clean up in new session.",
       "hidden.title": "Hidden folders",
       "hidden.description":
         "Folders hidden with Hide folder in the sidebar. Their sessions and git status stay out of Loom.",
@@ -1983,6 +2128,13 @@ export default Plugin.define({
       return { rows, removable }
     }
     const [removableWorktrees, setRemovableWorktrees] = createSignal<ReadonlySet<string>>(new Set())
+    // The worktree list only holds what OpenCode created or last discovered, so worktrees added with git elsewhere
+    // stay hidden until a refresh; one that finds changes sends `worktree.updated`, which reloads the projects.
+    const refreshWorktrees = () => {
+      const ref = server()
+      if (!ref) return
+      for (const project of projects()) void ref.client.worktree.refresh({ projectID: project.id }).catch(() => {})
+    }
 
     type SessionInfo = Awaited<ReturnType<OpenCodeClient["session"]["get"]>>
     const sessionRow = (info: SessionInfo): SessionRow => ({
@@ -2929,8 +3081,9 @@ export default Plugin.define({
     const markedUnread = (id: string) => stores.marks.value.unread.includes(id)
     const serverUnread = (session: SessionRow) =>
       session.idle !== undefined && (session.viewed === undefined || session.idle > session.viewed)
+    // A manual mark shows even on the open session; it clears the next time the session is opened.
     const unread = (session: SessionRow) =>
-      session.id !== activeID() && (markedUnread(session.id) || serverUnread(session))
+      markedUnread(session.id) || (session.id !== activeID() && serverUnread(session))
     const setMarked = (id: string, value: boolean) =>
       stores.marks.update((draft) => {
         const index = draft.unread.indexOf(id)
@@ -2965,7 +3118,8 @@ export default Plugin.define({
       }
     }
 
-    type MenuAction = { label: string; run: () => void; count?: number; disabled?: boolean }
+    type MenuChoice = { label: string; run: () => void; count?: number; disabled?: boolean }
+    type MenuAction = MenuChoice & { alt?: MenuChoice }
     type MenuEntry = MenuAction | "separator"
     // Mirrors the app's "Fork from message": the fork keeps the history above the chosen prompt and opens with that
     // prompt back in its composer. "Whole conversation" copies everything and starts with an empty composer.
@@ -3141,8 +3295,16 @@ export default Plugin.define({
     }>()
     // The keyboard-highlighted menu item, as an index into `items`; -1 when none.
     const [menuIndex, setMenuIndex] = createSignal(-1)
+    const [menuAlt, setMenuAlt] = createSignal(false)
+    // macOS menus swap in alternates while ⌥ is held; Windows shows extended menu items with Shift.
+    const menuAltMac = isMacPlatform(ctx.desktop?.os)
+    const menuAltKey = menuAltMac ? "Alt" : "Shift"
+    const menuAltHeld = (event: MouseEvent | KeyboardEvent) => (menuAltMac ? event.altKey : event.shiftKey)
+    const shownEntry = (entry: MenuAction): MenuChoice => (menuAlt() && entry.alt) || entry
     // Set while a keyboard shortcut opens a row's menu, so the menu starts with its first item highlighted.
     let menuFromKeyboard = false
+    // Whether the highlight was last moved by keys rather than the pointer.
+    let menuKeyboardHighlight = false
     // Matches tree.css: 28px items, 5px separators, 2px padding top and bottom.
     const menuHeight = (items: MenuEntry[]) =>
       items.reduce((height, entry) => height + (entry === "separator" ? 5 : 28), 4)
@@ -3150,6 +3312,8 @@ export default Plugin.define({
       event.preventDefault()
       event.stopPropagation()
       setMenuIndex(menuFromKeyboard ? items.findIndex((entry) => entry !== "separator") : -1)
+      menuKeyboardHighlight = menuFromKeyboard
+      setMenuAlt(menuAltHeld(event))
       setMenu({ x: event.clientX, y: event.clientY, items })
     }
     const pinnedLocally = (id: string) => stores.pins.value.local.includes(id)
@@ -3216,7 +3380,7 @@ export default Plugin.define({
         .join("\n")
         .trim()
 
-    type GitAction = "pull" | "push" | "switch" | "review" | "merge"
+    type GitAction = "pull" | "push" | "switch" | "review" | "merge" | "rebase"
 
     // Turns git's output into one line a person can read at a glance.
     const gitSummary = (action: GitAction, result: GitResult, target?: string) => {
@@ -3233,6 +3397,9 @@ export default Plugin.define({
         return /Already up.to.date/i.test(text)
           ? ctx.t("git.upToDate")
           : ctx.t("git.mergedBase", { base: target ?? "" })
+      if (action === "rebase" && result.stashBackup) return ctx.t("git.rebasedWithBackup", { base: target ?? "" })
+      if (action === "rebase")
+        return /up.to.date/i.test(text) ? ctx.t("git.upToDate") : ctx.t("git.rebasedBase", { base: target ?? "" })
       if (action === "pull") {
         if (/Already up.to.date/i.test(text)) return ctx.t("git.upToDate")
         const changed = /(\d+) files? changed/.exec(text)
@@ -3243,6 +3410,7 @@ export default Plugin.define({
         const ref = /->\s+(\S+)/.exec(text)?.[1]
         return ref ? ctx.t("git.pushedTo", { ref }) : ctx.t("git.pushed")
       }
+      if (result.stashBackup) return ctx.t("git.switchedWithBackup", { branch: target ?? "" })
       return ctx.t("git.switchedTo", { branch: target ?? "" })
     }
 
@@ -3278,6 +3446,8 @@ export default Plugin.define({
       onDone?: (result: GitResult) => void
       /** Offers a failed run to the agent in a fresh session: the prompt sent with git's output quoted. */
       fix?: { prompt: (result: GitResult) => string; command: string; when?: (result: GitResult) => boolean }
+      /** Offers a failed run another way to go, like stashing what blocked it; replaces Fix in new session. */
+      retry?: { label: string; when: (result: GitResult) => boolean; run: () => void }
     }) => {
       const summarize = (done: GitResult) => input.summary?.(done) ?? gitSummary(input.action, done, input.target)
       const rpc = gitRpc()
@@ -3295,8 +3465,13 @@ export default Plugin.define({
         if (event.data.runID === runID) setOutput((text) => text + event.data.text)
       })
 
+      const canRetry = (done: GitResult | undefined) => done?.ok === false && !!input.retry?.when(done)
+      const retry = () => {
+        handle?.close()
+        input.retry?.run()
+      }
       const canFix = (done: GitResult | undefined) =>
-        done?.ok === false && !!input.fix && (input.fix.when?.(done) ?? true)
+        done?.ok === false && !canRetry(done) && !!input.fix && (input.fix.when?.(done) ?? true)
       const fix = () => {
         const failed = result()
         if (!input.fix || !failed) return
@@ -3316,7 +3491,11 @@ export default Plugin.define({
               description={description}
               size="fit"
               footer={
-                canFix(result()) ? (
+                canRetry(result()) ? (
+                  <ui.Button variant="submit" onClick={retry}>
+                    {input.retry!.label}
+                  </ui.Button>
+                ) : canFix(result()) ? (
                   <ui.Button variant="submit" onClick={fix}>
                     {ctx.t("git.fixInSession")}
                   </ui.Button>
@@ -3368,6 +3547,8 @@ export default Plugin.define({
           if (gitRuns.get(input.directory) === entry) gitRuns.delete(input.directory)
           unsubscribe()
           setResult(done)
+          // The server notes any performance warning git printed, which makes that repo's health due at once.
+          void checkRepoHealth()
           // Pulls, pushes and switches report their own folder through the server's change event.
           if (input.action === "pull")
             void refreshGitFor(withSiblingWorktrees([input.directory]).filter((item) => item !== input.directory))
@@ -3388,6 +3569,7 @@ export default Plugin.define({
               description,
               actions: [
                 { label: ctx.t("git.details"), run: show },
+                ...(canRetry(done) ? [{ label: input.retry!.label, run: retry }] : []),
                 ...(canFix(done) ? [{ label: ctx.t("git.fixInSession"), run: fix }] : []),
               ],
             })
@@ -3397,9 +3579,21 @@ export default Plugin.define({
     }
     const gitRpc = () => server()?.client.rpc(Loom)
 
+    // Includes sessions opened in a folder under the worktree, since git actions change their files too, but not ones
+    // in another worktree placed inside it, which git actions here leave alone.
+    const runningInside = (directory: string) => {
+      const nested = projects()
+        .flatMap((project) => project.directories)
+        .filter((other) => other !== directory && isInside(directory, other))
+      return (sessions() ?? []).some(
+        (session) =>
+          isInside(directory, session.directory) &&
+          !nested.some((other) => isInside(other, session.directory)) &&
+          running(session.id),
+      )
+    }
     const confirmIfRunning = async (directory: string, title: string) => {
-      const busy = (sessions() ?? []).some((session) => session.directory === directory && running(session.id))
-      if (!busy) return true
+      if (!runningInside(directory)) return true
       return ctx.dialogs.confirm({
         title,
         description: ctx.t("git.runningWarning"),
@@ -3501,6 +3695,11 @@ export default Plugin.define({
       }
       const target = choice.remote ? choice.name.slice(choice.name.indexOf("/") + 1) : choice.name
       if (!(await confirmIfRunning(directory, ctx.t("git.title.switch")))) return
+      runSwitch(directory, target, choice)
+    }
+
+    // A switch that local changes would overwrite offers to stash them, switch, then reapply them on the new branch.
+    const runSwitch = (directory: string, target: string, choice: GitBranch, stash = false) =>
       runGit({
         action: "switch",
         directory,
@@ -3511,9 +3710,21 @@ export default Plugin.define({
             runID,
             branch: choice.name,
             remote: choice.remote,
+            ...(stash && { stash: true }),
           }) as Promise<GitResult>,
+        retry: stash
+          ? undefined
+          : {
+              label: ctx.t("git.stashSwitch"),
+              when: (done) => /would be overwritten by checkout|commit your changes or stash them/i.test(done.output),
+              run: () => runSwitch(directory, target, choice, true),
+            },
+        fix: {
+          command: `git switch ${target}`,
+          when: (done) => done.mergeStep === "reapply" && !!done.stashBackup,
+          prompt: (done) => prompt("git.fixSwitchReapplyPrompt", { branch: target, stash: done.stashBackup ?? "" }),
+        },
       })
-    }
 
     const checkoutNamed = async (directory: string, name: string) => {
       const rpc = gitRpc()
@@ -3541,18 +3752,7 @@ export default Plugin.define({
         return
       }
       if (!(await confirmIfRunning(directory, ctx.t("git.title.switch")))) return
-      runGit({
-        action: "switch",
-        directory,
-        target: name,
-        start: (rpc, runID) =>
-          rpc.gitSwitch({
-            directory,
-            runID,
-            branch: match.name,
-            remote: match.remote,
-          }) as Promise<GitResult>,
-      })
+      runSwitch(directory, name, match)
     }
 
     const desktopApps = ctx.desktop ? openAppsFor(ctx.desktop.os) : []
@@ -3752,14 +3952,16 @@ export default Plugin.define({
     const ReviewStep = (props: { step: ReviewStepState; end?: JSX.Element }) => {
       const [search, setSearch] = createSignal("")
       const holder = () => props.step.candidates.find((item) => item.onBranch)
+      // Holding ⇧/⌥ previews the mode; the header toggle keeps it on for pointer users.
+      const [noCheckoutPinned, setNoCheckoutPinned] = createSignal(false)
       // Once the PR's branch is checked out somewhere, that's where it opens; ⇧/⌥ doesn't apply.
-      const noCheckout = () => noCheckoutKey() && !holder()
+      const noCheckout = () => (noCheckoutKey() || noCheckoutPinned()) && !holder()
       const matches = (text: string) => !search().trim() || text.toLowerCase().includes(search().trim().toLowerCase())
       const shown = () =>
         props.step.candidates.filter((item) => matches(`${basename(item.directory)} ${item.branch ?? ""}`))
       const pick = (item: ReviewCandidate, event: MouseEvent) =>
         endReviewStep(
-          wantsNoCheckout(event) && !holder()
+          (noCheckout() || wantsNoCheckout(event)) && !holder()
             ? { kind: "panel", directory: item.directory }
             : // On the PR's branch with local edits, checking out again would be refused; open it as it is.
               item.onBranch && item.changes > 0
@@ -3790,7 +3992,24 @@ export default Plugin.define({
             <span class="wla-step-title">
               {ctx.t(noCheckout() ? "review.whereNoCheckout" : "review.whereTitle", { number: props.step.pr.number })}
             </span>
-            <span class="wts-tabs-end">{props.end}</span>
+            <span class="wts-tabs-end">
+              <Show when={!holder()}>
+                <button
+                  type="button"
+                  class="wts-review-mode"
+                  aria-pressed={noCheckout()}
+                  title={ctx.t("review.noCheckoutToggleTitle")}
+                  onClick={() => {
+                    setNoCheckoutPinned(!noCheckoutPinned())
+                    root?.querySelector<HTMLInputElement>(".wts-search input")?.focus()
+                  }}
+                >
+                  <ui.Keybind keys={[isMac ? "⇧" : "Shift"]} />
+                  {ctx.t("review.noCheckoutToggle")}
+                </button>
+              </Show>
+              {props.end}
+            </span>
           </div>
           <div class="wts-search">
             <ui.TextInput
@@ -3824,7 +4043,7 @@ export default Plugin.define({
                     <span class="wts-subtext wts-review-sub">
                       <Show when={item.branch}>{(name) => <code>{name()}</code>}</Show>
                       <span
-                        data-tone={noCheckout() ? "info" : item.reason ? "bad" : item.onBranch ? "good" : undefined}
+                        data-tone={noCheckout() ? "good" : item.reason ? "bad" : item.onBranch ? "good" : undefined}
                       >
                         {status(item)}
                       </span>
@@ -3833,12 +4052,12 @@ export default Plugin.define({
                 </button>
               )}
             </For>
-            <Show when={!noCheckout() && matches(ctx.t("review.newWorktree"))}>
+            <Show when={matches(ctx.t("review.newWorktree"))}>
               <button
                 type="button"
                 role="option"
                 class="wts-row wla-choice wts-review-choice"
-                disabled={!!holder()}
+                disabled={!!holder() || noCheckout()}
                 data-review-initial={props.step.initial === "new" ? "" : undefined}
                 onClick={() => endReviewStep({ kind: "create" })}
               >
@@ -3847,7 +4066,13 @@ export default Plugin.define({
                   <span class="wts-subtext wts-review-sub">
                     <Show
                       when={holder()}
-                      fallback={<span>{ctx.t("review.newWorktreeHint", { name: `pr-${props.step.pr.number}` })}</span>}
+                      fallback={
+                        <span>
+                          {noCheckout()
+                            ? ctx.t("review.newWorktreeNeedsCheckout")
+                            : ctx.t("review.newWorktreeHint", { name: `pr-${props.step.pr.number}` })}
+                        </span>
+                      }
                     >
                       {(item) => (
                         <span data-tone="bad">
@@ -3859,7 +4084,7 @@ export default Plugin.define({
                 </span>
               </button>
             </Show>
-            <Show when={shown().length === 0 && (noCheckout() || !matches(ctx.t("review.newWorktree")))}>
+            <Show when={shown().length === 0 && !matches(ctx.t("review.newWorktree"))}>
               <div class="wts-status wts-empty" role="status">
                 <span class="wts-empty-message">{ctx.t("dialog.noFolders")}</span>
                 <span class="wts-empty-actions">
@@ -4037,70 +4262,161 @@ export default Plugin.define({
           count: state.baseBehind,
         }
     }
-    const mergeBase = (directory: string, expected: { branch: string; base: string }) =>
+    // Reads the folder's status now rather than trusting the sidebar's last periodic check; undefined after a failure,
+    // which is reported.
+    const freshGitState = async (directory: string) => {
+      const rpc = gitRpc()
+      if (!rpc) return undefined
+      try {
+        const seq = ++gitSeq
+        const { states, checks } = (await rpc.gitState({
+          directories: [directory],
+          bases: baseHints([directory]),
+          priorities: { [directory]: GIT_STATUS_PRIORITY.current },
+          fresh: true,
+        })) as {
+          states: GitState[]
+          checks?: GitCheck[]
+        }
+        applyGit(seq, [directory], states, checks)
+        return states[0]
+      } catch {
+        ctx.toast.show({ variant: "error", title: ctx.t("git.statusFailed") })
+        return undefined
+      }
+    }
+    const mergeBase = (directory: string, expected: { branch: string; base: string }, rebase = false) =>
       prepareGit(directory, async () => {
         const state = baseState(directory)
         if (!state?.count || state.base !== expected.base || state.branch !== expected.branch) return
         const { base, branch, label } = state
-        if (!(await confirmIfRunning(directory, ctx.t("git.title.merge")))) return
+        const action = rebase ? "rebase" : "merge"
+        if (!(await confirmIfRunning(directory, ctx.t(`git.title.${action}`)))) return
         // The user may have edited files since the sidebar's last status check.
-        const rpc = gitRpc()
-        if (!rpc) return
-        let fresh: GitState | undefined
-        try {
-          const seq = ++gitSeq
-          const { states, checks } = (await rpc.gitState({
-            directories: [directory],
-            bases: baseHints([directory]),
-            priorities: { [directory]: GIT_STATUS_PRIORITY.current },
-            fresh: true,
-          })) as {
-            states: GitState[]
-            checks?: GitCheck[]
-          }
-          applyGit(seq, [directory], states, checks)
-          fresh = states[0]
-        } catch {
-          ctx.toast.show({ variant: "error", title: ctx.t("git.statusFailed") })
-          return
-        }
+        const fresh = await freshGitState(directory)
         if (fresh?.branch !== branch || fresh.base !== base || !baseState(directory)?.count) return
         const changes = fresh.changes
-        if (
-          changes &&
-          !(await ctx.dialogs.confirm({
-            title: ctx.t("git.mergeBase", { base: label }),
-            description: ctx.t("git.stashWarning", { base: label, branch }),
-            confirm: ctx.t("git.stashMerge"),
-          }))
-        )
-          return
+        // Rebasing commits already on the upstream means the next push has to replace them. A base branch tracking
+        // its own origin only replays commits that aren't pushed yet.
+        const pushedTo = rebase && fresh.upstream !== `origin/${base}` ? fresh.upstream : undefined
+        if (pushedTo || changes) {
+          const ok = await ctx.dialogs.confirm({
+            title: ctx.t(rebase ? "git.rebaseBase" : "git.mergeBase", { base: label }),
+            description: [
+              pushedTo ? ctx.t("git.rebasePushedWarning", { branch, upstream: pushedTo }) : "",
+              changes ? ctx.t(rebase ? "git.stashRebaseWarning" : "git.stashWarning", { base: label, branch }) : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+            confirm: changes ? ctx.t(rebase ? "git.stashRebase" : "git.stashMerge") : ctx.t("git.rebaseConfirm"),
+          })
+          if (!ok) return
+        }
+        const prompts = rebase
+          ? (["git.fixRebasePrompt", "git.fixRebaseReapplyPrompt", "git.fixRebaseStashedPrompt"] as const)
+          : (["git.fixMergePrompt", "git.fixReapplyPrompt", "git.fixMergeStashedPrompt"] as const)
         runGit({
-          action: "merge",
+          action,
           directory,
           target: label,
           start: (rpc, runID) =>
-            rpc.gitMergeBase({ directory, runID, branch, base, stash: changes > 0 }) as Promise<GitResult>,
+            rpc.gitMergeBase({ directory, runID, branch, base, stash: changes > 0, rebase }) as Promise<GitResult>,
           fix: {
-            command: `git merge origin/${base}`,
-            // Failures before the merge starts, like a moved branch or an incomplete stash, leave nothing to finish.
+            command: `git ${action} origin/${base}`,
+            // Failures before the merge or rebase starts, like a moved branch or an incomplete stash, leave nothing to
+            // finish.
             when: (done) => !!done.mergeStep,
             prompt: ({ mergeStep, stashBackup: stash }) =>
               !stash
-                ? prompt("git.fixMergePrompt", { base: label, branch })
+                ? prompt(prompts[0], { base: label, branch })
                 : mergeStep === "reapply"
-                  ? prompt("git.fixReapplyPrompt", { base: label, branch, stash })
-                  : prompt("git.fixMergeStashedPrompt", { base: label, branch, stash }),
+                  ? prompt(prompts[1], { base: label, branch, stash })
+                  : prompt(prompts[2], { base: label, branch, stash }),
           },
         })
       })
+    const copyText = (text: string, title: string) =>
+      void Promise.resolve()
+        .then(() => navigator.clipboard.writeText(text))
+        .then(
+          () => ctx.toast.show({ variant: "success", title }),
+          () => ctx.toast.show({ variant: "error", title: ctx.t("folder.copyFailed") }),
+        )
+    const discardChanges = (directory: string) =>
+      prepareGit(directory, async () => {
+        const rpc = gitRpc()
+        if (!rpc) return
+        const folder = basename(directory)
+        const fresh = await freshGitState(directory)
+        if (!fresh) return
+        if (!fresh.changes)
+          return void ctx.toast.show({ variant: "default", title: ctx.t("folder.discardNone", { folder }) })
+        const ok = await ctx.dialogs.confirm({
+          title: ctx.plural("folder.discardTitle", fresh.changes, { folder }),
+          description: [ctx.t("folder.discardDescription"), runningInside(directory) ? ctx.t("git.runningWarning") : ""]
+            .filter(Boolean)
+            .join(" "),
+          confirm: ctx.t("folder.discard"),
+          danger: true,
+        })
+        if (!ok) return
+        const result = (await rpc.gitDiscardAll({ directory }).catch((cause: unknown) => ({
+          ok: false,
+          output: cause instanceof Error ? cause.message : String(cause),
+        }))) as GitResult
+        const left = result.remaining?.length
+          ? ctx.t("folder.discardRemaining", {
+              paths: [...result.remaining.slice(0, 3), ...(result.remaining.length > 3 ? ["…"] : [])].join(", "),
+            })
+          : ""
+        // git stashes nothing, and reports success, when the changes it counted are all outside this folder or are
+        // things it can't stash, like nested repositories.
+        if (result.ok && !/^Saved working directory/m.test(result.output))
+          ctx.toast.show(
+            left
+              ? { variant: "error", title: ctx.t("folder.discardFailed", { folder }), description: left }
+              : { variant: "default", title: ctx.t("folder.discardNone", { folder }) },
+          )
+        else if (result.ok)
+          ctx.toast.show({
+            variant: "success",
+            title: ctx.t("folder.discarded", { folder }),
+            description: [
+              result.stashBackup ? ctx.t("folder.discardedBackup", { stash: result.stashBackup.slice(0, 7) }) : "",
+              left,
+            ]
+              .filter(Boolean)
+              .join(" "),
+          })
+        else
+          ctx.toast.show({
+            variant: "error",
+            title: ctx.t("folder.discardFailed", { folder }),
+            description: terminalText(result.output),
+          })
+      })
+    // Holding the menu's alternate key (⌥ on macOS, Shift elsewhere) swaps entries that have an `alt` for it.
     const folderMenu = (directory: string): MenuEntry[] => {
       const base = baseState(directory)
       const app = selectedOpenApp()
       const fileManager = desktopApps.find((item) => item.reveal)
+      const pr = branchPr(directory)
       return [
-        { label: ctx.t("changes"), run: () => void showChanges({ directory }) },
-        { label: ctx.t("review.menu"), run: () => void reviewPr(directory) },
+        {
+          label: ctx.t("changes"),
+          run: () => void showChanges({ directory }),
+          // Enabled whatever the sidebar's last check said; it checks again before discarding anything.
+          alt: { label: ctx.t("folder.discard"), run: () => void discardChanges(directory) },
+        },
+        {
+          label: ctx.t("review.menu"),
+          run: () => void reviewPr(directory),
+          alt: {
+            label: ctx.t("folder.copyPrLink"),
+            disabled: !pr,
+            run: () => pr && copyText(pr.url, ctx.t("folder.copiedPrLink")),
+          },
+        },
         // With the file manager picked as the Open in app, Reveal already covers it.
         ...(app && !app.reveal && ctx.desktop
           ? [{ label: ctx.t("openIn.menu", { app: app.label }), run: () => void openInApp(directory, app) }]
@@ -4110,6 +4426,7 @@ export default Plugin.define({
               {
                 label: ctx.t("revealIn.menu", { app: fileManager.label }),
                 run: () => void openInApp(directory, fileManager),
+                alt: { label: ctx.t("folder.copyPath"), run: () => copyText(directory, ctx.t("folder.copiedPath")) },
               },
             ]
           : []),
@@ -4123,6 +4440,12 @@ export default Plugin.define({
                 count: base.count,
                 disabled: !base.count,
                 run: () => void mergeBase(directory, base),
+                alt: {
+                  label: ctx.t("git.rebaseBase", { base: base.label }),
+                  count: base.count,
+                  disabled: !base.count,
+                  run: () => void mergeBase(directory, base, true),
+                },
               },
             ]
           : []),
@@ -4265,17 +4588,39 @@ export default Plugin.define({
       const close = () => setMenu(undefined)
       // While open, the menu takes every key first (capture phase, registered before the pop-up's own handlers), so
       // Escape closes only the menu and arrows, Enter and Tab don't reach the list or tabs behind it.
+      const stepIn = (items: MenuEntry[], from: number, by: number) => {
+        for (let i = 1; i <= items.length; i++) {
+          const next = (from + by * i + items.length * 2) % items.length
+          const entry = items[next]
+          if (entry && entry !== "separator" && !shownEntry(entry).disabled) return next
+        }
+        return -1
+      }
+      // A keyboard highlight that lands on an entry the swap disabled moves to the next one Enter can run. The
+      // pointer's highlight follows the pointer instead.
+      createEffect(
+        on(
+          menuAlt,
+          () => {
+            const state = menu()
+            const index = menuIndex()
+            const entry = state?.items[index]
+            if (!state || !menuKeyboardHighlight || !entry || entry === "separator" || !shownEntry(entry).disabled)
+              return
+            setMenuIndex(stepIn(state.items, index, 1))
+          },
+          { defer: true },
+        ),
+      )
       const onKey = (event: KeyboardEvent) => {
         const state = menu()
         if (!state || event.isComposing) return
+        // Only the key itself counts: ⇧F10 opens the menu with Shift already down, which mustn't swap entries.
+        if (event.key === menuAltKey) return void setMenuAlt(true)
         const items = state.items
         const step = (from: number, by: number) => {
-          for (let i = 1; i <= items.length; i++) {
-            const next = (from + by * i + items.length * 2) % items.length
-            const entry = items[next]
-            if (entry && entry !== "separator" && !entry.disabled) return next
-          }
-          return -1
+          menuKeyboardHighlight = true
+          return stepIn(items, from, by)
         }
         const consume = () => {
           event.preventDefault()
@@ -4295,65 +4640,96 @@ export default Plugin.define({
         } else if (event.key === "Enter" || event.key === " ") {
           consume()
           const entry = items[menuIndex()]
-          if (entry && entry !== "separator" && !entry.disabled) {
+          const shown = entry && entry !== "separator" ? shownEntry(entry) : undefined
+          if (shown && !shown.disabled) {
             close()
-            entry.run()
+            shown.run()
           }
         } else if (event.key === "Tab") consume()
+      }
+      const onKeyUp = (event: KeyboardEvent) => {
+        if (menu() && event.key === menuAltKey) setMenuAlt(false)
       }
       const onPointer = (event: PointerEvent) => {
         if (!(event.target instanceof Element) || !event.target.closest(".wts-menu")) close()
       }
       document.addEventListener("keydown", onKey, true)
+      document.addEventListener("keyup", onKeyUp, true)
       document.addEventListener("pointerdown", onPointer, true)
       window.addEventListener("blur", close)
       window.addEventListener("resize", close)
       onCleanup(() => {
         document.removeEventListener("keydown", onKey, true)
+        document.removeEventListener("keyup", onKeyUp, true)
         document.removeEventListener("pointerdown", onPointer, true)
         window.removeEventListener("blur", close)
         window.removeEventListener("resize", close)
       })
-      const item = (entry: MenuAction, index: number) => (
-        <button
-          type="button"
-          role="menuitem"
-          disabled={entry.disabled}
-          class="wts-menu-item"
-          tabIndex={-1}
-          classList={{ "wts-menu-item-highlight": menuIndex() === index }}
-          onPointerMove={() => setMenuIndex(index)}
-          onClick={() => {
-            close()
-            entry.run()
-          }}
-        >
-          {entry.label}
-          <Show when={entry.count !== undefined}>
-            <span class="wts-menu-count">{entry.count}</span>
-          </Show>
-        </button>
-      )
+      const item = (entry: MenuAction, index: number) => {
+        const shown = () => shownEntry(entry)
+        return (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={shown().disabled}
+            class="wts-menu-item"
+            tabIndex={-1}
+            classList={{ "wts-menu-item-highlight": menuIndex() === index }}
+            onPointerMove={(event) => {
+              menuKeyboardHighlight = false
+              setMenuAlt(menuAltHeld(event))
+              setMenuIndex(index)
+            }}
+            onClick={(event) => {
+              setMenuAlt(menuAltHeld(event))
+              const picked = shown()
+              if (picked.disabled) return
+              close()
+              picked.run()
+            }}
+          >
+            <Show when={entry.alt} fallback={entry.label}>
+              {(alt) => (
+                // Both labels share one grid cell so the menu keeps its width when ⌥ swaps them.
+                <span class="wts-menu-label">
+                  <span classList={{ "wts-menu-label-hidden": menuAlt() }}>{entry.label}</span>
+                  <span classList={{ "wts-menu-label-hidden": !menuAlt() }}>{alt().label}</span>
+                </span>
+              )}
+            </Show>
+            <Show when={shown().count !== undefined}>
+              <span class="wts-menu-count">{shown().count}</span>
+            </Show>
+          </button>
+        )
+      }
       return (
         <Show when={menu()}>
-          {(state) => (
-            <Portal>
-              <div
-                class="wts-menu"
-                role="menu"
-                style={{
-                  left: `${Math.min(state().x, window.innerWidth - 200)}px`,
-                  top: `${Math.max(8, Math.min(state().y, window.innerHeight - menuHeight(state().items) - 8))}px`,
-                }}
-              >
-                <For each={state().items}>
-                  {(entry, index) =>
-                    entry === "separator" ? <div class="wts-menu-separator" role="separator" /> : item(entry, index())
-                  }
-                </For>
-              </div>
-            </Portal>
-          )}
+          {(state) => {
+            let element: HTMLDivElement | undefined
+            const [width, setWidth] = createSignal(200)
+            // Effects run after the menu is in the DOM and before it paints, so a long label never shows off-screen.
+            createEffect(on(state, () => element && setWidth(element.offsetWidth)))
+            return (
+              <Portal>
+                <div
+                  ref={element}
+                  class="wts-menu"
+                  role="menu"
+                  style={{
+                    left: `${Math.max(8, Math.min(state().x, window.innerWidth - width() - 8))}px`,
+                    top: `${Math.max(8, Math.min(state().y, window.innerHeight - menuHeight(state().items) - 8))}px`,
+                  }}
+                >
+                  <For each={state().items}>
+                    {(entry, index) =>
+                      entry === "separator" ? <div class="wts-menu-separator" role="separator" /> : item(entry, index())
+                    }
+                  </For>
+                </div>
+              </Portal>
+            )
+          }}
         </Show>
       )
     }
@@ -4467,10 +4843,176 @@ export default Plugin.define({
         subject: `\`${command}\` in ${directory}`,
       })
 
+    // Repository maintenance: the server reads each repo's health when due; a repo with findings gets a reminder that
+    // stays until acted on, shown again at most once a day after being closed, and never while muted.
+    const [repoHealth, setRepoHealth] = createStore<Record<string, RepoHealth | undefined>>({})
+    const maintenanceToasts = new Map<string, { dismiss(): void }>()
+    const healthSummary = (health: RepoHealth) => {
+      const text = health.issues
+        .map((issue) =>
+          issue.count === undefined
+            ? ctx.t(`maintenance.issue.${issue.kind}`)
+            : ctx.plural(`maintenance.issue.${issue.kind}`, issue.count),
+        )
+        .join(" · ")
+      return text.charAt(0).toUpperCase() + text.slice(1)
+    }
+    const repoName = (repo: string) => repoHealth[repo]?.name ?? basename(repo.replace(/\/\.git\/?$/, ""))
+    const closeMaintenanceToast = (repo: string) => {
+      maintenanceToasts.get(repo)?.dismiss()
+      maintenanceToasts.delete(repo)
+    }
+    const setMaintenanceMuted = (repo: string, muted: boolean) => {
+      if (muted) closeMaintenanceToast(repo)
+      stores.maintenanceMuted.update((draft) => {
+        const at = draft.repos.indexOf(repo)
+        if (at !== -1) draft.repos.splice(at, 1)
+        if (muted) draft.repos.push(repo)
+        return undefined
+      })
+    }
+    const cleanUpRepo = (health: RepoHealth) => {
+      closeMaintenanceToast(health.repo)
+      void sendToNewSession(health.directory, {
+        text: health.details,
+        comment: prompt("git.maintenancePrompt", { repo: health.name }),
+        label: ctx.t("maintenance.quoteLabel"),
+        subject: `Git maintenance check for ${health.directory}`,
+      })
+    }
+    const remindMaintenance = (health: RepoHealth) => {
+      if (stores.maintenanceMuted.value.repos.includes(health.repo)) return
+      const shown = stores.maintenanceShown.value.list.find((item) => item.repo === health.repo)?.at ?? 0
+      if (Date.now() - shown < MAINTENANCE_REMIND_MS) return
+      stores.maintenanceShown.update((draft) => {
+        const at = draft.list.findIndex((item) => item.repo === health.repo)
+        if (at !== -1) draft.list.splice(at, 1)
+        draft.list.push({ repo: health.repo, at: Date.now() })
+        if (draft.list.length > MAINTENANCE_SHOWN_KEPT) draft.list.splice(0, draft.list.length - MAINTENANCE_SHOWN_KEPT)
+        return undefined
+      })
+      closeMaintenanceToast(health.repo)
+      const handle = ctx.toast.show({
+        title: ctx.t("maintenance.title", { name: health.name }),
+        description: healthSummary(health),
+        persistent: true,
+        actions: [
+          { label: ctx.t("maintenance.cleanUp"), run: () => cleanUpRepo(health) },
+          { label: ctx.t("maintenance.mute"), run: () => setMaintenanceMuted(health.repo, true) },
+        ],
+      })
+      maintenanceToasts.set(health.repo, handle)
+    }
+    let healthChecking = false
+    let healthAgain: boolean | undefined
+    // Background checks run only in the focused window, like fetches; the server decides which repos are due.
+    const checkRepoHealth = async (fresh = false) => {
+      const ref = server()
+      const settings = stores.maintenance.value
+      const directories = gitDirectories()
+      if (!ref || disposed || !settings.enabled || directories.length === 0 || document.hidden) return
+      if (!fresh && !document.hasFocus()) return
+      if (healthChecking) {
+        healthAgain = healthAgain || fresh
+        return
+      }
+      healthChecking = true
+      try {
+        const { repos } = (await ref.client
+          .rpc(Loom)
+          .gitHealth(
+            { directories, branches: settings.branches, stashes: settings.stashes, ...(fresh ? { fresh: true } : {}) },
+            { signal: ctx.signal },
+          )) as { repos: RepoHealth[] }
+        if (disposed || !stores.maintenance.value.enabled) return
+        for (const health of repos) {
+          if (health.issues.length === 0) {
+            setRepoHealth(health.repo, undefined)
+            closeMaintenanceToast(health.repo)
+            continue
+          }
+          setRepoHealth(health.repo, health)
+          remindMaintenance(health)
+        }
+      } catch {
+        // The server part may still be loading; the next tick retries.
+      } finally {
+        healthChecking = false
+        if (healthAgain !== undefined && !disposed) {
+          const again = healthAgain
+          healthAgain = undefined
+          void checkRepoHealth(again)
+        }
+      }
+    }
+    const healthInterval = setInterval(() => void checkRepoHealth(), GIT_FETCH_TICK_MS)
+    const onHealthFocus = () => void checkRepoHealth()
+    window.addEventListener("focus", onHealthFocus)
+    onCleanup(() => {
+      clearInterval(healthInterval)
+      window.removeEventListener("focus", onHealthFocus)
+    })
+    createEffect(
+      on(
+        () => [stores.maintenance.value.enabled, stores.maintenance.value.branches, stores.maintenance.value.stashes],
+        ([enabled]) => {
+          if (enabled) return void checkRepoHealth(true)
+          for (const repo of [...maintenanceToasts.keys()]) closeMaintenanceToast(repo)
+        },
+        { defer: true },
+      ),
+    )
+
     const [revealFile, setRevealFile] = createSignal<{ sessionID: string; path: string; seq: number }>()
     let revealSeq = 0
     const [commitsTarget, setCommitsTarget] = createSignal<{ sessionID: string; seq: number }>()
     let commitsSeq = 0
+
+    const prPreviewOf = (sessionID: string): BranchPullRequest | undefined => {
+      const item = stores.prPreviews.value.list.find((entry) => entry.session === sessionID)
+      if (!item) return undefined
+      const { session: _, ...pr } = item
+      return { ...pr, state: "open" }
+    }
+    const setPrPreview = (session: string, pr: PrPreview | undefined) => {
+      const list = stores.prPreviews.value.list
+      const index = list.findIndex((entry) => entry.session === session)
+      if (index === -1 && !pr) return
+      stores.prPreviews.update((draft) => {
+        const at = draft.list.findIndex((entry) => entry.session === session)
+        if (at !== -1) draft.list.splice(at, 1)
+        if (pr) {
+          const { repo, number, branch, base, title, url, id, headSha, baseSha } = pr
+          draft.list.push({
+            session,
+            repo,
+            number,
+            branch,
+            base,
+            title,
+            url,
+            ...(id ? { id } : {}),
+            ...(headSha ? { headSha } : {}),
+            ...(baseSha ? { baseSha } : {}),
+          })
+        }
+        if (draft.list.length > PR_TABS_KEPT) draft.list.splice(0, draft.list.length - PR_TABS_KEPT)
+        return undefined
+      })
+    }
+    // Keeps a session's preview at the PR's latest commits on GitHub, without starting one.
+    const refreshPrPreview = (session: string, pr: PrPreview) => {
+      const known = stores.prPreviews.value.list.find((entry) => entry.session === session)
+      if (!known || known.repo !== pr.repo || known.number !== pr.number) return
+      const same =
+        known.branch === pr.branch &&
+        known.base === pr.base &&
+        known.title === pr.title &&
+        (known.headSha ?? "") === (pr.headSha ?? "") &&
+        (known.baseSha ?? "") === (pr.baseSha ?? "") &&
+        (known.id ?? "") === (pr.id ?? "")
+      if (!same) setPrPreview(session, pr)
+    }
 
     const customPrompt = (key: PromptKey) =>
       stores.prompts.value.list.find((item) => item.key === key)?.text.trim() || undefined
@@ -4559,6 +5101,7 @@ export default Plugin.define({
         const pr = branchPr(directory)
         return pr && pr.state !== "merged" ? pr : undefined
       },
+      prPreview: { get: prPreviewOf, clear: (session) => setPrPreview(session, undefined) },
       icons: {
         expand: ctx.icons.expandH,
         collapse: ctx.icons.collapseH,
@@ -4670,8 +5213,13 @@ export default Plugin.define({
       commitsTarget,
       commitBase,
     })
+    // `preview` shows that PR in the session's Changes without a checkout; null goes back to the folder's own commits.
     const showChanges = async (
-      target: ({ sessionID: string } | { directory: string }) & { path?: string; commits?: boolean },
+      target: ({ sessionID: string } | { directory: string }) & {
+        path?: string
+        commits?: boolean
+        preview?: PrPreview | null
+      },
     ) => {
       const current = ctx.sessions.current()
       const sessionID =
@@ -4681,6 +5229,7 @@ export default Plugin.define({
             ? current.id
             : await newSession(target.directory, { keepCollapsed: true })
       if (!sessionID) return
+      if (target.preview !== undefined) setPrPreview(sessionID, target.preview ?? undefined)
       if (target.path) setRevealFile({ sessionID, path: target.path, seq: ++revealSeq })
       if (target.commits) setCommitsTarget({ sessionID, seq: ++commitsSeq })
       if (ctx.sessions.current()?.id !== sessionID) ctx.tabs.open({ server: SERVER, id: sessionID }, { focus: true })
@@ -4734,7 +5283,25 @@ export default Plugin.define({
               onContextMenu={(event) => openMenu(event, sessionMenu(row()))}
             >
               <Show when={!props.hidePin && (pinnedLocally(row().id) || pinnedGlobally(row().id))}>
-                <ui.Icon name="pin" size="small" class="wts-pin" />
+                <span
+                  class="wts-pin"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={ctx.t(pinnedGlobally(row().id) ? "unpinGlobal" : "unpin")}
+                  title={ctx.t(pinnedGlobally(row().id) ? "unpinGlobal" : "unpin")}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setPin(row().id, undefined)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setPin(row().id, undefined)
+                  }}
+                >
+                  <ui.Icon name="pin" size="small" />
+                </span>
               </Show>
               <ScrollingText text={row().title} ellipsis="end" />
               <span
@@ -5626,6 +6193,9 @@ export default Plugin.define({
         ? ctx.t("filter.hiding", { states: label(hidden) })
         : ctx.t("filter.showing", { states: label(shown) })
     }
+    // The search finds nothing even before the filter narrows it, so showing all states wouldn't help.
+    const searchMissed = () =>
+      !!query().trim() && (sidebarSearch.groups() ?? []).length === 0 && sidebarSearch.globalPinIds().length === 0
     const StripFilteredList = (props: { flat?: boolean; onPick?: () => void }) => (
       <>
         <Show when={sessionFilterOn()}>
@@ -5639,12 +6209,14 @@ export default Plugin.define({
         <Show
           when={(stripSearch.groups() ?? []).length > 0 || stripSearch.globalPinIds().length > 0}
           fallback={
-            <EmptyState>
-              {sessionFilterOn() || !query().trim() ? (
-                ctx.t("filter.none")
-              ) : (
-                <span class="wts-empty-search">{ctx.t("empty.search")}</span>
-              )}
+            <EmptyState
+              actions={
+                <Show when={searchMissed()}>
+                  <SearchHistory text={query().trim()} />
+                </Show>
+              }
+            >
+              {searchMissed() ? <span class="wts-empty-search">{ctx.t("empty.search")}</span> : ctx.t("filter.none")}
             </EmptyState>
           }
         >
@@ -5658,6 +6230,11 @@ export default Plugin.define({
     const ClearSearch = (props: { set: (value: string) => void }) => (
       <ui.Button size="small" variant="ghost" onClick={() => props.set("")}>
         {ctx.t("dialog.clearSearch")}
+      </ui.Button>
+    )
+    const SearchHistory = (props: { text: string }) => (
+      <ui.Button size="small" variant="neutral" onClick={() => showMessageSearch(props.text)}>
+        {ctx.t("empty.searchHistory")}
       </ui.Button>
     )
 
@@ -5865,15 +6442,15 @@ export default Plugin.define({
             <div class="wts-search-field">
               <ui.TextInput
                 type="search"
-                label={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search")}
-                placeholder={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search")}
+                label={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search.titles")}
+                placeholder={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search.titles")}
                 value={search.query()}
                 onInput={search.set}
               />
               <span class="wts-search-end">
                 <ui.Tooltip placement="bottom" value={toggleLabel()} keys={[isMac ? "⌥" : "Alt", "↵"]}>
                   <ui.IconButton
-                    icon="speech-bubble"
+                    icon={ctx.icons.textSearch}
                     size="small"
                     variant="ghost-muted"
                     label={toggleLabel()}
@@ -5944,11 +6521,17 @@ export default Plugin.define({
             >
               {(list) => (
                 <Show
-                  when={list().length > 0}
+                  when={list().length > 0 || (search.sidebar && sessionFilterOn())}
                   fallback={
                     <EmptyState
                       actions={
-                        <Show when={!search.sidebar && search.query().trim()}>{<ClearSearch set={search.set} />}</Show>
+                        <Show when={search.query().trim()}>
+                          {search.sidebar ? (
+                            <SearchHistory text={search.query().trim()} />
+                          ) : (
+                            <ClearSearch set={search.set} />
+                          )}
+                        </Show>
                       }
                     >
                       {search.sidebar && search.query().trim() ? (
@@ -6026,6 +6609,7 @@ export default Plugin.define({
       expanded: expandedPanels,
       rpc: gitRpc,
       targetOf: prTargetOf,
+      branchPrOf: branchPr,
       branchOf: (directory) => branch(directory),
       checkoutBranch: (directory, name) => void checkoutBranch(directory, name),
       gitStateOf: (directory) => gitStates()[directory],
@@ -6103,7 +6687,13 @@ export default Plugin.define({
           return undefined
         }),
       openChanges: (sessionID, path, options) =>
-        void showChanges({ sessionID, ...(path ? { path } : {}), ...(options?.commits ? { commits: true } : {}) }),
+        void showChanges({
+          sessionID,
+          ...(path ? { path } : {}),
+          ...(options?.commits ? { commits: true } : {}),
+          ...(options?.preview !== undefined ? { preview: options.preview } : {}),
+        }),
+      refreshPreview: refreshPrPreview,
       openIn: openInAction,
       icons: {
         expand: ctx.icons.expandH,
@@ -6138,7 +6728,7 @@ export default Plugin.define({
         const tabs: PanelTab[] = []
         for (const id of input.open) {
           if (id === "pr") {
-            const pr = prTargetOf(input.session.id)
+            const pr = prTargetOf(input.session.id) ?? branchPr(input.session.directory)
             tabs.push({ id: "pr", group: "pr", title: pr ? `#${pr.number}` : ctx.t("pr.title"), closable: "compact" })
             continue
           }
@@ -6220,7 +6810,8 @@ export default Plugin.define({
         session.id,
         pendingOffers(session.id).filter((item) => samePr(item, offer)),
       )
-      const target = prTargetOf(session.id)
+      const directory = sessionsById().get(session.id)?.directory
+      const target = prTargetOf(session.id) ?? (directory ? branchPr(directory) : undefined)
       const mainOpen = tabOpen(prPanel.panelKey, session)
       const ownKey = `${ctx.id}:${agentTabId(offer)}`
       // GitHub ignores case in repo names, so a tab for the PR under other casing counts as its tab.
@@ -6365,22 +6956,30 @@ export default Plugin.define({
       run: () => openDialog(),
     }))
 
-    // Opens the PRs tab for a pasted link; a PR link already on the clipboard (say, copied from chat) is filled in.
+    // Opens the PRs tab for a pasted link; a PR link already on the clipboard (say, copied from chat) replaces the
+    // search. The macOS Quick Action presses this shortcut after copying the link, so keep the two in step.
     ctx.add(Command, (): Command => ({
       id: "review-pr",
       title: ctx.t("command.reviewPr"),
       group: ctx.t("title"),
       section: "navigation",
+      bind: "mod+alt+shift+e",
       run: () => {
         if (!dialog) openDialog("prs")
         else if (visibleTabs().includes("prs")) setDialogTab("prs")
         else setDialogTabSignal({ tab: "prs", direct: true })
-        void navigator.clipboard
-          ?.readText()
-          .then((text) => {
-            if (PR_LINK.test(text) && !prQuery()) setPrQuery(text.trim())
-          })
-          .catch(() => {})
+        // The app can refuse a clipboard read just after the window comes forward, as it does when the Quick
+        // Action presses this shortcut, so the server reads it first. It only can on macOS.
+        void (async () => {
+          const server = await gitRpc()
+            ?.readClipboard({})
+            .catch(() => "")
+          const text =
+            typeof server === "string" && PR_LINK.test(server)
+              ? server
+              : await navigator.clipboard?.readText().catch(() => "")
+          if (text && PR_LINK.test(text)) setPrQuery(text.trim())
+        })()
       },
     }))
 
@@ -7379,7 +7978,7 @@ export default Plugin.define({
           when={linearSignIn()}
           fallback={
             <ui.Button size="small" variant="ghost" onClick={() => void startLinearSignIn()}>
-              {ctx.t(props.again ? "linear.signInAgain" : "linear.signIn")}
+              {ctx.t(props.again ? "linear.reconnect" : "linear.signIn")}
             </ui.Button>
           }
         >
@@ -8442,6 +9041,7 @@ export default Plugin.define({
       setNewQuery("")
       setPrQuery("")
       setMessagesQuery("")
+      refreshWorktrees()
       const start = stores.popupTab.value.open
       const preferred =
         start === "last"
@@ -8728,6 +9328,8 @@ export default Plugin.define({
         const NO_CHECKOUT_KEEPS = new Set(["Enter", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"])
         const modifiers = (event: KeyboardEvent) => {
           if (elsewhere(event)) return
+          // An open menu uses ⌥ to show its alternate entries.
+          if (menu()) return setNoCheckoutKey(false)
           if (event.key === "Shift" || event.key === "Alt")
             return setNoCheckoutKey(event.type === "keydown" || event.shiftKey || event.altKey)
           if (event.type === "keydown" && !NO_CHECKOUT_KEEPS.has(event.key)) setNoCheckoutKey(false)
@@ -8887,7 +9489,7 @@ export default Plugin.define({
                             }
                             void finishWithAlias(folder(), choice)
                           }}
-                          rememberLabel={ctx.t(`aliases.remember.${aliasSource()}`)}
+                          rememberHint={ctx.t(`aliases.rememberHint.${aliasSource()}`)}
                           end={<KeyHints />}
                         />
                       )}
@@ -8926,6 +9528,11 @@ export default Plugin.define({
       "git.fixMergePrompt": "prompts.name.fixMerge",
       "git.fixMergeStashedPrompt": "prompts.name.fixMergeStashed",
       "git.fixReapplyPrompt": "prompts.name.fixReapply",
+      "git.fixRebasePrompt": "prompts.name.fixRebase",
+      "git.fixRebaseStashedPrompt": "prompts.name.fixRebaseStashed",
+      "git.fixRebaseReapplyPrompt": "prompts.name.fixRebaseReapply",
+      "git.maintenancePrompt": "prompts.name.maintenance",
+      "git.fixSwitchReapplyPrompt": "prompts.name.fixSwitchReapply",
     } as const satisfies Record<PromptKey, string>
     const PROMPT_WHERE = {
       "changes.explainPrompt": "prompts.where.explainFile",
@@ -8947,6 +9554,11 @@ export default Plugin.define({
       "git.fixMergePrompt": "prompts.where.fixMerge",
       "git.fixMergeStashedPrompt": "prompts.where.fixMergeStashed",
       "git.fixReapplyPrompt": "prompts.where.fixReapply",
+      "git.fixRebasePrompt": "prompts.where.fixRebase",
+      "git.fixRebaseStashedPrompt": "prompts.where.fixRebaseStashed",
+      "git.fixRebaseReapplyPrompt": "prompts.where.fixRebaseReapply",
+      "git.maintenancePrompt": "prompts.where.maintenance",
+      "git.fixSwitchReapplyPrompt": "prompts.where.fixSwitchReapply",
     } as const satisfies Record<PromptKey, string>
 
     // Starts from the user's version or the default; saving the default text (or nothing) goes back to the default.
@@ -9172,6 +9784,59 @@ export default Plugin.define({
             {ctx.t("settings.linearTeamsChoose")}
           </ui.Button>
         </ui.SettingsRow>
+      )
+    }
+
+    // Installs the macOS Quick Action behind Services › Review PR in Loom; hidden when the server isn't on macOS.
+    const QuickActionRow = () => {
+      const [status, setStatus] = createSignal<{ supported: boolean; installed: boolean }>()
+      const [busy, setBusy] = createSignal(false)
+      createEffect(() => {
+        const rpc = gitRpc()
+        if (!rpc) return
+        void rpc
+          .quickActionStatus({})
+          .then((value) => setStatus(value as { supported: boolean; installed: boolean }))
+          .catch(() => setStatus(undefined))
+      })
+      const install = async () => {
+        const rpc = gitRpc()
+        if (!rpc || busy()) return
+        setBusy(true)
+        try {
+          const result = (await rpc.installQuickAction({})) as { ok: boolean; output: string }
+          if (!result.ok) throw new Error(result.output)
+          setStatus({ supported: true, installed: true })
+          ctx.toast.show({
+            variant: "success",
+            title: ctx.t("settings.quickActionDone"),
+            description: ctx.t("settings.quickActionDoneDescription"),
+          })
+        } catch (cause) {
+          ctx.toast.show({
+            variant: "error",
+            title: ctx.t("settings.quickActionFailed"),
+            description: cause instanceof Error ? cause.message : String(cause),
+          })
+        } finally {
+          setBusy(false)
+        }
+      }
+      return (
+        <Show when={status()?.supported}>
+          <ui.SettingsRow
+            id="quick-action"
+            title={ctx.t("settings.quickAction")}
+            description={ctx.t("settings.quickActionDescription")}
+          >
+            <ui.Button size="small" variant="ghost" disabled={busy()} onClick={() => void install()}>
+              <Show when={busy()}>
+                <span class="wts-spinner" aria-hidden="true" />
+              </Show>
+              {ctx.t(status()?.installed ? "settings.quickActionReinstall" : "settings.quickActionInstall")}
+            </ui.Button>
+          </ui.SettingsRow>
+        </Show>
       )
     }
 
@@ -9491,6 +10156,16 @@ export default Plugin.define({
           description: ctx.t("settings.shiftTabDescription"),
           keywords: "shift tab hotkey keybind sessions pop-up loom",
         },
+        ...(ctx.desktop?.os === "macos"
+          ? [
+              {
+                id: "quick-action",
+                title: ctx.t("settings.quickAction"),
+                description: ctx.t("settings.quickActionDescription"),
+                keywords: "quick action services menu right-click slack browser pull request pr link review macos loom",
+              },
+            ]
+          : []),
         {
           id: "background-fetch",
           title: ctx.t("settings.fetch"),
@@ -9502,6 +10177,12 @@ export default Plugin.define({
           title: ctx.t("settings.gitWatcher"),
           description: ctx.t("settings.gitWatcherDescription"),
           keywords: "git fsmonitor file watcher status refresh interval untracked cache",
+        },
+        {
+          id: "repo-maintenance",
+          title: ctx.t("maintenance.setting"),
+          description: ctx.t("maintenance.settingDescription"),
+          keywords: "git maintenance gc prune cleanup branches stashes performance warning mute reminder loom",
         },
         {
           id: "agent-prs",
@@ -9847,29 +10528,31 @@ export default Plugin.define({
             <Show when={stores.afterCreate.value.do === "alias"}>
               <For each={["sidebar", "popup"] as const}>
                 {(source) => (
-                  <Show when={rememberedChoice(source)}>
-                    {(choice) => (
-                      <ui.SettingsRow
-                        id={`remembered-${source}`}
-                        title={ctx.t(`settings.remembered.${source}`)}
-                        description={ctx.t("settings.rememberedDescription", {
-                          choice: aliases.choiceLabel(choice()),
-                        })}
+                  <ui.SettingsRow
+                    id={`remembered-${source}`}
+                    title={ctx.t(`settings.remembered.${source}`)}
+                    description={
+                      rememberedChoice(source)
+                        ? ctx.t("settings.rememberedDescription", {
+                            choice: aliases.choiceLabel(rememberedChoice(source)!),
+                          })
+                        : ctx.t("settings.notRememberedDescription")
+                    }
+                  >
+                    <Show when={rememberedChoice(source)}>
+                      <ui.Button
+                        size="small"
+                        variant="neutral"
+                        onClick={() =>
+                          stores.rememberAlias.update((draft) => {
+                            draft[source] = ""
+                          })
+                        }
                       >
-                        <ui.Button
-                          size="small"
-                          variant="neutral"
-                          onClick={() =>
-                            stores.rememberAlias.update((draft) => {
-                              draft[source] = ""
-                            })
-                          }
-                        >
-                          {ctx.t("settings.askAgain")}
-                        </ui.Button>
-                      </ui.SettingsRow>
-                    )}
-                  </Show>
+                        {ctx.t("settings.askAgain")}
+                      </ui.Button>
+                    </Show>
+                  </ui.SettingsRow>
                 )}
               </For>
             </Show>
@@ -9910,6 +10593,9 @@ export default Plugin.define({
                 onChange={(enabled) => stores.shiftTab.set({ enabled })}
               />
             </ui.SettingsRow>
+            <Show when={ctx.desktop?.os === "macos"}>
+              <QuickActionRow />
+            </Show>
           </ui.SettingsSection>
           <ui.SettingsSection title={ctx.t("settings.git")}>
             <ui.SettingsRow
@@ -9951,6 +10637,82 @@ export default Plugin.define({
                 onChange={(mode) => stores.agentPrs.set({ mode })}
               />
             </ui.SettingsRow>
+          </ui.SettingsSection>
+          <ui.SettingsSection title={ctx.t("maintenance.section")}>
+            <ui.SettingsRow
+              id="repo-maintenance"
+              title={ctx.t("maintenance.setting")}
+              description={ctx.t("maintenance.settingDescription")}
+            >
+              <ui.Switch
+                label={ctx.t("maintenance.setting")}
+                hideLabel
+                checked={stores.maintenance.value.enabled}
+                onChange={(enabled) => stores.maintenance.set({ ...stores.maintenance.value, enabled })}
+              />
+            </ui.SettingsRow>
+            <Show when={stores.maintenance.value.enabled}>
+              <ui.SettingsRow
+                id="repo-maintenance-branches"
+                title={ctx.t("maintenance.branches")}
+                description={ctx.t("maintenance.branchesDescription")}
+              >
+                <ui.Select
+                  label={ctx.t("maintenance.branches")}
+                  options={["100", "300", "1000"].map((value) => ({ value, label: value }))}
+                  value={String(stores.maintenance.value.branches)}
+                  onChange={(value) => stores.maintenance.set({ ...stores.maintenance.value, branches: Number(value) })}
+                />
+              </ui.SettingsRow>
+              <ui.SettingsRow
+                id="repo-maintenance-stashes"
+                title={ctx.t("maintenance.stashes")}
+                description={ctx.t("maintenance.stashesDescription")}
+              >
+                <ui.Select
+                  label={ctx.t("maintenance.stashes")}
+                  options={["20", "50", "200"].map((value) => ({ value, label: value }))}
+                  value={String(stores.maintenance.value.stashes)}
+                  onChange={(value) => stores.maintenance.set({ ...stores.maintenance.value, stashes: Number(value) })}
+                />
+              </ui.SettingsRow>
+              <For
+                each={[
+                  ...new Set([
+                    ...Object.keys(repoHealth).filter((repo) => repoHealth[repo]),
+                    ...stores.maintenanceMuted.value.repos,
+                  ]),
+                ].sort((a, b) => repoName(a).localeCompare(repoName(b)))}
+              >
+                {(repo) => {
+                  const muted = () => stores.maintenanceMuted.value.repos.includes(repo)
+                  return (
+                    <ui.SettingsRow
+                      title={repoName(repo)}
+                      description={[
+                        repoHealth[repo] ? healthSummary(repoHealth[repo]!) : undefined,
+                        muted() ? ctx.t("maintenance.muted") : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    >
+                      <span class="wts-prompt-controls">
+                        <Show when={repoHealth[repo]}>
+                          {(health) => (
+                            <ui.Button size="small" variant="ghost" onClick={() => cleanUpRepo(health())}>
+                              {ctx.t("maintenance.cleanUpShort")}
+                            </ui.Button>
+                          )}
+                        </Show>
+                        <ui.Button size="small" variant="ghost" onClick={() => setMaintenanceMuted(repo, !muted())}>
+                          {ctx.t(muted() ? "maintenance.unmute" : "maintenance.mute")}
+                        </ui.Button>
+                      </span>
+                    </ui.SettingsRow>
+                  )
+                }}
+              </For>
+            </Show>
           </ui.SettingsSection>
           <ui.SettingsSection title={ctx.t("settings.linear")}>
             <LinearAccountRow />
@@ -10096,7 +10858,10 @@ export default Plugin.define({
       id: "refresh",
       title: ctx.t("command.refresh"),
       group: ctx.t("title"),
-      run: () => void load(true),
+      run: () => {
+        refreshWorktrees()
+        void load(true)
+      },
     }))
   },
 })

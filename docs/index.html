@@ -1505,6 +1505,20 @@
         background: rgba(255, 255, 255, 0.06);
         outline: none;
       }
+      .amenu button:disabled {
+        background: none;
+        opacity: 0.4;
+      }
+      .amenu-swap {
+        display: grid;
+      }
+      .amenu-swap > span {
+        grid-area: 1 / 1;
+      }
+      .amenu:not(.alt) .amenu-swap > :last-child,
+      .amenu.alt .amenu-swap > :first-child {
+        visibility: hidden;
+      }
       .amenu .sep {
         height: 1px;
         margin: 2px 4px;
@@ -1706,6 +1720,9 @@
         align-items: center;
         gap: 18px;
         padding: 12px 14px;
+      }
+      .set-row[hidden] {
+        display: none;
       }
       .set-row + .set-row {
         border-top: 1px solid var(--bd);
@@ -3508,7 +3525,7 @@
       .ps-head {
         flex: none;
         display: grid;
-        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr);
         gap: 12px 56px;
         align-items: end;
       }
@@ -3665,9 +3682,6 @@
         .ps-slide {
           padding: 24px 20px;
           gap: 18px;
-        }
-        .ps-head {
-          grid-template-columns: 1fr;
         }
         .ps-chapter,
         .ps-top .brand small,
@@ -4112,7 +4126,11 @@
             <span aria-hidden="true">?</span>Is my branch behind its base? Hover the PR icon, or the dot where a PR icon
             would be.
           </li>
-          <li><span aria-hidden="true">?</span>What did the agent change?</li>
+          <li>
+            <span aria-hidden="true">?</span>What did the agent change? Right-click a folder for Changes, then hold ⌥
+            (Shift on Windows and Linux) to swap in Discard changes, which keeps a stash backup, Copy PR link, Copy path
+            and Rebase.
+          </li>
         </ul>
         <div class="app win sidebar-specimen" data-present="status-sidebar" style="justify-self: center"></div>
         <img id="hero-figure" data-present="weave" src="session-weave.svg" width="530" height="224" alt="" />
@@ -4352,6 +4370,50 @@
                     <select class="asel" data-set="openIn" aria-labelledby="l-open"></select>
                   </div>
                 </div>
+                <div class="set-sec-t">Repository maintenance</div>
+                <div class="set-card">
+                  <div class="set-row">
+                    <div class="lab">
+                      <b id="l-maintenance">Suggest repository maintenance</b
+                      ><span
+                        >Reminds you, at most once a day per repo, when it has piled up branches or stashes, needs git
+                        housekeeping, or git warned about performance. Clean up hands the findings to an agent, which
+                        asks before deleting anything.</span
+                      >
+                    </div>
+                    <button
+                      type="button"
+                      class="tog"
+                      role="switch"
+                      data-set="maintenance"
+                      aria-labelledby="l-maintenance"
+                    ></button>
+                  </div>
+                  <div class="set-row" data-maintenance-row>
+                    <div class="lab">
+                      <b>checkout-api</b><span data-maintenance-summary>412 local branches · 96 stashes</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="host-button"
+                      data-component="button-v2"
+                      data-size="small"
+                      data-variant="ghost"
+                      data-maintenance-clean
+                    >
+                      Clean up</button
+                    ><button
+                      type="button"
+                      class="host-button"
+                      data-component="button-v2"
+                      data-size="small"
+                      data-variant="ghost"
+                      data-maintenance-mute
+                    >
+                      Mute
+                    </button>
+                  </div>
+                </div>
                 <div class="set-sec-t">Linear</div>
                 <div class="set-card">
                   <div class="set-row">
@@ -4362,7 +4424,7 @@
                         (OpenCode's sign-in).</span
                       >
                     </div>
-                    <button type="button" class="gbtn" data-linear-signin>Sign in again</button>
+                    <button type="button" class="gbtn" data-linear-signin>Reconnect</button>
                   </div>
                   <div class="set-row">
                     <div class="lab">
@@ -4499,9 +4561,11 @@
             </li>
             <li>
               <div class="journey-scene" data-scene="pr-search"></div>
-              <h3><span class="rflow-n">2</span>Run Review pull request</h3>
+              <h3><span class="rflow-n">2</span>Paste it into PRs</h3>
               <p>
-                The command fills in the copied link. You can also paste it into Sessions → PRs.
+                Press <kbd>Shift+Tab</kbd> in the message box to open Sessions, then <kbd>Tab</kbd> over to PRs and
+                paste. On macOS, a Quick Action does both steps: install it from Settings › Loom, then right-click a PR
+                link in any app and choose Services › Review PR in Loom.
                 <button type="button" class="rflow-link" data-try-pr-link>Try the sample link →</button>
               </p>
             </li>
@@ -4510,7 +4574,8 @@
               <h3><span class="rflow-n">3</span>Check it out, even mid-task</h3>
               <p>
                 Keep the edits on main. Choose your usual review worktree or create one. If a worktree already has the
-                PR branch, Loom offers it first.
+                PR branch, Loom offers it first. Opened without a checkout (<kbd>⇧↵</kbd>), the PR’s line counts still
+                show its diff in Changes, fetched from GitHub.
               </p>
             </li>
             <li>
@@ -4706,6 +4771,31 @@
             session, the diff and the PR side by side.
           </p>
         </div>
+        <div class="stage" id="recovery-demo" data-present="recovery">
+          <div class="example-tools">
+            <span>Local simulation · no git writes</span><button type="button" data-recovery-replay>Replay</button>
+          </div>
+          <div class="app win recovery-win">
+            <div class="tbar">
+              <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+              <span class="crumb" data-recovery-crumb></span>
+            </div>
+            <div class="wbody">
+              <div class="w-main recovery-session">
+                <div class="ptabs" role="tablist" aria-label="Sessions" data-recovery-tabs></div>
+                <div class="convo" role="log" aria-live="polite" aria-label="Demo session" data-recovery-log></div>
+                <div class="composer">
+                  <div class="ph">Ask anything</div>
+                  <div class="cb"><span>Build</span><span>Coding model</span><span class="send">↑</span></div>
+                </div>
+              </div>
+              <aside class="recovery-feed" aria-label="Git failures">
+                <p class="recovery-feed-head"><span data-recovery-count></span><span data-recovery-folders></span></p>
+                <div class="recovery-stack" data-recovery-stack></div>
+              </aside>
+            </div>
+          </div>
+        </div>
         <div class="changes-gallery" id="diff-workspace" data-present="changes">
           <div class="demo-picker" id="changes-picker" role="group" aria-label="Choose a live Git changes demo">
             <button type="button" aria-controls="diff-words" aria-pressed="true">Spot the real change</button>
@@ -4851,17 +4941,18 @@
 
           <div class="install-command">
             <div class="code">
-              <button class="copy" data-copy="opencode plugin add github:koskokos2/opencode-loom">
+              <button class="copy" data-copy="opencode plugin add github:koskokos2/opencode-loom#main">
                 <svg class="ic"><use href="#i-copy" /></svg>Copy
               </button>
-              <pre><span class="p">$ </span>opencode plugin add github:koskokos2/opencode-loom</pre>
+              <pre><span class="p">$ </span>opencode plugin add github:koskokos2/opencode-loom#main</pre>
             </div>
           </div>
           <div class="after">
             <svg class="ic" style="color: var(--g11)" aria-hidden="true"><use href="#i-check" /></svg
             ><span
-              >OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the message box to open
-              Sessions.</span
+              >OpenCode picks it up without a restart and keeps it up to date. Press <kbd>Shift+Tab</kbd> in the message
+              box to open Sessions. On macOS, install the Quick Action from Settings › Loom to start reviews from a PR
+              link in any app.</span
             >
           </div>
 
@@ -4977,6 +5068,7 @@
     <script src="pr-review.js"></script>
     <script src="review-demos.js"></script>
     <script src="journeys.js"></script>
+    <script src="recovery-demo.js"></script>
     <script src="mini-demos.js"></script>
     <script src="changes-examples.js"></script>
     <script>
@@ -5081,11 +5173,15 @@
 
         /* ---------- context menu ---------- */
         let menuEl = null,
-          menuOwner = null
+          menuOwner = null,
+          menuAlt = null
+        const menuAltKey = isMac ? "Alt" : "Shift"
+        const menuAltHeld = (e) => (isMac ? e.altKey : e.shiftKey)
         function closeMenu() {
           if (menuEl) {
             menuEl.remove()
             menuEl = null
+            menuAlt = null
             menuOwner?.setAttribute("aria-expanded", "false")
             menuOwner = null
           }
@@ -5105,15 +5201,31 @@
             .map((it, i) =>
               it === "-"
                 ? '<div class="sep"></div>'
-                : `<button type="button" role="${owner ? "menuitemradio" : "menuitem"}" ${owner ? `aria-checked="${i === selected}"` : ""} ${it[2] === 0 ? "disabled" : ""} data-i="${i}">${esc(it[0])}${typeof it[2] === "number" ? `<span class="wts-menu-count">${it[2]}</span>` : ""}${owner && i === selected ? ic("check") : ""}</button>`,
+                : `<button type="button" role="${owner ? "menuitemradio" : "menuitem"}" ${owner ? `aria-checked="${i === selected}"` : ""} ${it[2] === 0 ? "disabled" : ""} data-i="${i}">${it[3] ? `<span class="amenu-swap"><span>${esc(it[0])}</span><span>${esc(it[3].label)}</span></span>` : esc(it[0])}${typeof it[2] === "number" ? `<span class="wts-menu-count">${it[2]}</span>` : ""}${owner && i === selected ? ic("check") : ""}</button>`,
             )
             .join("")
           document.body.appendChild(menuEl)
           placeMenu(x, y)
+          let alt = false
+          if (items.some((it) => it[3]))
+            menuAlt = (on) => {
+              if (on === alt) return
+              alt = on
+              menuEl.classList.toggle("alt", on)
+              for (const b of $$("button", menuEl)) {
+                const it = items[+b.dataset.i]
+                if (it[3]) b.disabled = on ? !!it[3].disabled : it[2] === 0
+              }
+              if (!menuEl.contains(document.activeElement) || document.activeElement.disabled)
+                $$("button:not(:disabled)", menuEl)[0]?.focus({ preventScroll: true })
+            }
           menuEl.addEventListener("click", (e) => {
             const b = e.target.closest("button")
             if (!b) return
-            const fn = items[+b.dataset.i][1]
+            if (e.detail) menuAlt?.(menuAltHeld(e))
+            if (b.disabled) return
+            const it = items[+b.dataset.i]
+            const fn = it[3] && alt ? it[3].run : it[1]
             closeMenu()
             fn && fn()
           })
@@ -5141,6 +5253,12 @@
         document.addEventListener("keydown", (e) => {
           if (e.key === "Escape") closeMenu()
         })
+        for (const type of ["keydown", "keyup"])
+          document.addEventListener(type, (e) => {
+            if (e.key === menuAltKey) menuAlt?.(type === "keydown")
+          })
+        document.addEventListener("mousemove", (e) => menuAlt?.(menuAltHeld(e)))
+        addEventListener("blur", () => menuAlt?.(false))
 
         /* ---------- long names, as the plugin draws them ----------
    data-mq="mid": folder and branch names keep their start and end with an ellipsis in the middle.
@@ -5575,7 +5693,11 @@
           const matchesQuery = (s, f) => !q || s.title.toLowerCase().includes(q) || (f && folderMatches(f, q, c.branch))
           function sessionRow(s, { pg, fi, si, context }) {
             const global = pg != null
-            const pin = global || s.pinned ? ic("pin", "wts-pin") : ""
+            const unpin = global ? "Unpin globally" : "Unpin"
+            const pin =
+              global || s.pinned
+                ? `<span class="wts-pin" role="button" tabindex="0" data-act="unpin" data-tip="${unpin}" aria-label="${unpin}">${ic("pin")}</span>`
+                : ""
             const attrs = global ? `data-pg="${pg}"` : `data-f="${fi}" data-s="${si}"`
             const folder = context
               ? `<span class="fr ctx" data-tip="${esc(context.branch)}">${esc(context.name)}</span>`
@@ -5595,11 +5717,20 @@
           })
           if (rows) rows = `<div class="pinned wts-pinned" role="group" aria-label="Pinned">${rows}</div>`
           const tree = () => {
+            const searchMissed =
+              q &&
+              !m.pinned.some((s) =>
+                matchesQuery(
+                  s,
+                  m.folders.find((f) => f.name === s.folder),
+                ),
+              ) &&
+              !m.folders.some((f) => !f.hidden && f.sessions.some((s) => matchesQuery(s, f)))
             const empty =
-              flt?.only || (hideIdle && !q)
+              !searchMissed && (flt?.only || (hideIdle && !q))
                 ? "Nothing matches the filter"
                 : q
-                  ? '<span class="wts-empty-search">No sessions\nfound</span>'
+                  ? '<span class="wts-empty-message"><span class="wts-empty-search">No sessions found</span></span><span class="wts-empty-actions"><button type="button" class="host-button" data-component="button-v2" data-size="small" data-variant="neutral" data-msgtoggle>Search history</button></span>'
                   : "No sessions"
             return `<div class="tree" style="${fsVars}">${h}${rows || `<div class="wts-status wts-empty">${empty}</div>`}</div>`
           }
@@ -5813,31 +5944,50 @@
               if (!branches.some((row) => row.name === "main"))
                 branches.unshift({ name: "main", status: "Base branch" })
               branches.push({ name: "origin/release/2.4", status: "" })
-              return desktopPreview.switchBranch(trigger, f.name, f.branch, branches, (name) => {
+              const switchTo = (name) => {
                 f.branch = name
                 const match = local.find((row) => row.branch === name)
                 for (const field of ["pr", "prn", "prt", "review", "checks", "merge", "baseBehind"])
                   f[field] = match?.[field]
                 rerender()
+              }
+              return desktopPreview.switchBranch(trigger, f.name, f.branch, branches, (name) => {
+                if (!f.changed) return switchTo(name)
+                const dialog = desktopPreview.open(trigger, {
+                  title: "Switch branch",
+                  description: `${f.name} · ${f.branch}`,
+                  body: `<div class="wts-git-run"><div class="wts-git-run-status wts-git-failed">${ic("circle-x")}<span>Your local changes to the following files would be overwritten by checkout:</span></div><details open><summary>Hide output</summary><pre class="wts-git-log">error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/refunds.ts\nPlease commit your changes or stash them before you switch branches.\nAborting</pre></details></div>`,
+                  footer: desktopPreview.button("Stash, switch and reapply", "contrast", "data-stash-switch"),
+                })
+                $("[data-stash-switch]", dialog).onclick = () => {
+                  dialog.close()
+                  switchTo(name)
+                  toast(`Switched to ${esc(name)} · local changes reapplied, stash backup kept`)
+                }
               })
             }
-            if (kind === "merge") {
+            if (kind === "merge" || kind === "rebase") {
+              const rebase = kind === "rebase"
               const merge = () => {
                 f.baseBehind = 0
                 if (f.branch === "main") f.down = 0
                 rerender()
                 toast(
-                  `Merged ${demoBase(f)} · ${f.changed ? "local changes reapplied, stash backup kept · " : ""}${esc(f.name)}`,
+                  `${rebase ? "Rebased onto" : "Merged"} ${demoBase(f)} · ${f.changed ? "local changes reapplied, stash backup kept · " : ""}${esc(f.name)}`,
                 )
               }
-              return f.changed
-                ? desktopPreview.confirm(trigger, {
-                    title: `Merge ${demoBase(f)}`,
-                    description: `Stash local changes, merge ${demoBase(f)} into ${f.branch}, then reapply your changes? A named stash backup is kept.`,
-                    label: "Stash, merge and reapply",
-                    onConfirm: merge,
-                  })
-                : merge()
+              const pushed = rebase && f.branch !== "main"
+              if (!f.changed && !pushed) return merge()
+              const stash = rebase
+                ? `Stash local changes, rebase ${f.branch} onto origin/${demoBase(f).replace(/^origin\//, "")}, then reapply your changes? A named stash backup is kept.`
+                : `Stash local changes, merge ${demoBase(f)} into ${f.branch}, then reapply your changes? A named stash backup is kept.`
+              const force = `Rebasing rewrites ${f.branch}’s commits, and it’s already pushed to origin/${f.branch}, so the next push has to be a force push.`
+              return desktopPreview.confirm(trigger, {
+                title: `${rebase ? "Rebase" : "Merge"} ${demoBase(f)}`,
+                description: [pushed && force, f.changed && stash].filter(Boolean).join(" "),
+                label: f.changed ? (rebase ? "Stash, rebase and reapply" : "Stash, merge and reapply") : "Rebase",
+                onConfirm: merge,
+              })
             }
             const run = () => {
               const title = kind === "pull" ? "Pull" : "Push"
@@ -5929,6 +6079,14 @@
                   return row.dataset.pg != null
                     ? archive(null, null, +row.dataset.pg)
                     : archive(+row.dataset.f, +row.dataset.s)
+                if (act === "unpin") {
+                  if (row.dataset.pg != null) {
+                    const { folder, ...session } = m.pinned.splice(+row.dataset.pg, 1)[0]
+                    const home = m.folders.find((x) => x.name === folder)
+                    if (home) home.sessions.push(session)
+                  } else m.folders[+row.dataset.f].sessions[+row.dataset.s].pinned = false
+                  return rerender()
+                }
                 if (act === "more" || act === "less") {
                   const per = opts.per?.() || LIMIT
                   f.limit = act === "more" ? (f.limit || per) + per : 0
@@ -5967,18 +6125,64 @@
               const fi = +row.dataset.f,
                 f = m.folders[fi]
               const app = openInApp()
+              const discard = () => {
+                const n = f.changed
+                if (!n) return toast(`No changes to discard in ${esc(f.name)}`)
+                desktopPreview.confirm(row, {
+                  title: `Discard ${n} change${n === 1 ? "" : "s"} in ${f.name}?`,
+                  description:
+                    "Staged and unstaged edits and untracked files move to a named stash, and the folder goes back to its last commit. Ignored files stay.",
+                  label: "Discard changes",
+                  danger: true,
+                  onConfirm: () => {
+                    f.changed = 0
+                    rerender()
+                    toast(
+                      `<strong>Discarded changes in ${esc(f.name)}</strong><span class="atoast-detail">Kept in stash 3f9c2a1. Get them back with git stash apply --index 3f9c2a1.</span>`,
+                      null,
+                      null,
+                      6000,
+                    ).classList.add("atoast-recovery")
+                  },
+                })
+              }
               return openMenu(e.clientX, e.clientY, [
-                ["Changes", () => gitAction(f, "changes", row)],
-                ["Review PR", () => gitAction(f, "review", row)],
+                ["Changes", () => gitAction(f, "changes", row), undefined, { label: "Discard changes", run: discard }],
+                [
+                  "Review PR",
+                  () => gitAction(f, "review", row),
+                  undefined,
+                  {
+                    label: "Copy PR link",
+                    run: () => toast("Copied PR link"),
+                    disabled: !f.pr,
+                  },
+                ],
                 ...(app && app[0] !== "finder"
                   ? [[`Open in ${app[1]}`, () => toast(`Opens ~/dev/${esc(f.name)} in ${esc(app[1])}`)]]
                   : []),
-                [`Reveal in ${fileManager[1]}`, () => toast(`Shows ~/dev/${esc(f.name)} in ${esc(fileManager[1])}`)],
+                [
+                  `Reveal in ${fileManager[1]}`,
+                  () => toast(`Shows ~/dev/${esc(f.name)} in ${esc(fileManager[1])}`),
+                  undefined,
+                  { label: "Copy path", run: () => toast(`Copied ~/dev/${esc(f.name)}`) },
+                ],
                 "-",
                 ["Pull", () => gitAction(f, "pull", row)],
                 ["Push", () => gitAction(f, "push", row)],
                 ...(f.baseBehind !== undefined
-                  ? [[`Merge ${demoBase(f)}`, () => gitAction(f, "merge", row), f.baseBehind]]
+                  ? [
+                      [
+                        `Merge ${demoBase(f)}`,
+                        () => gitAction(f, "merge", row),
+                        f.baseBehind,
+                        {
+                          label: `Rebase ${demoBase(f)}`,
+                          run: () => gitAction(f, "rebase", row),
+                          disabled: !f.baseBehind,
+                        },
+                      ],
+                    ]
                   : []),
                 ["Switch branch", () => gitAction(f, "switch", row)],
                 "-",
@@ -6304,7 +6508,7 @@
         // `label` replaces the on/off wording for the sidebar's button, which opens the pop-up instead of toggling.
         const messageToggle = (on, label) => {
           const text = label || (on ? "Search session titles" : "Search history instead of titles")
-          return `<button type="button" class="ibtn msgtoggle wts-search-mode ${on ? "on" : ""}" data-msgtoggle ${label ? "" : `aria-pressed="${on}"`} aria-label="${text}" data-tip="${text} · ${ALT_ENTER}"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg></button>`
+          return `<button type="button" class="ibtn msgtoggle wts-search-mode ${on ? "on" : ""}" data-msgtoggle ${label ? "" : `aria-pressed="${on}"`} aria-label="${text}" data-tip="${text} · ${ALT_ENTER}">${ic("text-search")}</button>`
         }
         // Set by the pop-up demo; pages without it say what the click would do.
         let openDemoMessages = () => toast("Opens Sessions on the History tab with this search")
@@ -6313,7 +6517,7 @@
           const filter = { open: false, only: null, hideIdle: false, hideIdleFolders: false, idleAfter: 0 }
           root.classList.add("demo-sidebar")
           root.innerHTML = `<div class="wts-search">
-            <div class="wts-search-field">${desktopPreview.searchField("Search sessions")}<span class="wts-search-end">${messageToggle(false, "Search history in Sessions")}<button type="button" class="aclear wts-search-clear" data-sidebar-clear aria-label="Clear search" hidden>${ic("x")}</button></span></div>
+            <div class="wts-search-field">${desktopPreview.searchField("Search titles")}<span class="wts-search-end">${messageToggle(false, "Search history in Sessions")}<button type="button" class="aclear wts-search-clear" data-sidebar-clear aria-label="Clear search" hidden>${ic("x")}</button></span></div>
             <div class="wts-filter cp-flt-wrap sfwrap"><button type="button" class="ibtn" data-sfilter data-tip="Filter sessions and folders" aria-label="Filter sessions and folders" aria-haspopup="menu" aria-expanded="false">${ic("filter")}</button><div data-filter-menu></div></div>
           </div><div class="astrip" role="group" aria-label="Activity strip"></div><div class="sidebar-rows"></div>`
           const input = $("input", root),
@@ -8125,6 +8329,7 @@
           order: "name",
           per: 5,
           openIn: "auto",
+          maintenance: true,
           sprint: true,
           teamPAY: true,
           teamWEB: true,
@@ -8214,9 +8419,22 @@
           }
           if (e.target.closest("[data-linear-signin]"))
             return toast("In Loom this opens Linear in your browser to grant access, then reconnects the MCP server.")
+          if (e.target.closest("[data-maintenance-clean]"))
+            return toast(
+              "In Loom this starts a session in checkout-api with the findings attached. The agent tidies git's storage and asks before deleting any branch or stash.",
+            )
+          const mute = e.target.closest("[data-maintenance-mute]")
+          if (mute) {
+            const muted = mute.textContent.trim() === "Mute"
+            mute.textContent = muted ? "Unmute" : "Mute"
+            $("[data-maintenance-summary]", setPanel).textContent =
+              `412 local branches · 96 stashes${muted ? " · Muted" : ""}`
+            return
+          }
           const t = e.target.closest(".tog")
           if (!t) return
           setCfg[t.dataset.set] = !setCfg[t.dataset.set]
+          $("[data-maintenance-row]", setPanel).hidden = !setCfg.maintenance
           syncSetControls()
           paintSet()
           paintPop()
@@ -8725,7 +8943,7 @@
             : P.tab === 0 && P.msg
               ? "Search history"
               : [
-                  "Search sessions",
+                  "Search titles",
                   "Search sessions",
                   "Search folders",
                   "Search pull requests",
@@ -8741,7 +8959,7 @@
             ? `<div class="step-h"><button type="button" class="ibtn" data-back data-tip="Back to folders">${ic("chev-left")}</button>New session in ${esc(P.step)}</div>`
             : `<div class="pop-tabs wts-tabs" role="tablist">${TABS.map((t, i) => (i === P.tab || visiblePopTabs().includes(i) ? `<button type="button" role="tab" aria-selected="${i === P.tab}" tabindex="${i === P.tab ? 0 : -1}" class="ptab wts-tab ${i === P.tab ? "on" : ""}" data-tab="${i}">${t}${count(i)}</button>` : "")).join("")}</div>`
           const foot = P.step
-            ? `<label class="remember" data-tip="Uses what you pick from now on. Ask again in Loom's settings undoes it."><input type="checkbox" data-remember ${P.remember ? "checked" : ""} />Don't ask again in the pop-up</label>`
+            ? `<label class="remember" data-tip="The pop-up uses what you pick from now on. Ask again in Loom's settings undoes it."><input type="checkbox" data-remember ${P.remember ? "checked" : ""} />Don't ask again</label>`
             : P.footer
               ? `<div class="pop-foot wts-hint-footer">${POP_FOOT(P.tab === 3 ? POP_PR_KEYS : "")}<button type="button" data-hidefoot>Hide</button></div>`
               : ""
@@ -8929,6 +9147,15 @@
                 changes: "Opens the Git changes panel",
               }[a],
             )
+          }
+          if (q('[data-act="unpin"]')) {
+            const r = q(".row")
+            if (r.dataset.pg != null) {
+              const { folder, ...session } = popM.pinned.splice(+r.dataset.pg, 1)[0]
+              const home = popM.folders.find((x) => x.name === folder)
+              if (home) home.sessions.push(session)
+            } else popM.folders[+r.dataset.f].sessions[+r.dataset.s].pinned = false
+            return paintPop(true)
           }
           if (q('[data-act="archive"]')) {
             const r = q(".row")
@@ -9203,14 +9430,12 @@
             cover: true,
             chapter: "Opening",
             title: "Start with an issue.|Finish with a reviewed change.",
-            cue: "",
           },
           {
             id: "tour-flat",
             siteId: "flat-list",
             chapter: "The flat list",
             title: "Somewhere in here is an unpushed commit.",
-            cue: "",
             w: 1080,
             split: true,
             parts: ["default-sidebar", "questions"],
@@ -9221,7 +9446,6 @@
             chapter: "Session status",
             title: "The exclamation mark survives the fold.",
             w: 1080,
-            cue: "",
             split: true,
             parts: ["status-sidebar", "legend"],
           },
@@ -9231,7 +9455,6 @@
             chapter: "PR icon",
             title: "Every shade of pull request.",
             w: 1080,
-            cue: "",
             split: true,
             parts: ["pr-sidebar", "pr-legend"],
           },
@@ -9241,7 +9464,6 @@
             chapter: "Settings",
             title: "Make it your own.",
             parts: ["settings"],
-            cue: "",
           },
           {
             id: "tour-keys",
@@ -9250,7 +9472,6 @@
             title: "Leave the mouse where it is.",
             parts: ["keys", "pop"],
             split: true,
-            cue: "",
           },
           {
             id: "tour-review-flow",
@@ -9259,7 +9480,6 @@
             title: "Review their code. Keep your place.",
             parts: ["review-flow"],
             w: 1180,
-            cue: "",
           },
           {
             id: "tour-author-flow",
@@ -9268,7 +9488,6 @@
             title: "Resolve the threads. Land your PR.",
             parts: ["author-flow"],
             w: 1180,
-            cue: "",
           },
           {
             id: "tour-ticket-flow",
@@ -9277,7 +9496,14 @@
             title: "Turn a ticket into a pull request.",
             parts: ["ticket-flow"],
             w: 1180,
-            cue: "",
+          },
+          {
+            id: "tour-recovery",
+            siteId: "recovery",
+            chapter: "Recovery",
+            title: "When Git fails, the agent picks it up.",
+            parts: ["recovery"],
+            w: 1180,
           },
           {
             id: "tour-lines",
@@ -9286,7 +9512,6 @@
             title: "Your new favorite diff viewer.",
             parts: ["changes"],
             fit: false,
-            cue: "",
           },
           {
             id: "tour-pr-tools",
@@ -9295,7 +9520,6 @@
             title: "From checkout to merge.",
             parts: ["review-demos"],
             fit: false,
-            cue: "",
           },
           {
             id: "tour-close",
@@ -9305,7 +9529,7 @@
             chapter: "End of tour",
             siteChapter: "Loom",
             title: "Make Loom your first stop.|Review theirs. Merge yours.",
-            cue: "See which PR needs you. Click its line count to read the diff, ask the agent about the part that looks off, and leave your review in the same window. Choose Installation for the one-command setup.",
+            lede: "See which PR needs you. Click its line count to read the diff, ask the agent about the part that looks off, and leave your review in the same window. Choose Installation for the one-command setup.",
           },
         ]
         const {
@@ -9358,6 +9582,7 @@
         }
         $("[data-try-lines]").onclick = () => launchChangesCase("diff-ask")
         mountJourneys({ renderTree, reviewPickerRow, commitBoxHTML })
+        mountRecoveryDemo({ ic, esc, reduced })
         let psEl = null,
           psIndex = 0,
           psRO = null,
@@ -9492,7 +9717,7 @@
         }
         function psCover(sl, deck) {
           const [first, second] = sl.title.split("|")
-          const lede = `<p class="ed-lede" ${sl.cue ? "" : "hidden"}>${sl.cue}</p>`
+          const lede = `<p class="ed-lede" ${sl.lede ? "" : "hidden"}>${sl.lede ?? ""}</p>`
           const kicker = deck ? (sl.end ? sl.chapter : "Loom / Interactive tour") : "Loom"
           let actions = ""
           if (sl.end) {
@@ -9522,7 +9747,7 @@
             if (!sl.end) $(".ed-cover", el).append(takePart("weave", deck))
           } else {
             const number = deck ? `<b>${String(i).padStart(2, "0")}</b> ` : ""
-            el.innerHTML = `<div class="ps-head"><div><p class="ps-eyebrow">${number}${sl.chapter}</p><h2>${sl.title}</h2></div><p class="ed-cue" ${sl.cue ? "" : "hidden"}>${sl.cue}</p></div><div class="ps-body"></div>`
+            el.innerHTML = `<div class="ps-head"><div><p class="ps-eyebrow">${number}${sl.chapter}</p><h2>${sl.title}</h2></div></div><div class="ps-body"></div>`
             const body = $(".ps-body", el)
             const nodes = sl.parts.map((key) => takePart(key, deck))
             if (sl.fit === false) {

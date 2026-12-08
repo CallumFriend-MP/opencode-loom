@@ -553,9 +553,19 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       viewerLatestReview { state }
       body
       headRefOid
+      baseRefOid
       author { login __typename avatarUrl(size: 64) url ... on User { name } }
       latestOpinionatedReviews(first: 20) {
         nodes { author { login avatarUrl(size: 64) url ... on User { name } } state submittedAt }
+      }
+      dismissals: timelineItems(itemTypes: [REVIEW_DISMISSED_EVENT], last: 50) {
+        nodes {
+          ... on ReviewDismissedEvent {
+            createdAt
+            previousReviewState
+            review { author { login avatarUrl(size: 64) url ... on User { name } } }
+          }
+        }
       }
       reviewRequests(first: 20) {
         nodes {
@@ -656,7 +666,7 @@ type CheckContextNode =
     }
 
 const PASS_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"])
-const CHECK_ORDER: Record<PrCheck["status"], number> = { fail: 0, pending: 1, pass: 2 }
+const CHECK_ORDER: Record<PrCheck["status"], number> = { fail: 0, cancelled: 1, pending: 2, pass: 3 }
 
 const parseCheck = (node: CheckContextNode): PrCheck | undefined => {
   if (node.__typename === "CheckRun") {
@@ -665,7 +675,9 @@ const parseCheck = (node: CheckContextNode): PrCheck | undefined => {
         ? "pending"
         : node.conclusion && PASS_CONCLUSIONS.has(node.conclusion)
           ? "pass"
-          : "fail"
+          : node.conclusion === "CANCELLED"
+            ? "cancelled"
+            : "fail"
     const start = node.startedAt ? Date.parse(node.startedAt) : Number.NaN
     const end = node.completedAt ? Date.parse(node.completedAt) : Number.NaN
     const duration =
@@ -786,22 +798,50 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   }
 
   const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup
-  // Keep the latest entry when GitHub reports multiple runs with the same check name.
-  const checkByName = new Map<string, PrCheck>()
-  for (const node of (rollup?.contexts?.nodes ?? []) as CheckContextNode[]) {
-    const parsed = parseCheck(node)
-    if (parsed) checkByName.set(parsed.name, parsed)
-  }
-  const checkItems: PrCheck[] = [...checkByName.values()].sort(
-    (a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status] || a.name.localeCompare(b.name),
-  )
+  // Every check GitHub counts toward the commit's status, so the list and its counts agree with GitHub's. That includes
+  // runs a newer run superseded, which can share names with the newer run's checks.
+  const checkItems: PrCheck[] = ((rollup?.contexts?.nodes ?? []) as (CheckContextNode | null)[])
+    .flatMap((node) => (node ? (parseCheck(node) ?? []) : []))
+    .sort((a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status] || a.name.localeCompare(b.name))
 
   const reviewerMap = new Map<string, PrReviewer>()
-  for (const review of (pr.latestOpinionatedReviews?.nodes ?? []) as {
-    author: (ActorNode & { url?: string; name?: string | null }) | null
+  type Author = (ActorNode & { url?: string; name?: string | null }) | null
+  const profile = (author: NonNullable<Author>) => ({
+    ...(author.name ? { name: author.name } : {}),
+    ...(author.avatarUrl ? { avatarUrl: author.avatarUrl } : {}),
+    ...(author.url ? { url: author.url } : {}),
+  })
+  const opinionated = (pr.latestOpinionatedReviews?.nodes ?? []) as {
+    author: Author
     state: string
     submittedAt?: string | null
+  }[]
+  const opinionatedLogins = new Set(opinionated.map((review) => review.author?.login))
+  // A dismissed review drops out of latestOpinionatedReviews, so a dismissal only fills in reviewers missing from it.
+  for (const event of (pr.dismissals?.nodes ?? []) as {
+    createdAt?: string
+    previousReviewState?: string
+    review?: { author: Author } | null
   }[]) {
+    const author = event.review?.author
+    if (!author?.login || author.login === prAuthor || opinionatedLogins.has(author.login)) continue
+    const previous =
+      event.previousReviewState === "APPROVED"
+        ? "approved"
+        : event.previousReviewState === "CHANGES_REQUESTED"
+          ? "changes"
+          : undefined
+    reviewerMap.set(author.login, {
+      login: author.login,
+      state: "dismissed",
+      ...profile(author),
+      dismissed: {
+        ...(event.createdAt ? { at: Date.parse(event.createdAt) } : {}),
+        ...(previous ? { previous } : {}),
+      },
+    })
+  }
+  for (const review of opinionated) {
     const author = review.author
     if (!author?.login || author.login === prAuthor) continue
     const state =
@@ -810,9 +850,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     reviewerMap.set(author.login, {
       login: author.login,
       state,
-      ...(author.name ? { name: author.name } : {}),
-      ...(author.avatarUrl ? { avatarUrl: author.avatarUrl } : {}),
-      ...(author.url ? { url: author.url } : {}),
+      ...profile(author),
       ...(review.submittedAt ? { at: Date.parse(review.submittedAt) } : {}),
     })
   }
@@ -830,15 +868,17 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     // A team is listed by its display name; its org/slug goes in the hover card.
     const login = reviewer?.login ?? reviewer?.name ?? undefined
     if (!reviewer || !login || login === prAuthor) continue
+    const previous = reviewerMap.get(login)
     reviewerMap.set(login, {
       login,
       state: "pending",
+      ...(previous?.dismissed ? { dismissed: previous.dismissed } : {}),
       ...(team ? { team: true, slug: reviewer.combinedSlug } : reviewer.name ? { name: reviewer.name } : {}),
       ...(reviewer.avatarUrl ? { avatarUrl: reviewer.avatarUrl } : {}),
       ...(reviewer.url ? { url: reviewer.url } : {}),
     })
   }
-  const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, pending: 2 }
+  const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, dismissed: 2, pending: 3 }
   const reviewers: PrReviewer[] = [...reviewerMap.values()].sort(
     (a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login),
   )
@@ -898,6 +938,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       viewerReview: pr.viewerLatestReview?.state ?? "",
       description: typeof pr.body === "string" ? pr.body : "",
       headSha: typeof pr.headRefOid === "string" ? pr.headRefOid : "",
+      ...(typeof pr.baseRefOid === "string" && pr.baseRefOid ? { baseSha: pr.baseRefOid } : {}),
       fork: !!pr.isCrossRepository,
       merge: {
         canMerge: ["ADMIN", "MAINTAIN", "WRITE"].includes(repoNode.viewerPermission),
@@ -1287,12 +1328,67 @@ type BranchPrNode = {
   reviews?: {
     nodes?: { author?: { login?: string } | null; state?: string; submittedAt?: string | null; body?: string }[]
   }
+  headRepositoryOwner?: { login?: string } | null
 }
 
 // Enough to tell whether someone else commented since the PR panel last loaded; the panel counts exactly. Issue
 // comments can't be empty, so only reviews need their body to skip the ones the panel doesn't show.
 const BRANCH_PR_COMMENT_FIELDS =
   "comments(last: 5) { nodes { author { login } createdAt } } reviews(last: 5) { nodes { author { login } state submittedAt body } }"
+const BRANCH_PR_FIELDS = `id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } ${BRANCH_PR_COMMENT_FIELDS}`
+
+const sameOwner = (a: string | undefined, b: string | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+
+/**
+ * Where a local branch's PR lives on GitHub when its name alone can't find it: the PR ref it tracks, or the branch it
+ * tracks under another name or in a fork (`gh pr checkout` sets either up for a PR from a fork). Undefined for a
+ * branch without an upstream, tracking a local branch, or tracking origin's branch of the same name.
+ */
+type BranchUpstream = { pull: number } | { head: string; owner: string }
+const branchUpstream = async (
+  directory: string,
+  branch: string,
+  originOwner: string,
+): Promise<BranchUpstream | undefined> => {
+  const output = await run("git", ["-C", directory, "config", "--get-regexp", "^(branch|remote)\\."])
+  if (output.code !== 0) return undefined
+  const config = new Map<string, string>()
+  for (const line of output.stdout.split("\n")) {
+    const space = line.indexOf(" ")
+    if (space > 0) config.set(line.slice(0, space), line.slice(space + 1).trim())
+  }
+  const merge = config.get(`branch.${branch}.merge`)
+  if (!merge) return undefined
+  const pull = /^refs\/pull\/(\d+)\/head$/.exec(merge)
+  if (pull) return { pull: Number(pull[1]) }
+  if (!merge.startsWith("refs/heads/")) return undefined
+  const head = merge.slice("refs/heads/".length)
+  const remote = config.get(`branch.${branch}.remote`)
+  if (!remote) return undefined
+  const owner = githubRepo(config.get(`remote.${remote}.url`) ?? remote)?.split("/")[0]
+  if (!owner || (head === branch && sameOwner(owner, originOwner))) return undefined
+  return { head, owner }
+}
+
+// A tracked PR ref whose PR no longer resolves fails the whole query, though every other field still answered.
+const onlyMissingTrackedPrs = (stdout: string) => {
+  try {
+    const body = JSON.parse(stdout) as { data?: unknown; errors?: { type?: string; path?: unknown[] }[] }
+    return (
+      !!body.data &&
+      !!body.errors?.length &&
+      body.errors.every(
+        (error) =>
+          error.type === "NOT_FOUND" &&
+          error.path?.length === 2 &&
+          typeof error.path[1] === "string" &&
+          /^u\d+$/.test(error.path[1]),
+      )
+    )
+  } catch {
+    return false
+  }
+}
 
 const othersCommentedAt = (node: BranchPrNode, viewer: string) => {
   const others = (author?: { login?: string } | null) => !viewer || author?.login !== viewer
@@ -1335,7 +1431,12 @@ export async function branchPullRequests(
   const meta: {
     alias: string
     repo: string
-    branches: { alias: string; branch: string; directories: string[] }[]
+    branches: {
+      alias: string
+      branch: string
+      directories: string[]
+      upstream?: { alias: string; source: BranchUpstream }
+    }[]
   }[] = []
 
   for (let i = 0; i < repoEntries.length; i++) {
@@ -1343,15 +1444,25 @@ export async function branchPullRequests(
     const [owner, name] = repo.split("/")
     if (!owner || !name) continue
     const alias = `r${i}`
-    const branchEntries: { alias: string; branch: string; directories: string[] }[] = []
+    const branchEntries: (typeof meta)[number]["branches"] = []
     const fields: string[] = ["defaultBranchRef { name }"]
     let j = 0
     for (const [branch, directories] of branchMap) {
-      const bAlias = `b${j++}`
-      branchEntries.push({ alias: bAlias, branch, directories })
+      const index = j++
+      const bAlias = `b${index}`
       fields.push(
-        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } ${BRANCH_PR_COMMENT_FIELDS} } }`,
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { ${BRANCH_PR_FIELDS} } }`,
       )
+      const source = await branchUpstream(directories[0]!, branch, owner)
+      const upstream = source ? { alias: `u${index}`, source } : undefined
+      if (upstream) {
+        fields.push(
+          "pull" in upstream.source
+            ? `${upstream.alias}: pullRequest(number: ${upstream.source.pull}) { ${BRANCH_PR_FIELDS} }`
+            : `${upstream.alias}: pullRequests(headRefName: ${JSON.stringify(upstream.source.head)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 10) { nodes { ${BRANCH_PR_FIELDS} headRepositoryOwner { login } } }`,
+        )
+      }
+      branchEntries.push({ alias: bAlias, branch, directories, ...(upstream ? { upstream } : {}) })
     }
     blocks.push(
       `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields.join(" ")} }`,
@@ -1363,7 +1474,7 @@ export async function branchPullRequests(
   const query = `query { viewer { login } ${blocks.join(" ")} }`
   const output = await run("gh", ["api", "graphql", "-f", `query=${query}`])
   if (output.code === "ENOENT") return { status: "missing", prs: {} }
-  if (output.code !== 0) {
+  if (output.code !== 0 && !onlyMissingTrackedPrs(output.stdout)) {
     const message = `${output.stderr}\n${output.stdout}`.trim()
     const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
     return { status: loggedOut ? "logged-out" : "error", prs: {} }
@@ -1376,12 +1487,31 @@ export async function branchPullRequests(
     const repoData = data[entry.alias]
     if (!repoData) continue
     const defaultBranch = repoData.defaultBranchRef?.name as string | undefined
-    for (const item of entry.branches) {
-      if (defaultBranch && item.branch === defaultBranch) continue
-      const nodes = ((repoData[item.alias]?.nodes ?? []) as Partial<BranchPrNode>[]).filter(
+    const [repoOwner] = entry.repo.split("/")
+    const usable = (list: readonly (Partial<BranchPrNode> | null | undefined)[]) =>
+      list.filter(
         (node): node is BranchPrNode =>
           typeof node?.number === "number" && (node.state === "OPEN" || node.state === "MERGED"),
       )
+    for (const item of entry.branches) {
+      if (defaultBranch && item.branch === defaultBranch) continue
+      const named = usable((repoData[item.alias]?.nodes ?? []) as Partial<BranchPrNode>[])
+      const source = item.upstream?.source
+      const upstreamData = item.upstream ? repoData[item.upstream.alias] : undefined
+      const tracked = !source
+        ? []
+        : "pull" in source
+          ? usable([upstreamData as Partial<BranchPrNode> | null])
+          : // Origin's default branch is never a PR's head here, as for a branch checked out under that name.
+            sameOwner(source.owner, repoOwner) && source.head === defaultBranch
+            ? []
+            : usable((upstreamData?.nodes ?? []) as Partial<BranchPrNode>[]).filter((node) =>
+                sameOwner(node.headRepositoryOwner?.login, source.owner),
+              )
+      // A fork's branch or a PR ref only comes from checking out someone else's PR, so it's the better answer; a
+      // branch of origin pushed under another name only stands in when nothing has the local name.
+      const fork = !!source && ("pull" in source || !sameOwner(source.owner, repoOwner))
+      const nodes = fork ? (tracked.length > 0 ? tracked : named) : named.length > 0 ? named : tracked
       if (nodes.length === 0) continue
       nodes.sort((a, b) => {
         const rank = (node: BranchPrNode) => (node.state === "OPEN" ? 0 : 1)
