@@ -995,6 +995,8 @@ button.wcp-files-button:hover,
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1008,6 +1010,10 @@ button.wcp-files-button:hover,
 }
 
 .wcp-commit-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 48%, transparent));
 }
@@ -1021,7 +1027,9 @@ button.wcp-files-button:hover,
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
   height: 22px;
+  margin-left: auto;
   padding: 0 7px;
   border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   border-radius: 5px;
@@ -1029,6 +1037,7 @@ button.wcp-files-button:hover,
   color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 75%, transparent));
   font: inherit;
   font-size: 11.5px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 120ms ease,
