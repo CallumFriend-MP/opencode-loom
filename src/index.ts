@@ -303,30 +303,53 @@ const fetchRepo = (directory: string) =>
     )
   })
 
-// Folders grouped by the repository they belong to; worktrees of one repo share its common git dir.
+// Folders grouped by the repository they belong to; worktrees of one repo share its common git dir. Folders outside
+// any repository are remembered for a while, so periodic callers don't start git for them on every call.
+const NOT_A_REPO_TTL_MS = 5 * 60_000
+const notRepos = new Map<string, number>()
 const foldersByRepo = async (directories: string[]) => {
   const repos = new Map<string, string[]>()
+  const now = Date.now()
   for (const directory of directories.slice(0, MAX_DIRECTORIES)) {
-    if (!isAbsolute(directory)) continue
+    if (!isAbsolute(directory) || now - (notRepos.get(directory) ?? -Infinity) < NOT_A_REPO_TTL_MS) continue
     const repo = await commonDir(directory)
-    if (!repo) continue
+    if (!repo) {
+      notRepos.set(directory, now)
+      continue
+    }
+    notRepos.delete(directory)
     repos.set(repo, [...(repos.get(repo) ?? []), directory])
   }
   return repos
 }
 
-// Each repository's health is read at most once per period, or sooner once a git run printed a performance warning.
+// Each repository's health is read at most once per period, or sooner once a git run printed a new performance
+// warning. Warnings count for a day, so every check in that time, from any window, still reports them. A check whose
+// reads failed reports nothing and is retried after a short wait, rather than passing for a healthy repo.
 // The thresholds follow `git gc --auto`: loose objects above gc.auto, or pack files above gc.autoPackLimit.
 const HEALTH_PERIOD_MS = 60 * 60_000
+const HEALTH_RETRY_MS = 5 * 60_000
+const HEALTH_WARNING_TTL_MS = 24 * 60 * 60_000
 const DEFAULT_GC_AUTO = 6700
 const DEFAULT_GC_AUTO_PACK_LIMIT = 50
 const MAX_HEALTH_WARNINGS = 10
 const MAX_GC_LOG_CHARS = 2_000
+// Git's "Auto packing the repository" notice is left out: it means git is already doing the housekeeping.
 const PERFORMANCE_WARNING =
-  /auto packing the repository|too many unreachable loose objects|last gc run reported|inexact rename detection was skipped|(diff|merge)\.renameLimit|seconds to enumerate untracked files|seconds to compute the branch ahead\/behind/i
+  /too many unreachable loose objects|last gc run reported|inexact rename detection was skipped|(diff|merge)\.renameLimit|seconds to enumerate untracked files|seconds to compute the branch ahead\/behind/i
 const lastHealth = new Map<string, number>()
+const healthRetryAt = new Map<string, number>()
 const checkingHealth = new Set<string>()
-const healthWarnings = new Map<string, string[]>()
+const healthWarnings = new Map<string, { lines: { text: string; at: number }[]; pending: boolean }>()
+
+const currentWarnings = (repo: string) => {
+  const entry = healthWarnings.get(repo)
+  if (!entry) return []
+  const since = Date.now() - HEALTH_WARNING_TTL_MS
+  entry.lines = entry.lines.filter((line) => line.at >= since)
+  if (entry.lines.length === 0 && !entry.pending) healthWarnings.delete(repo)
+  return entry.lines.map((line) => line.text)
+}
 
 const noteWarnings = async (directory: string, output: string) => {
   const lines = output
@@ -336,9 +359,18 @@ const noteWarnings = async (directory: string, output: string) => {
   if (lines.length === 0) return
   const repo = await commonDir(directory)
   if (!repo) return
-  const kept = healthWarnings.get(repo) ?? []
-  for (const line of lines) if (!kept.includes(line)) kept.push(line)
-  healthWarnings.set(repo, kept.slice(-MAX_HEALTH_WARNINGS))
+  const entry = healthWarnings.get(repo) ?? { lines: [], pending: false }
+  const now = Date.now()
+  for (const text of lines) {
+    const known = entry.lines.find((line) => line.text === text)
+    if (known) known.at = now
+    else {
+      entry.lines.push({ text, at: now })
+      entry.pending = true
+    }
+  }
+  entry.lines = entry.lines.slice(-MAX_HEALTH_WARNINGS)
+  healthWarnings.set(repo, entry)
 }
 
 const lineCount = (text: string | undefined) => text?.split("\n").filter(Boolean).length ?? 0
@@ -351,7 +383,7 @@ const readRepoHealth = async (
   repo: string,
   directory: string,
   limits: { branches: number; stashes: number },
-): Promise<RepoHealth> => {
+): Promise<RepoHealth | undefined> => {
   const [branches, stashes, objects, gcAuto, packLimit, worktrees, gcLog, scheduled] = await Promise.all([
     capture(directory, ["for-each-ref", "--format=x", "refs/heads"]),
     capture(directory, ["stash", "list", "--format=%gd"]),
@@ -365,10 +397,12 @@ const readRepoHealth = async (
     ),
     capture(directory, ["config", "--global", "--get-all", "maintenance.repo"]),
   ])
-  const warnings = healthWarnings.get(repo) ?? []
-  healthWarnings.delete(repo)
+  if (branches === undefined || stashes === undefined || objects === undefined) return undefined
+  const warnings = currentWarnings(repo)
+  const pending = healthWarnings.get(repo)
+  if (pending) pending.pending = false
   const counts = Object.fromEntries(
-    (objects ?? "").split("\n").flatMap((line) => {
+    objects.split("\n").flatMap((line) => {
       const [key, value] = line.split(": ")
       return key && value ? [[key, Number(value)]] : []
     }),
@@ -396,7 +430,7 @@ const readRepoHealth = async (
     `Stashes: ${stashCount} (Loom suggests cleanup above ${limits.stashes})`,
     `Worktrees git can prune: ${prunable}`,
     `Scheduled maintenance (git maintenance start): ${registered ? "registered" : "not registered"}`,
-    objects ? `\n$ git count-objects -v\n${objects.trim()}` : "",
+    `\n$ git count-objects -v\n${objects.trim()}`,
     gcLog ? `\n.git/gc.log, left by a failed background gc:\n${gcLog.slice(0, MAX_GC_LOG_CHARS)}` : "",
     warnings.length > 0 ? `\nPerformance warnings git printed during Loom's git runs:\n${warnings.join("\n")}` : "",
   ]
@@ -1037,11 +1071,12 @@ export default Plugin.define({
         }
         const repos = await foldersByRepo(directories)
         const now = Date.now()
-        const due = [...repos].filter(
-          ([repo]) =>
-            !checkingHealth.has(repo) &&
-            (fresh || healthWarnings.has(repo) || now - (lastHealth.get(repo) ?? 0) >= HEALTH_PERIOD_MS),
-        )
+        const due = [...repos].filter(([repo]) => {
+          if (checkingHealth.has(repo)) return false
+          if (fresh) return true
+          if ((healthRetryAt.get(repo) ?? 0) > now) return false
+          return !!healthWarnings.get(repo)?.pending || now - (lastHealth.get(repo) ?? 0) >= HEALTH_PERIOD_MS
+        })
         const checked = await Promise.all(
           due.map(async ([repo, folders]) => {
             checkingHealth.add(repo)
@@ -1049,13 +1084,19 @@ export default Plugin.define({
             try {
               const home = basename(repo) === ".git" ? dirname(repo) : undefined
               const directory = folders.find((folder) => folder === home) ?? folders[0]!
-              return await readRepoHealth(repo, directory, { branches, stashes })
+              const health = await readRepoHealth(repo, directory, { branches, stashes })
+              if (health) healthRetryAt.delete(repo)
+              else {
+                lastHealth.delete(repo)
+                healthRetryAt.set(repo, Date.now() + HEALTH_RETRY_MS)
+              }
+              return health
             } finally {
               checkingHealth.delete(repo)
             }
           }),
         )
-        return { repos: checked }
+        return { repos: checked.filter((health): health is RepoHealth => !!health) }
       },
 
       gitSwitch: async (input) => {
