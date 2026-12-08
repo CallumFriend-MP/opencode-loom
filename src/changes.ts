@@ -972,6 +972,30 @@ export async function applyPatch(
   return output.code === 0 ? { ok: true, output: "" } : fail(output, "git apply failed")
 }
 
+/**
+ * The `git` arguments that push the current branch. A branch tracking a differently named branch (as `gh pr checkout
+ * --branch` sets up for a PR from a fork) pushes to that branch: git's default `simple` mode refuses the name mismatch.
+ * An explicit push.default other than `simple`, or a separate push remote, keeps git's own choice.
+ */
+export async function pushArgs(directory: string): Promise<string[]> {
+  const plain = ["push"]
+  const branch = (await git(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim()
+  if (!branch) return plain
+  const read = async (key: string) => (await git(directory, ["config", "--get", key])).stdout.trim() || undefined
+  const [remote, merge, pushRemote, pushDefaultRemote, pushDefault] = await Promise.all([
+    read(`branch.${branch}.remote`),
+    read(`branch.${branch}.merge`),
+    read(`branch.${branch}.pushRemote`),
+    read("remote.pushDefault"),
+    read("push.default"),
+  ])
+  if (!remote || remote === "." || !merge?.startsWith("refs/heads/")) return plain
+  if (merge === `refs/heads/${branch}`) return plain
+  if ((pushRemote ?? pushDefaultRemote ?? remote) !== remote) return plain
+  if (pushDefault && pushDefault !== "simple") return plain
+  return ["-c", "push.default=upstream", "push"]
+}
+
 export async function commitChanges(directory: string, message: string, push = false): Promise<CommitResult> {
   const trimmed = message.trim()
   if (!trimmed) return { ok: false, committed: false, pushed: false, output: "Commit message is required" }
@@ -981,7 +1005,7 @@ export async function commitChanges(directory: string, message: string, push = f
     return { ok: false, committed: false, pushed: false, output: info.output }
   }
   if (!push) return { ok: true, committed: true, pushed: false, output: "" }
-  const pushed = await git(directory, ["push"])
+  const pushed = await git(directory, await pushArgs(directory))
   if (pushed.code !== 0) {
     const info = fail(pushed, "git push failed")
     return { ok: false, committed: true, pushed: false, output: info.output }

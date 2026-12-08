@@ -1324,6 +1324,7 @@ type BranchPrNode = {
   mergeStateStatus?: string | null
   commits?: { nodes?: { commit?: { statusCheckRollup?: { state?: string } | null } }[] }
   reviewThreads?: { nodes?: { isResolved?: boolean }[] }
+  latestOpinionatedReviews?: { nodes?: { state?: string }[] }
   comments?: { nodes?: { author?: { login?: string } | null; createdAt?: string }[] }
   reviews?: {
     nodes?: { author?: { login?: string } | null; state?: string; submittedAt?: string | null; body?: string }[]
@@ -1335,7 +1336,7 @@ type BranchPrNode = {
 // comments can't be empty, so only reviews need their body to skip the ones the panel doesn't show.
 const BRANCH_PR_COMMENT_FIELDS =
   "comments(last: 5) { nodes { author { login } createdAt } } reviews(last: 5) { nodes { author { login } state submittedAt body } }"
-const BRANCH_PR_FIELDS = `id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } ${BRANCH_PR_COMMENT_FIELDS}`
+const BRANCH_PR_FIELDS = `id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } latestOpinionatedReviews(first: 50) { nodes { state } } ${BRANCH_PR_COMMENT_FIELDS}`
 
 const sameOwner = (a: string | undefined, b: string | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
 
@@ -1538,6 +1539,11 @@ export async function branchPullRequests(
         ...(best.reviewThreads?.nodes
           ? { unresolved: best.reviewThreads.nodes.filter((thread) => thread.isResolved === false).length }
           : {}),
+        ...(best.latestOpinionatedReviews?.nodes
+          ? {
+              approvals: best.latestOpinionatedReviews.nodes.filter((review) => review.state === "APPROVED").length,
+            }
+          : {}),
         ...(commented ? { othersCommentedAt: commented } : {}),
       }
       for (const directory of item.directories) prs[directory] = pr
@@ -1594,8 +1600,9 @@ const ghFailure = (output: Output): ReviewPrSearch => {
 }
 
 /**
- * Pull requests in the GitHub repo behind `directory` for Review PR. An empty query lists recently updated open PRs;
- * a number (`123`, `#123`) or a PR URL looks that PR up directly, in any state; other text searches open PRs.
+ * Pull requests in the GitHub repo behind `directory` for Review PR. An empty query lists recently updated open PRs
+ * that aren't drafts; a number (`123`, `#123`) or a PR URL looks that PR up directly, in any state; other text searches
+ * the same PRs.
  */
 export async function searchReviewPullRequests(directory: string, query: string): Promise<ReviewPrSearch> {
   const repo = await repoOf(directory)
@@ -1629,7 +1636,9 @@ export async function searchReviewPullRequests(directory: string, query: string)
     ).data?.repository?.pullRequest
     return { status: "ok", repo, items: node ? [toReviewItem(node)] : [] }
   }
-  const search = ["is:pr", "is:open", `repo:${repo}`, "sort:updated-desc", text].filter(Boolean).join(" ")
+  // Drafts aren't ready for review, so they're left out unless the text asks for them with its own `draft:`.
+  const drafts = /(^|\s)-?draft:/i.test(text) ? undefined : "draft:false"
+  const search = ["is:pr", "is:open", drafts, `repo:${repo}`, "sort:updated-desc", text].filter(Boolean).join(" ")
   const output = await run("gh", [
     "api",
     "graphql",

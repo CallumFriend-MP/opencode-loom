@@ -43,8 +43,11 @@ window.mountPrReview = function ({
         <div class="wpr-meta-stack"><div class="wpr-meta-row"><button class="wpr-branch-inline" data-copy-branch title="Copy branch name">${fixture.branch} → ${fixture.base}</button>
           <button class="wpr-meta-stats" data-view-changes aria-label="Open the PR's commits in Changes" data-tip="Open the PR's commits in Changes"><span class="wpr-added"></span> <span class="wpr-deleted"></span></button></div>
           <div class="wpr-meta-row wpr-meta-who-row"><span class="wpr-meta-who"><button type="button" class="wpr-meta-author wpr-rev-link" data-reviewer="${esc(fixture.author)}" data-author-link><span>@${fixture.author}</span></button><span class="wpr-meta-sep">·</span>2m<span class="wpr-meta-sep" data-status-sep>·</span><span class="wpr-inline-status" data-review-status></span>
-             ${fixture.author !== fixture.viewer ? '<button class="wpr-approve" data-approve>✓ Approve</button><button class="wpr-request-changes" data-request-changes>Request changes</button>' : ""}
-            ${fixture.mergeState ? '<span class="wpr-merge-wrap"><button type="button" data-merge class="wpr-merge">Merge</button></span>' : ""}
+            ${
+              fixture.author !== fixture.viewer || fixture.mergeState
+                ? `<span class="wpr-review-actions">${fixture.author !== fixture.viewer ? '<button class="wpr-approve" data-approve>✓ Approve</button><button class="wpr-request-changes" data-request-changes>Request changes</button>' : ""}${fixture.mergeState ? '<span class="wpr-merge-wrap"><button type="button" data-merge class="wpr-merge">Merge</button></span>' : ""}</span>`
+                : ""
+            }
             </span><span class="wpr-revs-inline"></span></div></div>
       </header>
       <div class="wpr-blockers" data-ci-blocker hidden><div class="wpr-blocker-row"><span class="wpr-dot" data-state="changes"></span><button class="wpr-blocker-link" data-go-checks></button>${action("Fix CI", "data-pr-ci", "edit")}</div></div>
@@ -81,6 +84,10 @@ window.mountPrReview = function ({
       <span class="review-feedback" role="status"></span>
     </div><div data-view="changes" class="review-changes" hidden></div>`
   if (primary) $('[data-view="pr"]').id = "pr-panel"
+  // Mirrors the plugin: at or below 560px the review and merge buttons get their own line.
+  new ResizeObserver(([entry]) => {
+    $(".wpr-meta-who-row").toggleAttribute("data-stacked-actions", entry.contentRect.width <= 560)
+  }).observe($('[data-view="pr"]'))
   const pushButton = $("[data-author-push]")
   if (pushButton) session.replay.before(pushButton)
   const scene = stage.closest(".stage").dataset.reviewWorkspace

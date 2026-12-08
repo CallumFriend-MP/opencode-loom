@@ -2071,7 +2071,8 @@
   white-space: nowrap;
 }
 
-.wts-pr-draft {
+.wts-pr-draft,
+.wts-pr-fork {
   padding: 0 5px;
   border-radius: 4px;
   background: color-mix(in srgb, currentColor 14%, transparent);
@@ -2275,7 +2276,6 @@
   align-items: center;
   gap: 4px;
   height: 20px;
-  margin-left: 8px;
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--syntax-diff-add, #3fb950) 45%, transparent);
   border-radius: 10px;
@@ -2302,7 +2302,6 @@
   flex-shrink: 0;
   align-items: center;
   height: 20px;
-  margin-left: 6px;
   padding: 0 8px;
   border: 1px solid var(--v2-border-border-base, color-mix(in srgb, currentColor 16%, transparent));
   border-radius: 10px;
@@ -2331,7 +2330,6 @@
 .wpr-merge-wrap {
   display: inline-flex;
   flex-shrink: 0;
-  margin-left: 6px;
 }
 
 .wpr-merge {
@@ -2880,9 +2878,10 @@
   color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
 }
 
+/* Lines of this row are spaced wider than lines inside the reviewer list, so a wrapped list reads as one block. */
 .wpr-meta-who-row {
   flex-wrap: wrap;
-  row-gap: 3px;
+  row-gap: 7px;
 }
 
 /* Pushes reviewers to the right while they share the line, and stays behind on that line when they wrap, so a
@@ -2894,12 +2893,28 @@
   margin-left: -8px;
 }
 
+/* Flattened so no single item is wider than the row; one would push the spacer onto the reviewers' line. */
 .wpr-meta-who {
+  display: contents;
+}
+
+.wpr-meta-who-row .wpr-meta-sep {
+  margin: 0 -3px;
+}
+
+/* The review and merge buttons wrap as one group, so they never split across lines. */
+.wpr-review-actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 5px;
-  min-width: 0;
+  gap: 4px 6px;
+  margin-left: 3px;
+}
+
+.wpr-meta-who-row[data-stacked-actions] .wpr-review-actions {
+  order: 3;
+  flex-basis: 100%;
+  margin-left: 0;
 }
 
 .wpr-meta-author {
@@ -4204,127 +4219,37 @@
   white-space: nowrap;
 }
 
-/* Review PR picker */
-.wrv {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-
-.wrv-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  height: 320px;
-  overflow-y: auto;
-  margin: 0 -4px;
-  padding: 0 4px;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable;
-}
-
-.wrv-empty {
-  padding: 24px 8px;
-  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
-  font-size: 12.5px;
-  text-align: center;
-}
-
-.wrv-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.wrv-row[data-active] {
-  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
-}
-
-.wrv-line,
-.wrv-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wrv-number {
-  flex-shrink: 0;
-  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
-  font-variant-numeric: tabular-nums;
-}
-
-.wrv-title {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wrv-sub {
-  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 60%, transparent));
-  font-size: 11.5px;
-}
-
-.wrv-branch {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--font-family-mono, ui-monospace, monospace);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wrv-meta {
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.wrv-badge {
+/* Review PR's PR step and the PRs tab's pasted link: a merged or closed PR's state. */
+.wts-pr-state {
   flex-shrink: 0;
   padding: 0 5px;
   border-radius: 4px;
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 70%, transparent));
-  font-size: 10.5px;
-  line-height: 16px;
 }
 
-.wrv-badge[data-state="merged"] {
+.wts-pr-state[data-state="merged"] {
   background: color-mix(in srgb, #8957e5 18%, transparent);
   color: #a371f7;
 }
 
-.wrv-badge[data-state="closed"] {
+.wts-pr-state[data-state="closed"] {
   background: color-mix(in srgb, #f85149 15%, transparent);
   color: #f85149;
 }
 
 /* Merged and closed PRs stay listed so a pasted link explains itself, but can't be picked. */
-.wrv-row[data-closed],
 .wts-pr-row[data-closed] {
   cursor: default;
 }
 
-.wrv-row[data-closed] .wrv-title,
-.wrv-row[data-closed] .wrv-number,
 .wts-pr-row[data-closed] .wts-label {
   opacity: 0.6;
 }
 
-.wrv-closed-note {
-  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 70%, transparent));
+.wts-review-repo {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wts-pr-link-spinner {
@@ -4337,11 +4262,6 @@
   margin-left: 6px;
   font-weight: 400;
   opacity: 0.75;
-}
-
-.wrv-hint {
-  color: var(--v2-text-text-faint, color-mix(in srgb, currentColor 45%, transparent));
-  font-size: 11px;
 }
 
 /* Agent prompts in settings: a badge for customized prompts and the editor dialog. */

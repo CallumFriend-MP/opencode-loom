@@ -4292,10 +4292,10 @@
                       <b id="l-strip-style">Activity strip</b
                       ><span
                         >A line under the left sidebar's search with sessions waiting for you, running and unread, and
-                        the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it,
-                        and larger groups list just those sessions when clicked. When the line runs out of room,
-                        running, unread and PR groups shrink to one icon and a number. Counts always shows one icon and
-                        a number per state. Off hides the strip.</span
+                        the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it.
+                        Larger groups show one icon and a number, and list just those sessions when clicked. When the
+                        line runs out of room, running, unread and PR groups also shrink to one icon and a number.
+                        Counts always shows one icon and a number per state. Off hides the strip.</span
                       >
                     </div>
                     <select class="asel" data-set="stripStyle" aria-labelledby="l-strip-style">
@@ -4566,8 +4566,7 @@
               <h3><span class="rflow-n">2</span>Paste it into PRs</h3>
               <p>
                 Press <kbd>Shift+Tab</kbd> in the message box to open Sessions, then <kbd>Tab</kbd> over to PRs and
-                paste. On macOS, a Quick Action does both steps: install it from Settings › Loom, then right-click a PR
-                link in any app and choose Services › Review PR in Loom.
+                paste.
                 <button type="button" class="rflow-link" data-try-pr-link>Try the sample link →</button>
               </p>
             </li>
@@ -4953,8 +4952,7 @@
             <svg class="ic" style="color: var(--g11)" aria-hidden="true"><use href="#i-check" /></svg
             ><span
               >OpenCode picks it up without a restart and keeps it up to date. Press <kbd>Shift+Tab</kbd> in the message
-              box to open Sessions. On macOS, install the Quick Action from Settings › Loom to start reviews from a PR
-              link in any app.</span
+              box to open Sessions.</span
             >
           </div>
 
@@ -5502,13 +5500,13 @@
               : []
           if (f.pr !== "open") return base
           const facts = []
-          if (f.review === "APPROVED") facts.push(["good", "Approved"])
+          if (f.review === "APPROVED") facts.push(["good", f.approvals > 1 ? `Approved by ${f.approvals}` : "Approved"])
           if (f.review === "CHANGES_REQUESTED") facts.push(["bad", "Changes requested"])
           if (f.review === "REVIEW_REQUIRED") facts.push(["neutral", "Review required"])
           if (f.checks === "SUCCESS") facts.push(["good", "Checks passed"])
           if (f.checks === "FAILURE") facts.push(["bad", "Checks failed"])
           if (f.checks === "PENDING") facts.push(["wait", "Checks running"])
-          if (f.merge === "CLEAN") facts.push(["good", "Ready to merge"])
+          if (f.merge === "CLEAN" || f.merge === "HAS_HOOKS") facts.push(["good", "Ready to merge"])
           if (f.merge === "DIRTY") facts.push(["bad", "Conflicts"])
           if (f.merge === "BEHIND") facts.push(["neutral", "Behind base, blocks merging"])
           facts.push(...base)
@@ -5532,7 +5530,7 @@
           // Reviews count as done when approved, or when the repo requires none (no review decision).
           const reviewed = f.review !== "REVIEW_REQUIRED"
           if (f.merge === "BEHIND" || (f.merge === "BLOCKED" && reviewed)) return "waiting"
-          if (f.merge === "CLEAN" && reviewed) return "ready"
+          if ((f.merge === "CLEAN" || f.merge === "HAS_HOOKS") && reviewed) return "ready"
           return ""
         }
         const PR_DOT_ORDER = ["attention", "unresolved", "running", "waiting", "ready"]
@@ -5628,7 +5626,7 @@
           const prs = m.folders.filter((f) => !f.hidden && (f.pr === "open" || f.pr === "draft"))
           const counts = { ...Object.fromEntries(states.map((st) => [st, slots[st].length])), pr: prs.length }
           const markWidth = { waiting: 15, running: 13, unread: 10, pr: 16 }
-          const folded = new Set()
+          const folded = new Set(states.filter((st) => counts[st] > 3))
           const needed = () =>
             Object.entries(counts).reduce(
               (sum, [st, n]) =>
@@ -5650,16 +5648,14 @@
             .map((st) => {
               const list = slots[st]
               if (!list.length) return ""
-              if (list.length <= 3 && !folded.has(st))
+              if (!folded.has(st))
                 return list
                   .map(
                     (x) =>
                       `<button type="button" class="sgroup wts-strip-group" data-strip="${st}" ${x.target} aria-label="${esc(x.s.title)} · ${label[st]}" data-tip="${esc(x.s.title)} · ${esc(x.folder)} · ${label[st]}">${mark[st]}</button>`,
                   )
                   .join("")
-              const marks = folded.has(st)
-                ? `${mark[st]}<span class="scount">${list.length}</span>`
-                : list.map(() => mark[st]).join("")
+              const marks = `${mark[st]}<span class="scount">${list.length}</span>`
               const target = list.length === 1 ? ` ${list[0].target}` : ""
               return `<button type="button" class="sgroup wts-strip-group" data-strip="${st}"${target} aria-label="${list.length} ${label[st]}" aria-pressed="${only === st}" data-tip="${list.length} ${label[st]}: ${esc(list.map((x) => x.s.title).join(", "))}">${marks}</button>`
             })
@@ -5918,7 +5914,7 @@
             const repo = f.name.startsWith("checkout-api") ? "checkout-api" : f.name
             const local = BASE.folders.filter((item) => item.name === repo || item.name.startsWith(repo + "-"))
             if (kind === "review") {
-              const examples = [...PRS, ...REQ].filter((p) => p.repo.split("/").pop() === repo)
+              const examples = [...PRS, ...REQ].filter((p) => p.repo.split("/").pop() === repo && !p.draft)
               return desktopPreview.picker(trigger, {
                 title: `Review PR in ${f.name}`,
                 repo: `acme/${repo}`,
@@ -5931,7 +5927,7 @@
                     local.find((item) => item.prn === p.n)?.branch ||
                     Object.values(reviewFixtures).find((pr) => pr.number === p.n)?.branch ||
                     "main",
-                  status: p.draft ? "Draft" : p.n === 1124 ? "Merged" : "",
+                  status: p.n === 1124 ? "Merged" : "",
                   disabled: p.n === 1124,
                   search: `#${p.n} https://github.com/acme/${repo}/pull/${p.n}`,
                 })),
@@ -6018,6 +6014,27 @@
                     `<div data-slot="dialog-footer">${button}</div>`,
                   )
                   $("[data-fix-push]", dialog).onclick = fixPush
+                  return
+                }
+                if (kind === "pull" && f.changed && dialog.open) {
+                  const blocked = "Your local changes to the following files would be overwritten by merge:"
+                  const status = $(".wts-git-run-status", dialog)
+                  status.innerHTML = `${ic("circle-x")}<span>${blocked}</span>`
+                  status.classList.add("wts-git-failed")
+                  $(".wts-git-log", dialog).textContent =
+                    `error: ${blocked}\n\tsrc/refunds.ts\nPlease commit your changes or stash them before you merge.\nAborting`
+                  $("details", dialog).open = true
+                  const button = desktopPreview.button("Stash, pull and reapply", "contrast", "data-stash-pull")
+                  $('[data-slot="dialog-content"]', dialog).insertAdjacentHTML(
+                    "beforeend",
+                    `<div data-slot="dialog-footer">${button}</div>`,
+                  )
+                  $("[data-stash-pull]", dialog).onclick = () => {
+                    dialog.close()
+                    f.down = 0
+                    rerender()
+                    toast(`Pulled · local changes reapplied, stash backup kept · ${esc(f.name)}`)
+                  }
                   return
                 }
                 if (dialog.open) dialog.close()
@@ -9643,6 +9660,7 @@
           }),
           behind: prCase("receipt-pdf", "feat/receipt-pdf", 477, "feat(receipts): attach a PDF copy", {
             review: "APPROVED",
+            approvals: 2,
             checks: "SUCCESS",
             merge: "BEHIND",
           }),

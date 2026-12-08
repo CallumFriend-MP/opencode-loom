@@ -38,7 +38,6 @@ import { type AliasChoice, createAliases } from "./aliases"
 import { createChangesPanel } from "./changes-panel"
 import { canFixPush, plainGitOutput } from "./git-recovery"
 import { createPolishField } from "./polish"
-import { pickReviewPr } from "./review-pr"
 import { isMacPlatform } from "./key-hint"
 import { DEFAULT_COMMIT_INSTRUCTIONS, EDITABLE_PROMPTS, fillPrompt, type PromptKey, type PromptVars } from "./prompts"
 import { createPrPanel, type PrPreview } from "./pr-panel"
@@ -470,6 +469,7 @@ const PR_SEEN_KEPT = 100
 const CONVO_READ_KEPT = 300
 const REVIEW_FOLDERS_KEPT = 50
 const REVIEW_BASES_KEPT = 100
+const REVIEW_SEARCH_DEBOUNCE_MS = 250
 const PRS_STALE_MS = 60_000
 const PRS_REFRESH_MS = 180_000
 // The folders' branch PRs: one batched GraphQL call costing a single rate-limit point, so it can refresh often.
@@ -615,6 +615,7 @@ export default Plugin.define({
             checks: Schema.optional(Schema.String),
             mergeState: Schema.optional(Schema.String),
             unresolved: Schema.optional(Schema.Number),
+            approvals: Schema.optional(Schema.Number),
             othersCommentedAt: Schema.optional(Schema.Number),
           }),
         ),
@@ -935,6 +936,7 @@ export default Plugin.define({
       "hints.close": "close",
       "hints.back": "back",
       "hints.review": "review here",
+      "hints.choosePr": "choose PR",
       "hints.jump": "jump to tab",
       "hints.menu": "actions",
       "hints.prFilter": "Switch PR list",
@@ -990,6 +992,7 @@ export default Plugin.define({
       "prs.noMatch": "No matching pull requests",
       "prs.draft": "Draft",
       "prs.approved": "Approved",
+      "prs.approvedCount": "Approved by {{count}}",
       "prs.changes": "Changes requested",
       "prs.reviewRequired": "Review required",
       "prs.checksPassed": "Checks passed",
@@ -1429,7 +1432,7 @@ export default Plugin.define({
         "Shows commits to pull (↓), commits to push (↑), changed files (✱) and a dot when the branch is behind its base. Click the dot to merge the base.",
       "settings.stripStyle": "Activity strip",
       "settings.stripStyleDescription":
-        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it, and larger groups list just those sessions when clicked. When the line runs out of room, running, unread and PR groups shrink to one icon and a number. Counts always shows one icon and a number per state. Off hides the strip.",
+        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it. Larger groups show one icon and a number, and list just those sessions when clicked. When the line runs out of room, running, unread and PR groups also shrink to one icon and a number. Counts always shows one icon and a number per state. Off hides the strip.",
       "settings.stripStyle.marks": "Marks",
       "settings.stripStyle.counts": "Counts",
       "settings.stripStyle.off": "Off",
@@ -1641,6 +1644,12 @@ export default Plugin.define({
       "git.pulled": "Pulled",
       "git.pulledFiles.one": "Updated: 1 file changed",
       "git.pulledFiles.other": "Updated: {{count}} files changed",
+      "git.pulledWithBackup": "Pulled · local changes reapplied, stash backup kept",
+      "git.stashPull": "Stash, pull and reapply",
+      "git.fixPullStashedPrompt":
+        "Pulling {{branch}} into this folder stopped partway; git's output is attached. Before pulling, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. That stash has not been applied yet.\n1. Work out from the output what stopped the pull.\n2. If a merge or rebase is in progress, finish it, resolving each conflict so both sides' changes keep working. Stop and ask when you can't tell what the right result is, and don't abort without asking.\n3. If the pull never got to update the branch, pull again.\n4. Restore the local changes exactly once with `git stash apply --index {{stash}}`. Resolve the conflicts it reports so the pulled code and the local changes both survive, and leave staged what the stash had staged.\n5. Keep stash {{stash}}; don't drop or pop it.\n6. Don't push, force-push, reset or discard changes.\n7. Tell me what you did and where the branch ended up.",
+      "git.fixPullReapplyPrompt":
+        "{{branch}} is pulled, but restoring the local changes afterwards failed; git's output is attached. Before pulling, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. After the pull it ran `git stash apply --index {{stash}}` once, and that run stopped partway: the worktree may hold some of the changes, conflict markers, or none of them.\n1. Don't run `git stash apply` or `git stash pop` again; changes already restored would be applied twice.\n2. Compare the worktree with the stash: `git stash show -p --include-untracked {{stash}}` lists every stashed change, and `git diff {{stash}}^1 {{stash}}^2` shows which of them were staged.\n3. Resolve conflict markers and restore the missing changes by hand, so the pulled code and the local changes both survive. Stop and ask when you can't tell what the right result is.\n4. Stage exactly what the stash had staged.\n5. Keep stash {{stash}}; don't drop it.\n6. Don't pull again, push, reset, rebase or discard changes, and keep the pulled commits.\n7. Tell me what you did and list any changes you couldn't restore.",
       "git.pushed": "Pushed",
       "git.pushedTo": "Pushed to {{ref}}",
       "git.switchedTo": "Switched to {{branch}}",
@@ -1688,11 +1697,10 @@ export default Plugin.define({
       "review.menu": "Review PR",
       "review.title": "Review PR in {{folder}}",
       "review.search": "Search pull requests or paste a PR URL",
-      "review.hint": "↑ ↓ to move · ↵ to check out · a number or PR URL looks that PR up",
-      "review.none": "No open pull requests in this repo",
+      "review.back": "Back",
+      "review.none": "No open pull requests ready for review in this repo",
       "review.noRepo": "This folder's origin isn't on github.com.",
       "review.mismatch": "That pull request is in {{other}}, but this folder is {{repo}}.",
-      "review.draft": "Draft",
       "review.merged": "Merged",
       "review.closed": "Closed",
       "review.mergedHint": "Already merged · nothing left to review",
@@ -1964,6 +1972,8 @@ export default Plugin.define({
       "prompts.name.fixConflicts": "Fix conflicts",
       "prompts.name.mergeBase": "Merge base",
       "prompts.name.fixPull": "Fix a failed pull",
+      "prompts.name.fixPullStashed": "Fix a failed pull with stashed changes",
+      "prompts.name.fixPullReapply": "Restore changes after a pull",
       "prompts.name.fixMerge": "Fix a failed base merge",
       "prompts.name.fixMergeStashed": "Fix a failed base merge with stashed changes",
       "prompts.name.fixReapply": "Restore changes after a base merge",
@@ -1988,6 +1998,9 @@ export default Plugin.define({
       "prompts.where.fixConflicts": "Pull request › Fix conflicts.",
       "prompts.where.mergeBase": "Pull request › Ask agent (behind base).",
       "prompts.where.fixPull": "Pull › Fix in new session, after a pull fails.",
+      "prompts.where.fixPullStashed": "Pull › Fix in new session, after Stash, pull and reapply stops partway.",
+      "prompts.where.fixPullReapply":
+        "Pull › Fix in new session, after Stash, pull and reapply pulls but can't reapply the stash.",
       "prompts.where.fixMerge":
         "Merge base branch › Fix in new session, after a merge without local changes stops before its commit.",
       "prompts.where.fixMergeStashed":
@@ -2763,7 +2776,7 @@ export default Plugin.define({
       if (pr.checks === "PENDING" || pr.checks === "EXPECTED") return "running"
       const reviewed = pr.review !== "REVIEW_REQUIRED"
       if (pr.mergeState === "BEHIND" || (pr.mergeState === "BLOCKED" && reviewed)) return "waiting"
-      if (pr.mergeState === "CLEAN" && reviewed) return "ready"
+      if ((pr.mergeState === "CLEAN" || pr.mergeState === "HAS_HOOKS") && reviewed) return "ready"
       return undefined
     }
     type PrFact = { label: string; tone: "good" | "bad" | "wait" | "neutral" | "new" }
@@ -2785,7 +2798,13 @@ export default Plugin.define({
         : []
       if (pr.state !== "open") return [...baseFact, ...unreadFact]
       const facts: PrFact[] = []
-      if (pr.review === "APPROVED") facts.push({ label: ctx.t("prs.approved"), tone: "good" })
+      if (pr.review === "APPROVED") {
+        const approvals = pr.approvals ?? 0
+        facts.push({
+          label: approvals > 1 ? ctx.t("prs.approvedCount", { count: approvals }) : ctx.t("prs.approved"),
+          tone: "good",
+        })
+      }
       if (pr.review === "CHANGES_REQUESTED") facts.push({ label: ctx.t("prs.changes"), tone: "bad" })
       if (pr.review === "REVIEW_REQUIRED") facts.push({ label: ctx.t("prs.reviewRequired"), tone: "neutral" })
       if (pr.checks === "SUCCESS") facts.push({ label: ctx.t("prs.checksPassed"), tone: "good" })
@@ -2793,7 +2812,8 @@ export default Plugin.define({
         facts.push({ label: ctx.t("prs.checksFailed"), tone: "bad" })
       if (pr.checks === "PENDING" || pr.checks === "EXPECTED")
         facts.push({ label: ctx.t("prs.checksRunning"), tone: "wait" })
-      if (pr.mergeState === "CLEAN") facts.push({ label: ctx.t("pr.readyToMerge"), tone: "good" })
+      if (pr.mergeState === "CLEAN" || pr.mergeState === "HAS_HOOKS")
+        facts.push({ label: ctx.t("pr.readyToMerge"), tone: "good" })
       if (pr.mergeState === "DIRTY") facts.push({ label: ctx.t("pr.conflicts"), tone: "bad" })
       if (pr.mergeState === "BEHIND") facts.push({ label: ctx.t("prs.behindBlocks"), tone: "neutral" })
       facts.push(...baseFact)
@@ -3401,6 +3421,7 @@ export default Plugin.define({
       if (action === "rebase")
         return /up.to.date/i.test(text) ? ctx.t("git.upToDate") : ctx.t("git.rebasedBase", { base: target ?? "" })
       if (action === "pull") {
+        if (result.stashBackup) return ctx.t("git.pulledWithBackup")
         if (/Already up.to.date/i.test(text)) return ctx.t("git.upToDate")
         const changed = /(\d+) files? changed/.exec(text)
         return changed ? ctx.plural("git.pulledFiles", Number(changed[1])) : ctx.t("git.pulled")
@@ -3604,16 +3625,38 @@ export default Plugin.define({
     const pull = (directory: string) =>
       prepareGit(directory, async () => {
         if (!(await confirmIfRunning(directory, ctx.t("git.title.pull")))) return
-        runGit({
-          action: "pull",
-          directory,
-          start: (rpc, runID) => rpc.gitPull({ directory, runID }) as Promise<GitResult>,
-          fix: {
-            command: "git pull",
-            prompt: () => prompt("git.fixPullPrompt", { branch: branch(directory) ?? "the current branch" }),
-          },
-        })
+        runPull(directory)
       })
+
+    // A pull that local changes would block offers to stash them, pull, then reapply them; only a stashed pull that
+    // still fails goes to Fix in new session.
+    const runPull = (directory: string, stash = false) => {
+      const target = branch(directory) ?? "the current branch"
+      runGit({
+        action: "pull",
+        directory,
+        start: (rpc, runID) => rpc.gitPull({ directory, runID, ...(stash && { stash: true }) }) as Promise<GitResult>,
+        retry: stash
+          ? undefined
+          : {
+              label: ctx.t("git.stashPull"),
+              when: (done) =>
+                /would be overwritten by (?:merge|checkout)|commit your changes or stash them|commit or stash them|cannot pull with rebase/i.test(
+                  done.output,
+                ),
+              run: () => runPull(directory, true),
+            },
+        fix: {
+          command: "git pull",
+          prompt: ({ mergeStep, stashBackup: saved }) =>
+            mergeStep === "reapply" && saved
+              ? prompt("git.fixPullReapplyPrompt", { branch: target, stash: saved })
+              : mergeStep === "merge" && saved
+                ? prompt("git.fixPullStashedPrompt", { branch: target, stash: saved })
+                : prompt("git.fixPullPrompt", { branch: target }),
+        },
+      })
+    }
 
     const push = (directory: string) => {
       const target = branch(directory)
@@ -3943,7 +3986,7 @@ export default Plugin.define({
       endReviewStep(undefined)
       return new Promise((resolve) => {
         setAliasFolder(undefined)
-        setReviewOpenedPopup(!dialog)
+        setReviewOpenedPopup(!dialog || prStepOpenedPopup())
         setReviewStep({ pr, candidates, remembered, initial, resolve })
         if (!dialog) openDialog()
       })
@@ -4099,6 +4142,185 @@ export default Plugin.define({
       )
     }
 
+    // Asks which pull request to review, as a step in the pop-up (opening it when needed). The search filters the repo's
+    // open PRs on GitHub; a number or PR URL looks that PR up directly. A picked PR stays on screen, disabled, until
+    // the folder step replaces it.
+    type PrStepState = {
+      folder: string
+      search: (query: string) => Promise<ReviewPrSearch>
+      resolve: (pr: ReviewPrItem | undefined) => void
+      picked?: ReviewPrItem
+    }
+    const [prStep, setPrStep] = createSignal<PrStepState>()
+    // Set when the step opened the pop-up itself, so going back closes it, and so does going back from the folder step.
+    const [prStepOpenedPopup, setPrStepOpenedPopup] = createSignal(false)
+    const endPrStep = () => {
+      const step = prStep()
+      if (!step) return
+      setPrStep(undefined)
+      step.resolve(undefined)
+    }
+    const backFromPrStep = () => {
+      if (prStepOpenedPopup()) return dialog?.close()
+      endPrStep()
+    }
+    const pickReviewPr = (folder: string, search: PrStepState["search"]) => {
+      endPrStep()
+      endReviewStep(undefined)
+      return new Promise<ReviewPrItem | undefined>((resolve) => {
+        setAliasFolder(undefined)
+        setPrStepOpenedPopup(!dialog)
+        setPrStep({ folder, search, resolve })
+        if (!dialog) openDialog()
+      })
+    }
+
+    const PrStep = (props: { step: PrStepState; end?: JSX.Element }) => {
+      const [query, setQuery] = createSignal("")
+      const [result, setResult] = createSignal<ReviewPrSearch>()
+      const [loading, setLoading] = createSignal(true)
+      let generation = 0
+      // Enter pressed before the search for the latest text returned (say, right after pasting a URL) picks its first
+      // reviewable result once it arrives.
+      let submitPending = false
+      // A merged or closed PR has nothing left to review, so it's listed but can't be checked out.
+      const reviewable = (item: ReviewPrItem) => item.state === "open"
+      const pick = (item: ReviewPrItem | undefined) => {
+        if (!item || !reviewable(item) || props.step.picked) return
+        setPrStep({ ...props.step, picked: item })
+        props.step.resolve(item)
+      }
+      createEffect(() => {
+        const text = query()
+        const current = ++generation
+        submitPending = false
+        setLoading(true)
+        const timer = setTimeout(
+          () =>
+            void props.step
+              .search(text)
+              .catch((cause: unknown): ReviewPrSearch => ({
+                status: "error",
+                message: cause instanceof Error ? cause.message : String(cause),
+                items: [],
+              }))
+              .then((next) => {
+                if (current !== generation) return
+                setResult(next)
+                setLoading(false)
+                if (submitPending) pick(next.items.find(reviewable))
+              }),
+          text.trim() ? REVIEW_SEARCH_DEBOUNCE_MS : 0,
+        )
+        onCleanup(() => clearTimeout(timer))
+      })
+      const status = (): { message: JSX.Element; actions?: JSX.Element } | undefined => {
+        const value = result()
+        if (!value || (loading() && value.items.length === 0))
+          return {
+            message: (
+              <>
+                <ui.Loader size="small" /> {ctx.t("prs.loading")}
+              </>
+            ),
+          }
+        if (value.status === "missing") return { message: ctx.t("prs.missing") }
+        if (value.status === "logged-out") return { message: ctx.t("prs.loggedOut") }
+        if (value.status === "no-repo") return { message: ctx.t("review.noRepo") }
+        if (value.status === "mismatch")
+          return { message: ctx.t("review.mismatch", { other: value.message ?? "", repo: value.repo ?? "" }) }
+        if (value.status === "error")
+          return { message: ctx.t("prs.failed", { message: value.message?.split("\n")[0] ?? "" }) }
+        if (value.items.length > 0) return undefined
+        if (query().trim()) return { message: ctx.t("prs.noMatch"), actions: <ClearSearch set={setQuery} /> }
+        return { message: ctx.t("review.none") }
+      }
+      let root: HTMLDivElement | undefined
+      onMount(() => requestAnimationFrame(() => root?.querySelector<HTMLInputElement>(".wts-search input")?.focus()))
+      return (
+        <div class="wts" ref={root}>
+          <div class="wla-step-head">
+            <ui.IconButton
+              icon="chevron-left"
+              size="small"
+              variant="ghost-muted"
+              label={ctx.t("review.back")}
+              onClick={backFromPrStep}
+            />
+            <span class="wla-step-title">{ctx.t("review.title", { folder: props.step.folder })}</span>
+            <Show when={result()?.repo}>{(repo) => <span class="wts-muted wts-review-repo">{repo()}</span>}</Show>
+            <span class="wts-tabs-end">
+              <Show when={props.step.picked || (loading() && result())}>
+                <span class="wts-spinner" aria-hidden="true" />
+              </Show>
+              {props.end}
+            </span>
+          </div>
+          <div class="wts-search">
+            <ui.TextInput
+              type="search"
+              label={ctx.t("review.search")}
+              placeholder={ctx.t("review.search")}
+              value={query()}
+              onInput={setQuery}
+              onSubmit={() => {
+                if (loading()) submitPending = true
+              }}
+              autofocus
+            />
+          </div>
+          <Show when={!status()} fallback={<EmptyState actions={status()?.actions}>{status()?.message}</EmptyState>}>
+            <div class="wts-list wts-active-list" role="listbox" aria-label={ctx.t("review.search")}>
+              <For each={result()?.items ?? []}>
+                {(item) => (
+                  <button
+                    type="button"
+                    role="option"
+                    class="wts-row wts-pr-row"
+                    disabled={!reviewable(item) || !!props.step.picked}
+                    data-closed={reviewable(item) ? undefined : ""}
+                    onClick={(event) => {
+                      // Enter while a newer search is still running waits for its results instead of taking a stale row.
+                      if (loading() && event.detail === 0) submitPending = true
+                      else pick(item)
+                    }}
+                  >
+                    <span class="wts-stack">
+                      <ScrollingText text={item.title} ellipsis="end" />
+                      <span class="wts-subtext wts-pr-line">
+                        <span>#{item.number}</span>
+                        <Show when={item.state !== "open"}>
+                          <span class="wts-pr-state" data-state={item.state}>
+                            {ctx.t(item.state === "merged" ? "review.merged" : "review.closed")}
+                          </span>
+                          <span>{ctx.t(item.state === "merged" ? "review.mergedHint" : "review.closedHint")}</span>
+                        </Show>
+                        <Show when={item.state === "open"}>
+                          <Show when={item.draft}>
+                            <span class="wts-pr-draft">{ctx.t("prs.draft")}</span>
+                          </Show>
+                          <Show when={item.fork}>
+                            <span class="wts-pr-fork">{ctx.t("review.fork")}</span>
+                          </Show>
+                          <span>{ctx.t("prs.by", { author: item.author })}</span>
+                          <span class="wts-pr-folder">
+                            · {item.branch} → {item.base}
+                          </span>
+                        </Show>
+                      </span>
+                    </span>
+                    <Show when={item.updated > 0}>
+                      <span class="wts-muted wts-pr-meta">{relativeTime(item.updated, labelNow())}</span>
+                    </Show>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+      )
+    }
+
     // A PR picked again while its review is still choosing a folder would check it out twice; once the checkout runs,
     // the folder's git guard takes over.
     const reviewStarting = new Set<string>()
@@ -4120,15 +4342,22 @@ export default Plugin.define({
       const sourceFolder = basename(source)
       const pr =
         preset ??
-        (await pickReviewPr(ctx, {
-          folder: sourceFolder,
-          search: (query) => rpc.githubSearchReviewPrs({ directory: source, query }) as Promise<ReviewPrSearch>,
-        }))
+        (await pickReviewPr(
+          sourceFolder,
+          (query) => rpc.githubSearchReviewPrs({ directory: source, query }) as Promise<ReviewPrSearch>,
+        ))
       if (!pr) return
-      // Status checks are periodic, so refresh them before deciding which folders can take the checkout.
-      const ref = server()
-      if (ref) await readGitBatches(ref, withSiblingWorktrees([source]), { fresh: true, urgent: true })
-      const target = await pickReviewFolder(source, pr)
+      let target: ReviewTarget | undefined
+      try {
+        // Status checks are periodic, so refresh them before deciding which folders can take the checkout.
+        const ref = server()
+        if (ref) await readGitBatches(ref, withSiblingWorktrees([source]), { fresh: true, urgent: true })
+        // Leaving the PR step during the refresh cancels the review.
+        if (!preset && prStep()?.picked !== pr) return
+        target = await pickReviewFolder(source, pr)
+      } finally {
+        if (prStep()?.picked === pr) setPrStep(undefined)
+      }
       if (!target) return
       dialog?.close()
       if (target.kind === "panel") return void openPrPanel(target.directory, pr)
@@ -5832,7 +6061,8 @@ export default Plugin.define({
         for (const animation of element.getAnimations()) animation.startTime = 0
       })
     }
-    // Groups this small show a mark per session, each opening it; larger groups join into one that narrows the list.
+    // Groups this small show a mark per session, each opening it; larger groups fold into one mark and a count that
+    // narrows the list.
     const STRIP_SEPARATE_MAX = 3
     const STRIP_LABELS = { waiting: "strip.waiting", running: "strip.running", unread: "strip.unread" } as const
     const StripMark = (props: { kind: StripKind }) => (
@@ -5866,11 +6096,14 @@ export default Plugin.define({
         unread: stripSessions("unread").length,
         pr: stripPrs().length,
       }))
-      // Folds by importance until the line fits: running first (no action needed), then unread, then PRs. Waiting
-      // sessions keep a mark each unless the Counts style folds every group.
+      // Session groups past STRIP_SEPARATE_MAX always fold. The rest fold by importance until the line fits: running
+      // first (no action needed), then unread, then PRs. Waiting sessions keep a mark each unless the Counts style
+      // folds every group.
       const folded = createMemo(() => {
         const n = counts()
-        const set = new Set<keyof typeof STRIP_MARK>()
+        const set = new Set<keyof typeof STRIP_MARK>(
+          (["waiting", "running", "unread"] as const).filter((kind) => n[kind] > STRIP_SEPARATE_MAX),
+        )
         const total = () =>
           (["waiting", "running", "unread", "pr"] as const).reduce(
             (sum, kind) => sum + stripGroupWidth(kind, n[kind], set.has(kind)),
@@ -5896,9 +6129,9 @@ export default Plugin.define({
             <For each={["waiting", "running", "unread"] as const}>
               {(kind) => (
                 <Show when={counts()[kind] > 0}>
-                  {/* A few sessions get a mark each that opens it; more join into one group that narrows the list. */}
+                  {/* A few sessions get a mark each that opens it; more fold into one group that narrows the list. */}
                   <Show
-                    when={counts()[kind] <= STRIP_SEPARATE_MAX && !folded().has(kind)}
+                    when={!folded().has(kind)}
                     fallback={
                       <ui.Tooltip
                         placement="bottom"
@@ -5931,17 +6164,8 @@ export default Plugin.define({
                             setStripFilter(stripFilter() === kind ? undefined : kind)
                           }}
                         >
-                          <Show
-                            when={!folded().has(kind)}
-                            fallback={
-                              <>
-                                <StripMark kind={kind} />
-                                <span class="wts-strip-count">{counts()[kind]}</span>
-                              </>
-                            }
-                          >
-                            <For each={stripSessions(kind)}>{() => <StripMark kind={kind} />}</For>
-                          </Show>
+                          <StripMark kind={kind} />
+                          <span class="wts-strip-count">{counts()[kind]}</span>
                         </button>
                       </ui.Tooltip>
                     }
@@ -8794,7 +9018,7 @@ export default Plugin.define({
                         <span>{link().repo}</span>
                         <Show when={linkItem(link().url)?.state !== "open" && linkItem(link().url)}>
                           {(item) => (
-                            <span class="wrv-badge" data-state={item().state}>
+                            <span class="wts-pr-state" data-state={item().state}>
                               {ctx.t(item().state === "merged" ? "review.merged" : "review.closed")}
                             </span>
                           )}
@@ -8905,6 +9129,7 @@ export default Plugin.define({
       | "hints.close"
       | "hints.back"
       | "hints.review"
+      | "hints.choosePr"
       | "hints.prFilter"
       | "hints.noCheckout"
     // An optional second set of keys does the same thing, shown as "keys / other keys".
@@ -8919,6 +9144,12 @@ export default Plugin.define({
           [["↵"], "hints.review"],
           ...(step.candidates.some((item) => item.onBranch) ? [] : [noCheckoutHint()]),
           [["esc"], reviewOpenedPopup() ? "hints.close" : "hints.back"],
+        ]
+      if (prStep())
+        return [
+          [["↑", "↓"], "hints.move"],
+          [["↵"], "hints.choosePr"],
+          [["esc"], prStepOpenedPopup() ? "hints.close" : "hints.back"],
         ]
       if (aliasFolder())
         return [
@@ -9079,6 +9310,8 @@ export default Plugin.define({
           setAliasFolder(undefined)
           setReviewOpenedPopup(false)
           endReviewStep(undefined)
+          setPrStepOpenedPopup(false)
+          endPrStep()
           const uses = stores.popupHints.value.uses
           if (usedKeyboard && uses < POPUP_HINT_USES) stores.popupHints.set({ uses: uses + 1 })
         })
@@ -9099,9 +9332,11 @@ export default Plugin.define({
           menu() !== undefined ||
           (reviewStep()
             ? !reviewOpenedPopup()
-            : aliasFolder()
-              ? !aliasOpenedPopup()
-              : tabQuery(dialogTab())[0]().length > 0)
+            : prStep()
+              ? !prStepOpenedPopup()
+              : aliasFolder()
+                ? !aliasOpenedPopup()
+                : tabQuery(dialogTab())[0]().length > 0)
 
         const moveTab = (direction: -1 | 1) => {
           const tabs = visibleTabs()
@@ -9124,6 +9359,10 @@ export default Plugin.define({
               consume(event)
               return backFromReviewStep()
             }
+            if (prStep()) {
+              consume(event)
+              return backFromPrStep()
+            }
             if (aliasFolder()) {
               consume(event)
               if (aliasOpenedPopup()) return handle.close()
@@ -9135,7 +9374,7 @@ export default Plugin.define({
             set("")
             return
           }
-          if (aliasFolder() || reviewStep()) return
+          if (aliasFolder() || reviewStep() || prStep()) return
           if (event.key === "F6" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
             consume(event)
             if (!event.repeat) openTabVisibility()
@@ -9256,7 +9495,7 @@ export default Plugin.define({
           const at = segments.indexOf(prView())
           const toward =
             event.key === "ArrowLeft" ? segments[at - 1] : event.key === "ArrowRight" ? segments[at + 1] : undefined
-          if (toward && !field?.value && dialogTab() === "prs" && !aliasFolder() && !reviewStep()) {
+          if (toward && !field?.value && dialogTab() === "prs" && !aliasFolder() && !reviewStep() && !prStep()) {
             consume(event)
             setPrFilter(toward)
             highlight(undefined)
@@ -9268,7 +9507,8 @@ export default Plugin.define({
             (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
             highlightSource !== "keys" &&
             !aliasFolder() &&
-            !reviewStep()
+            !reviewStep() &&
+            !prStep()
           ) {
             if (field?.value) return
             consume(event)
@@ -9372,7 +9612,7 @@ export default Plugin.define({
           const tabs = visibleTabs()
           if (!tabs.includes(tab) && !direct) return setDialogTab(tabs[0])
           if (direct && tabs.includes(tab)) return setDialogTabSignal({ tab })
-          const step = aliasFolder() ?? reviewStep()
+          const step = aliasFolder() ?? reviewStep() ?? prStep()
           highlight(undefined)
           if (tab !== shownTab || (shownStep && !step)) focusSearch()
           highlightFirst()
@@ -9392,110 +9632,119 @@ export default Plugin.define({
                   when={reviewStep()}
                   fallback={
                     <Show
-                      when={aliasFolder()}
+                      when={prStep()}
                       fallback={
-                        <>
-                          <div class="wts-tabs">
-                            <div class="wts-tablist" role="tablist" aria-label={ctx.t("title")}>
-                              <For
-                                each={DIALOG_TABS.filter((tab) => visibleTabs().includes(tab) || dialogTab() === tab)}
-                              >
-                                {(tab) => (
-                                  <button
-                                    type="button"
-                                    role="tab"
-                                    id={`wts-tab-${tab}`}
-                                    class="wts-tab"
-                                    aria-selected={dialogTab() === tab}
-                                    aria-controls="wts-tabpanel"
-                                    tabIndex={dialogTab() === tab ? 0 : -1}
-                                    onClick={() => setDialogTab(tab)}
+                        <Show
+                          when={aliasFolder()}
+                          fallback={
+                            <>
+                              <div class="wts-tabs">
+                                <div class="wts-tablist" role="tablist" aria-label={ctx.t("title")}>
+                                  <For
+                                    each={DIALOG_TABS.filter(
+                                      (tab) => visibleTabs().includes(tab) || dialogTab() === tab,
+                                    )}
                                   >
-                                    {ctx.t(`dialog.${tab}`)}
-                                    <Show when={tab === "active" && allActiveSessions().length}>
-                                      {(count) => (
-                                        <span
-                                          class="wts-tab-count"
-                                          aria-label={ctx.plural("dialog.tabCount.active", count())}
-                                        >
-                                          {count()}
-                                        </span>
-                                      )}
-                                    </Show>
-                                    <Show when={tab === "prs" && prsNeedingYou()}>
-                                      {(count) => (
-                                        <span
-                                          class="wts-tab-count wts-tab-count-alert"
-                                          aria-label={ctx.plural("dialog.tabCount.prs", count())}
-                                        >
-                                          {count()}
-                                        </span>
-                                      )}
-                                    </Show>
-                                  </button>
-                                )}
-                              </For>
-                            </div>
-                            <span class="wts-tabs-end">
-                              <KeyHints />
-                              <ui.Tooltip placement="bottom" value={ctx.t("dialog.tabVisibility")} keys={["F6"]}>
-                                <ui.IconButton
-                                  icon="eye"
-                                  size="small"
-                                  variant="ghost-muted"
-                                  label={ctx.t("dialog.tabVisibility")}
-                                  onClick={openTabVisibility}
-                                />
-                              </ui.Tooltip>
-                            </span>
-                          </div>
-                          <div
-                            class="wts-tabpanel"
-                            id="wts-tabpanel"
-                            role="tabpanel"
-                            aria-labelledby={`wts-tab-${dialogTab()}`}
-                          >
-                            <Switch>
-                              <Match when={dialogTab() === "all"}>
-                                <Tree flat onPick={handle.close} />
-                              </Match>
-                              <Match when={dialogTab() === "active"}>
-                                <ActiveList onPick={handle.close} onTab={setDialogTab} />
-                              </Match>
-                              <Match when={dialogTab() === "new"}>
-                                <NewList onPick={handle.close} />
-                              </Match>
-                              <Match when={dialogTab() === "prs"}>
-                                <PrList />
-                              </Match>
-                              <Match when={dialogTab() === "messages"}>
-                                <MessageSearch onPick={handle.close} />
-                              </Match>
-                            </Switch>
-                          </div>
-                        </>
+                                    {(tab) => (
+                                      <button
+                                        type="button"
+                                        role="tab"
+                                        id={`wts-tab-${tab}`}
+                                        class="wts-tab"
+                                        aria-selected={dialogTab() === tab}
+                                        aria-controls="wts-tabpanel"
+                                        tabIndex={dialogTab() === tab ? 0 : -1}
+                                        onClick={() => setDialogTab(tab)}
+                                      >
+                                        {ctx.t(`dialog.${tab}`)}
+                                        <Show when={tab === "active" && allActiveSessions().length}>
+                                          {(count) => (
+                                            <span
+                                              class="wts-tab-count"
+                                              aria-label={ctx.plural("dialog.tabCount.active", count())}
+                                            >
+                                              {count()}
+                                            </span>
+                                          )}
+                                        </Show>
+                                        <Show when={tab === "prs" && prsNeedingYou()}>
+                                          {(count) => (
+                                            <span
+                                              class="wts-tab-count wts-tab-count-alert"
+                                              aria-label={ctx.plural("dialog.tabCount.prs", count())}
+                                            >
+                                              {count()}
+                                            </span>
+                                          )}
+                                        </Show>
+                                      </button>
+                                    )}
+                                  </For>
+                                </div>
+                                <span class="wts-tabs-end">
+                                  <KeyHints />
+                                  <ui.Tooltip placement="bottom" value={ctx.t("dialog.tabVisibility")} keys={["F6"]}>
+                                    <ui.IconButton
+                                      icon="eye"
+                                      size="small"
+                                      variant="ghost-muted"
+                                      label={ctx.t("dialog.tabVisibility")}
+                                      onClick={openTabVisibility}
+                                    />
+                                  </ui.Tooltip>
+                                </span>
+                              </div>
+                              <div
+                                class="wts-tabpanel"
+                                id="wts-tabpanel"
+                                role="tabpanel"
+                                aria-labelledby={`wts-tab-${dialogTab()}`}
+                              >
+                                <Switch>
+                                  <Match when={dialogTab() === "all"}>
+                                    <Tree flat onPick={handle.close} />
+                                  </Match>
+                                  <Match when={dialogTab() === "active"}>
+                                    <ActiveList onPick={handle.close} onTab={setDialogTab} />
+                                  </Match>
+                                  <Match when={dialogTab() === "new"}>
+                                    <NewList onPick={handle.close} />
+                                  </Match>
+                                  <Match when={dialogTab() === "prs"}>
+                                    <PrList />
+                                  </Match>
+                                  <Match when={dialogTab() === "messages"}>
+                                    <MessageSearch onPick={handle.close} />
+                                  </Match>
+                                </Switch>
+                              </div>
+                            </>
+                          }
+                        >
+                          {(folder) => (
+                            <aliases.Step
+                              folder={basename(folder())}
+                              onBack={() => {
+                                setAliasOpenedPopup(false)
+                                setAliasFolder(undefined)
+                              }}
+                              onPick={(choice, remember) => {
+                                if (remember) {
+                                  const source = aliasSource()
+                                  stores.rememberAlias.update((draft) => {
+                                    draft[source] = aliases.encode(choice)
+                                  })
+                                }
+                                void finishWithAlias(folder(), choice)
+                              }}
+                              rememberHint={ctx.t(`aliases.rememberHint.${aliasSource()}`)}
+                              end={<KeyHints />}
+                            />
+                          )}
+                        </Show>
                       }
                     >
-                      {(folder) => (
-                        <aliases.Step
-                          folder={basename(folder())}
-                          onBack={() => {
-                            setAliasOpenedPopup(false)
-                            setAliasFolder(undefined)
-                          }}
-                          onPick={(choice, remember) => {
-                            if (remember) {
-                              const source = aliasSource()
-                              stores.rememberAlias.update((draft) => {
-                                draft[source] = aliases.encode(choice)
-                              })
-                            }
-                            void finishWithAlias(folder(), choice)
-                          }}
-                          rememberHint={ctx.t(`aliases.rememberHint.${aliasSource()}`)}
-                          end={<KeyHints />}
-                        />
-                      )}
+                      {(step) => <PrStep step={step()} end={<KeyHints />} />}
                     </Show>
                   }
                 >
@@ -9528,6 +9777,8 @@ export default Plugin.define({
       "pr.fixConflictsPrompt": "prompts.name.fixConflicts",
       "pr.mergeBasePrompt": "prompts.name.mergeBase",
       "git.fixPullPrompt": "prompts.name.fixPull",
+      "git.fixPullStashedPrompt": "prompts.name.fixPullStashed",
+      "git.fixPullReapplyPrompt": "prompts.name.fixPullReapply",
       "git.fixMergePrompt": "prompts.name.fixMerge",
       "git.fixMergeStashedPrompt": "prompts.name.fixMergeStashed",
       "git.fixReapplyPrompt": "prompts.name.fixReapply",
@@ -9554,6 +9805,8 @@ export default Plugin.define({
       "pr.fixConflictsPrompt": "prompts.where.fixConflicts",
       "pr.mergeBasePrompt": "prompts.where.mergeBase",
       "git.fixPullPrompt": "prompts.where.fixPull",
+      "git.fixPullStashedPrompt": "prompts.where.fixPullStashed",
+      "git.fixPullReapplyPrompt": "prompts.where.fixPullReapply",
       "git.fixMergePrompt": "prompts.where.fixMerge",
       "git.fixMergeStashedPrompt": "prompts.where.fixMergeStashed",
       "git.fixReapplyPrompt": "prompts.where.fixReapply",

@@ -41,6 +41,8 @@ const POLL_MS = 30_000
 const TICK_MS = 60_000
 const HUNK_TAIL_LINES = 3
 const WIDE_WIDTH = 720
+// At or below this panel width, the review and merge buttons get their own line under the author line.
+const STACKED_ACTIONS_WIDTH = 560
 const BOT_CLAMP_CHARS = 220
 const BOT_CLAMP_LINES = 4
 const QUIET_MENU_WIDTH = 300
@@ -441,6 +443,7 @@ export function createPrPanel(
     const [replySending, setReplySending] = createSignal<"post" | "resolve">()
     const [now, setNow] = createSignal(Date.now())
     const [wide, setWide] = createSignal(false)
+    const [stackedActions, setStackedActions] = createSignal(false)
     const [activeFile, setActiveFile] = createSignal<string>()
     const [scrolling, setScrolling] = createSignal(false)
     const [fadeTop, setFadeTop] = createSignal(false)
@@ -456,7 +459,10 @@ export function createPrPanel(
 
     const observeRoot = (el: HTMLDivElement) => {
       root = el
-      const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= WIDE_WIDTH))
+      const observer = new ResizeObserver(([entry]) => {
+        setWide(entry.contentRect.width >= WIDE_WIDTH)
+        setStackedActions(entry.contentRect.width <= STACKED_ACTIONS_WIDTH)
+      })
       observer.observe(el)
       onCleanup(() => observer.disconnect())
     }
@@ -1628,6 +1634,27 @@ export function createPrPanel(
       return items.filter((check) => check.status !== "pass")
     })
 
+    // The folder's GitHub repo from its `origin`: null when it has none, absent until read.
+    const [folderRepo, setFolderRepo] = createSignal<{ directory: string; repo: string | null }>()
+    createEffect(() => {
+      const rpc = deps.rpc()
+      const directory = props.directory
+      if (!rpc || untrack(folderRepo)?.directory === directory) return
+      void (rpc.githubFolderRepos({ directories: [directory] }) as Promise<{ repos: Record<string, string> }>)
+        .then((result) => {
+          if (props.directory === directory) setFolderRepo({ directory, repo: result.repos[directory] ?? null })
+        })
+        .catch(() => undefined)
+    })
+    // The folder can't check out this PR's branch, so commit comparisons don't apply; also true until the folder's repo
+    // is known, so a checkout isn't offered only to fail.
+    const otherRepo = () => {
+      const known = folderRepo()
+      const repo = pr()?.repo
+      if (known?.directory !== props.directory) return true
+      return !!known.repo && !!repo && known.repo.toLowerCase() !== repo.toLowerCase()
+    }
+
     const wrongBranch = () => {
       const current = deps.branchOf(props.directory)
       const value = pr()
@@ -1661,7 +1688,8 @@ export function createPrPanel(
     const compareKey = () => {
       const value = pr()
       const state = deps.gitStateOf(props.directory)
-      if (!value?.headSha || !state?.head || state.upstream || state.head === value.headSha) return undefined
+      if (!value?.headSha || !state?.head || state.upstream || state.head === value.headSha || otherRepo())
+        return undefined
       return `${props.directory}\n${state.head}\n${value.headSha}`
     }
     const [headDistance, setHeadDistance] = createSignal<{ key: string; ahead?: number; behind?: number }>()
@@ -1683,7 +1711,7 @@ export function createPrPanel(
     const unpulled = () => {
       const value = pr()
       const state = deps.gitStateOf(props.directory)
-      if (!value?.headSha || !state?.head || wrongBranch() || closedOrMerged()) return undefined
+      if (!value?.headSha || !state?.head || otherRepo() || wrongBranch() || closedOrMerged()) return undefined
       if (state.head === value.headSha) return undefined
       let counts: { ahead?: number; behind?: number } = state
       if (!state.upstream) {
@@ -2114,7 +2142,7 @@ export function createPrPanel(
                       </div>
                     </Show>
                   </div>
-                  <div class="wpr-meta-row wpr-meta-who-row">
+                  <div class="wpr-meta-row wpr-meta-who-row" data-stacked-actions={stackedActions() ? "" : undefined}>
                     <span class="wpr-meta-who">
                       {(() => {
                         const profile = () => currentPr().authorProfile ?? {}
@@ -2180,47 +2208,51 @@ export function createPrPanel(
                           </>
                         )}
                       </Show>
-                      {/* Once approved, the viewer's ✓ in the reviewer list says so and the button goes away. */}
-                      <Show when={canApprove(currentPr()) && !approved(currentPr())}>
-                        <button
-                          type="button"
-                          class="wpr-approve"
-                          disabled={approving()}
-                          aria-busy={approving()}
-                          onClick={() => void approve(currentPr())}
-                        >
-                          <span aria-hidden="true">✓</span>
-                          {ctx.t(approving() ? "pr.approving" : "pr.approve")}
-                        </button>
-                      </Show>
-                      <Show when={canApprove(currentPr())}>
-                        <button
-                          type="button"
-                          class="wpr-request-changes"
-                          disabled={requestingChanges()}
-                          aria-busy={requestingChanges()}
-                          onClick={() => requestChangesOn(currentPr())}
-                        >
-                          {ctx.t(requestingChanges() ? "pr.requestingChanges" : "pr.requestChanges")}
-                        </button>
-                      </Show>
-                      <Show when={mergeState(currentPr())}>
-                        {(state) => (
-                          <ui.Tooltip value={state().reason ?? ctx.t("pr.mergeHint", { base: currentPr().base })}>
-                            {/* A disabled button gets no pointer events, so the wrapper keeps the tooltip. */}
-                            <span class="wpr-merge-wrap">
-                              <button
-                                type="button"
-                                class="wpr-merge"
-                                disabled={!!state().reason || merging()}
-                                aria-busy={merging()}
-                                onClick={() => mergePr(currentPr())}
-                              >
-                                {ctx.t(merging() ? "pr.merging" : "pr.merge")}
-                              </button>
-                            </span>
-                          </ui.Tooltip>
-                        )}
+                      <Show when={canApprove(currentPr()) || mergeState(currentPr())}>
+                        <span class="wpr-review-actions">
+                          {/* Once approved, the viewer's ✓ in the reviewer list says so and the button goes away. */}
+                          <Show when={canApprove(currentPr()) && !approved(currentPr())}>
+                            <button
+                              type="button"
+                              class="wpr-approve"
+                              disabled={approving()}
+                              aria-busy={approving()}
+                              onClick={() => void approve(currentPr())}
+                            >
+                              <span aria-hidden="true">✓</span>
+                              {ctx.t(approving() ? "pr.approving" : "pr.approve")}
+                            </button>
+                          </Show>
+                          <Show when={canApprove(currentPr())}>
+                            <button
+                              type="button"
+                              class="wpr-request-changes"
+                              disabled={requestingChanges()}
+                              aria-busy={requestingChanges()}
+                              onClick={() => requestChangesOn(currentPr())}
+                            >
+                              {ctx.t(requestingChanges() ? "pr.requestingChanges" : "pr.requestChanges")}
+                            </button>
+                          </Show>
+                          <Show when={mergeState(currentPr())}>
+                            {(state) => (
+                              <ui.Tooltip value={state().reason ?? ctx.t("pr.mergeHint", { base: currentPr().base })}>
+                                {/* A disabled button gets no pointer events, so the wrapper keeps the tooltip. */}
+                                <span class="wpr-merge-wrap">
+                                  <button
+                                    type="button"
+                                    class="wpr-merge"
+                                    disabled={!!state().reason || merging()}
+                                    aria-busy={merging()}
+                                    onClick={() => mergePr(currentPr())}
+                                  >
+                                    {ctx.t(merging() ? "pr.merging" : "pr.merge")}
+                                  </button>
+                                </span>
+                              </ui.Tooltip>
+                            )}
+                          </Show>
+                        </span>
                       </Show>
                     </span>
                     <Show when={currentPr().reviewers.length > 0}>
@@ -2370,15 +2402,17 @@ export function createPrPanel(
                           <span class="wpr-blocker-text">
                             {ctx.t("pr.otherBranchShort", { current: current(), branch: currentPr().branch })}
                           </span>
-                          <ui.Button
-                            size="small"
-                            variant="ghost"
-                            onClick={() =>
-                              deps.checkoutBranch(props.directory, currentPr().localBranch || currentPr().branch)
-                            }
-                          >
-                            {ctx.t("pr.checkout")}
-                          </ui.Button>
+                          <Show when={!otherRepo()}>
+                            <ui.Button
+                              size="small"
+                              variant="ghost"
+                              onClick={() =>
+                                deps.checkoutBranch(props.directory, currentPr().localBranch || currentPr().branch)
+                              }
+                            >
+                              {ctx.t("pr.checkout")}
+                            </ui.Button>
+                          </Show>
                         </div>
                       )}
                     </Show>

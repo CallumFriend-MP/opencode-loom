@@ -41,6 +41,7 @@ import {
   checkMergeCheckout,
   listChanges,
   operationInProgress,
+  pushArgs,
   rangeFiles,
   revert,
   stage,
@@ -149,13 +150,27 @@ const readGitInfo = async (signal: AbortSignal): Promise<GitInfo> => {
   return info
 }
 
-// The branch a linked worktree was made for. Its HEAD log starts without naming one, so it's the branch the oldest
-// recorded switch left, or the checked-out branch when the worktree has never switched. Only an existing local branch
-// counts.
+// The branch a linked worktree was made for. A local branch named after the worktree's folder wins: `worktree/alpha`
+// or `repo-alpha` for `repo-alpha` beside `repo`. Otherwise the HEAD log, which starts without naming one, decides: the
+// branch the oldest recorded switch left, or the checked-out branch when the worktree has never switched. Only an
+// existing local branch counts, and a folder-named one only when no other worktree has it checked out.
 const SWITCH = /^checkout: moving from (.+) to .+$/
-const worktreeHome = (reflog: string, current: string | undefined, branches: GitBranch[]) => {
+const worktreeHome = (
+  reflog: string,
+  current: string | undefined,
+  branches: GitBranch[],
+  folders: { top: string; main?: string },
+) => {
   const local = (name: string | undefined) =>
     !!name && branches.some((branch) => !branch.remote && branch.name === name)
+  const folder = basename(folders.top)
+  const suffix = folders.main && folder.startsWith(`${folders.main}-`) ? folder.slice(folders.main.length + 1) : ""
+  const named = [suffix && `worktree/${suffix}`, `worktree/${folder}`, folder].find((name) =>
+    branches.some(
+      (branch) => !branch.remote && branch.name === name && (!branch.worktree || basename(branch.worktree) === folder),
+    ),
+  )
+  if (named) return named
   const switches = reflog
     .split("\n")
     .map((line) => SWITCH.exec(line)?.[1])
@@ -643,7 +658,7 @@ export default Plugin.define({
           capture(directory, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], context.signal),
           capture(
             directory,
-            ["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"],
+            ["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
             context.signal,
           ),
           capture(directory, ["reflog", "--format=%gs", "HEAD"], context.signal),
@@ -661,9 +676,12 @@ export default Plugin.define({
         for (const name of remoteNames) branches.push({ name, remote: true })
         const head = current?.trim()
         const defaultBranch = remoteHead?.trim().replace(/^origin\//, "")
-        const [gitDir, commonDir] = (dirs ?? "").trim().split("\n")
+        const [gitDir, commonDir, top] = (dirs ?? "").trim().split("\n")
+        const main = commonDir && basename(commonDir) === ".git" ? basename(dirname(commonDir)) : undefined
         const home =
-          gitDir && commonDir && gitDir !== commonDir ? worktreeHome(reflog ?? "", head, branches) : undefined
+          gitDir && commonDir && top && gitDir !== commonDir
+            ? worktreeHome(reflog ?? "", head, branches, { top, main })
+            : undefined
         return {
           branches,
           ...(head ? { current: head } : {}),
@@ -867,16 +885,32 @@ export default Plugin.define({
         })
       },
       gitPull: async (input) => {
-        const { directory, runID } = input as { directory: string; runID: string }
-        const result = await run(directory, runID, ["pull", "--progress"])
-        void registration.events.emit("changed", { directory })
-        if (result.ok) await resumeFetching(directory, true)
+        const { directory, runID, stash } = input as { directory: string; runID: string; stash?: boolean }
+        if (!stash) {
+          const result = await run(directory, runID, ["pull", "--progress"])
+          void registration.events.emit("changed", { directory })
+          if (result.ok) await resumeFetching(directory, true)
+          return result
+        }
+        const result: GitResult = await mutate(directory, async () => {
+          if (busy.has(directory)) return { ok: false, output: "error: Another git action is still running here." }
+          busy.add(directory)
+          try {
+            const repo = await commonDir(directory)
+            if (!repo) return { ok: false, output: "error: Couldn't identify the repository." }
+            // Stash selectors are shared by linked worktrees.
+            return await queued(`stash:${repo}`, () => pullStashed(directory, runID))
+          } finally {
+            busy.delete(directory)
+          }
+        })
+        if (result.ok || result.mergeStep === "reapply") await resumeFetching(directory, true)
         return result
       },
 
       gitPush: async (input) => {
         const { directory, runID } = input as { directory: string; runID: string }
-        const result = await run(directory, runID, ["push", "--progress"])
+        const result = await run(directory, runID, [...(await pushArgs(directory)), "--progress"])
         void registration.events.emit("changed", { directory })
         if (result.ok) await resumeFetching(directory, false)
         return result
@@ -1433,6 +1467,53 @@ export default Plugin.define({
           ok: false,
           output: `${output}error: Switched, but couldn't reapply local changes. Stash ${saved} (${message}) is preserved.`,
           mergeStep: "reapply" as const,
+          stashBackup: saved,
+        }
+      return {
+        ok: true,
+        output: `${output}Reapplied local changes. Backup kept in stash ${saved} (${message}).`,
+        stashBackup: saved,
+      }
+    }
+
+    const pullStashed = async (directory: string, runID: string): Promise<GitResult> => {
+      const status = await capture(directory, ["status", "--porcelain", "--untracked-files=normal"])
+      if (status === undefined) return { ok: false, output: "error: Couldn't read git status." }
+      if (!status) return stream(directory, runID, "git", ["pull", "--progress"])
+      const before = (await capture(directory, ["rev-parse", "--verify", "HEAD"]))?.trim()
+      if (!before) return { ok: false, output: "error: Couldn't read HEAD." }
+      const message = `Loom pull (${randomUUID()})`
+      let output = ""
+      const step = async (...args: string[]) => {
+        const result = await stream(directory, runID, "git", args)
+        output += result.output + "\n"
+        return result.ok
+      }
+      const saved = await stashAll(directory, message, step)
+      if (typeof saved !== "string") return { ok: false, output: output + saved.error }
+      if (!(await step("pull", "--progress"))) {
+        // A pull that stopped before touching the branch, like a failed fetch, puts the changes back where they were.
+        const head = (await capture(directory, ["rev-parse", "--verify", "HEAD"]))?.trim()
+        if (head === before && !(await operationInProgress(directory))) {
+          if (await step("stash", "apply", "--index", saved)) return { ok: false, output }
+          return {
+            ok: false,
+            output: `${output}error: Couldn't pull or restore local changes. Stash ${saved} (${message}) is preserved.`,
+            stashBackup: saved,
+          }
+        }
+        return {
+          ok: false,
+          output: `${output}\nLocal edits remain in stash ${saved} (${message}).`,
+          mergeStep: "merge",
+          stashBackup: saved,
+        }
+      }
+      if (!(await step("stash", "apply", "--index", saved)))
+        return {
+          ok: false,
+          output: `${output}error: Pulled, but couldn't reapply local changes. Stash ${saved} (${message}) is preserved.`,
+          mergeStep: "reapply",
           stashBackup: saved,
         }
       return {

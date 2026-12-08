@@ -80,18 +80,16 @@ const desktopPreview = (() => {
   }
   function picker(trigger, { title, placeholder, options, initial, choose, palette = false, repo }) {
     const dialog = open(trigger, {
-      title: palette || repo ? title : "Sessions",
-      description: repo,
-      size: palette || repo ? "large" : "normal",
-      body: `<div class="${repo ? "wrv" : "wts-dialog"}" data-wts-keys>${
-        palette || repo
+      title: palette ? title : "Sessions",
+      size: palette ? "large" : "normal",
+      body: `<div class="wts-dialog" data-wts-keys>${
+        palette
           ? ""
           : `<div class="wla-step-head">
-      <button class="ibtn" data-dialog-dismiss aria-label="Back">${icon("chev-left")}</button><span class="wla-step-title">${escape(title)}</span></div>`
+      <button class="ibtn" data-dialog-dismiss aria-label="Back">${icon("chev-left")}</button><span class="wla-step-title">${escape(title)}</span>${repo ? `<span class="wts-muted wts-review-repo">${escape(repo)}</span>` : ""}</div>`
       }
-      ${repo ? searchField(placeholder, "", true) : `<div class="wts-search">${searchField(placeholder)}</div>`}
-      <div class="${repo ? "wrv-list" : "wts-list wts-active-list"}" role="listbox" aria-label="${escape(title)}"></div>
-      ${repo ? '<div class="wrv-hint">↑ ↓ to move · ↵ to check out · a number or PR URL looks that PR up</div>' : ""}</div>`,
+      <div class="wts-search">${searchField(placeholder)}</div>
+      <div class="wts-list wts-active-list" role="listbox" aria-label="${escape(title)}"></div></div>`,
     })
     dialog.setAttribute("aria-label", title)
     dialog.classList.toggle("host-palette", palette)
@@ -103,7 +101,6 @@ const desktopPreview = (() => {
       active = key
       for (const item of list.querySelectorAll("[role=option]")) {
         item.toggleAttribute("data-wts-highlight", item.dataset.folderChoice === key)
-        if (repo) item.toggleAttribute("data-active", item.dataset.folderChoice === key)
         item.setAttribute("aria-selected", String(item.dataset.folderChoice === key))
       }
     }
@@ -126,13 +123,13 @@ const desktopPreview = (() => {
                 ? `<div class="palette-group">${escape(item.group)}</div>`
                 : "") +
               (repo
-                ? `<button type="button" class="wrv-row" role="option" data-folder-choice="${escape(item.key)}" ${item.disabled ? "disabled data-closed" : ""}><span class="wrv-line"><span class="wrv-number">#${escape(item.key)}</span><span class="wrv-title">${escape(item.name)}</span>${item.status ? `<span class="wrv-badge" data-state="${item.disabled ? "merged" : "open"}">${escape(item.status)}</span>` : ""}</span><span class="wrv-sub"><span class="wrv-branch">${escape(item.branch)} → ${escape(item.base || "main")}</span>${item.disabled ? '<span class="wrv-closed-note">Already merged · nothing left to review</span>' : ""}${item.author ? `<span class="wrv-meta">@${escape(item.author)} · 2m</span>` : ""}</span></button>`
+                ? `<button type="button" class="wts-row wts-pr-row" role="option" data-folder-choice="${escape(item.key)}" ${item.disabled ? "disabled data-closed" : ""}><span class="wts-stack"><span class="wts-label">${escape(item.name)}</span><span class="wts-subtext wts-pr-line"><span>#${escape(item.key)}</span>${item.disabled ? `<span class="wts-pr-state" data-state="merged">${escape(item.status)}</span><span>Already merged · nothing left to review</span>` : `${item.status ? `<span class="wts-pr-draft">${escape(item.status)}</span>` : ""}${item.author ? `<span>by ${escape(item.author)}</span>` : ""}<span class="wts-pr-folder">· ${escape(item.branch)} → ${escape(item.base || "main")}</span>`}</span></span>${item.author ? '<span class="wts-muted wts-pr-meta">2m</span>' : ""}</button>`
                 : palette
                   ? `<button type="button" class="wts-row palette-option" role="option" data-folder-choice="${escape(item.key)}"><span>${escape(item.name)}</span><small>${escape(item.status || "")}</small></button>`
                   : worktreeRow(item)),
           )
           .join("") ||
-        `<p class="${repo ? "wrv-empty" : "wts-status wts-empty"}">${repo ? "No matching pull requests" : palette ? "No results" : "No matching folders"}</p>`
+        `<p class="wts-status wts-empty">${repo ? "No matching pull requests" : palette ? "No results" : "No matching folders"}</p>`
       select(
         shown.find((item) => item.key === active && !item.disabled)?.key ?? shown.find((item) => !item.disabled)?.key,
       )

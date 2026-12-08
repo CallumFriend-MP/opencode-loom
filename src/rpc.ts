@@ -69,11 +69,11 @@ export type GitBranch = {
 export type GitResult = {
   ok: boolean
   output: string
-  /** The stash commit holding the local changes a base merge, rebase or switch set aside. */
+  /** The stash commit holding the local changes a pull, base merge, rebase or switch set aside. */
   stashBackup?: string
   /**
-   * Where a failed stashed action stopped: before the merge or rebase finished, or while reapplying the stash after
-   * the merge, rebase or switch.
+   * Where a failed stashed action stopped: before the pull, merge or rebase finished, or while reapplying the stash
+   * after the pull, merge, rebase or switch.
    */
   mergeStep?: "merge" | "reapply"
   /** Paths a discard left in place because git can't stash them, such as nested repositories. */
@@ -247,6 +247,8 @@ export type BranchPullRequest = {
   mergeState?: string
   /** Open review threads, counted from the first 100. */
   unresolved?: number
+  /** Reviewers whose latest opinionated review approves, counted from the first 50. */
+  approvals?: number
   /** When someone other than you last left a conversation comment or review summary, in ms. */
   othersCommentedAt?: number
 }
@@ -1455,6 +1457,7 @@ export const Loom = Rpc.define({
                 checks: { type: "string" },
                 mergeState: { type: "string" },
                 unresolved: { type: "number" },
+                approvals: { type: "number" },
                 othersCommentedAt: { type: "number" },
               },
               required: ["repo", "branch", "base", "number", "title", "url", "state"],
@@ -1602,11 +1605,18 @@ export const Loom = Rpc.define({
     gitPull: {
       input: {
         type: "object",
-        properties: { directory, runID },
+        properties: { directory, runID, stash: { type: "boolean" } },
         required: ["directory", "runID"],
         additionalProperties: false,
       },
-      output: result,
+      output: {
+        ...result,
+        properties: {
+          ...result.properties,
+          stashBackup: { type: "string" },
+          mergeStep: { type: "string", enum: ["merge", "reapply"] },
+        },
+      },
     },
     gitPush: {
       input: {

@@ -29,6 +29,8 @@ export const EDITABLE_PROMPTS = [
   { key: "pr.fixConflictsPrompt", group: "pr", vars: ["branch", "base"] },
   { key: "pr.mergeBasePrompt", group: "pr", vars: ["branch", "base"] },
   { key: "git.fixPullPrompt", group: "git", vars: ["branch"] },
+  { key: "git.fixPullStashedPrompt", group: "git", vars: ["branch", "stash"] },
+  { key: "git.fixPullReapplyPrompt", group: "git", vars: ["branch", "stash"] },
   { key: "git.fixMergePrompt", group: "git", vars: ["branch", "base"] },
   { key: "git.fixMergeStashedPrompt", group: "git", vars: ["branch", "base", "stash"] },
   { key: "git.fixReapplyPrompt", group: "git", vars: ["branch", "base", "stash"] },

@@ -25,7 +25,7 @@ opencode plugin add github:koskokos2/opencode-loom#main
   </tr>
 </table>
 
-Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts are buttons: click ↓ to pull, ↑ to push and ✱ to open the folder's changes. Right-click a folder for its git and worktree actions, and hold <kbd>⌥</kbd> (<kbd>Shift</kbd> on Windows and Linux) in that menu to swap **Changes** for **Discard changes**, **Review PR** for **Copy PR link**, **Reveal** for **Copy path** and **Merge** for **Rebase**. Discarding moves everything uncommitted into a named stash, so `git stash apply --index` brings it back. Right-click a session to pin it to the top of its folder or of the whole sidebar; click its pin icon to unpin it. When local changes block **Switch branch**, **Stash, switch and reapply** carries them over to the new branch and keeps a named stash as a backup.
+Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts are buttons: click ↓ to pull, ↑ to push and ✱ to open the folder's changes. Right-click a folder for its git and worktree actions, and hold <kbd>⌥</kbd> (<kbd>Shift</kbd> on Windows and Linux) in that menu to swap **Changes** for **Discard changes**, **Review PR** for **Copy PR link**, **Reveal** for **Copy path** and **Merge** for **Rebase**. Discarding moves everything uncommitted into a named stash, so `git stash apply --index` brings it back. Right-click a session to pin it to the top of its folder or of the whole sidebar; click its pin icon to unpin it. When local changes block **Switch branch**, **Stash, switch and reapply** carries them over to the new branch and keeps a named stash as a backup. When they block a pull, **Stash, pull and reapply** does the same on top of the pulled commits.
 
 ## The exclamation mark survives the fold
 
@@ -75,8 +75,6 @@ History uses OpenCode's experimental full-text index, which is off by default. A
 
 Copy a PR link, press <kbd>Shift+Tab</kbd> in the message box to open Sessions, press <kbd>Tab</kbd> until you reach **PRs** and paste it. Loom checks it out in a review worktree, so your own work stays on its branch, and opens the PR panel beside a new session. Select lines to ask the agent or comment on the PR, tick **Viewed** as you go, then approve or request changes.
 
-On macOS, a Quick Action starts a review straight from Slack, a browser or any other app. Click **Install** next to **Review PRs from other apps** in **Settings › Loom**, then right-click a GitHub PR link and choose **Services › Review PR in Loom**. It copies the link, brings OpenCode forward and presses <kbd>⌘⌥⇧E</kbd> (Loom's **Review pull request** command), so the PRs tab opens with the link in its search. The first time, macOS asks for Accessibility access so the shortcut can be pressed; allow it under **System Settings › Privacy & Security › Accessibility**. The link stays on your clipboard. The Quick Action presses the default shortcut, so it stops working if you rebind **Review pull request**.
-
 ## Resolve the threads. Land your PR.
 
 **Ask** sends a review thread to your session for a second opinion. **Fix** (or **Fix all**) has the agent make the change, push, reply and resolve the thread. **Fix CI** and **Fix conflicts** hand failures to the agent. Once the PR is approved, **Merge** lets you pick a method without opening GitHub.
@@ -110,7 +108,7 @@ Open **Git changes** with ✱ to review the agent's edits before you commit:
 
 <img src="docs/readme/pr-panel.png" alt="The PR panel with review threads, Fix and Ask buttons, and reviewer status">
 
-The PR panel splits the review into **Threads**, **Conversation**, **Checks** and **Description**. Blockers such as conflicts, failing checks or a branch that's behind sit under the header, each with its fix. New comments are marked until you've read them, and the panel refreshes every 30 seconds. A PR tab that hasn't been given a PR shows the one for the folder's branch, including a PR from a fork checked out with **Review PR**.
+The PR panel splits the review into **Threads**, **Conversation**, **Checks** and **Description**. Blockers such as conflicts, failing checks or a branch that's behind sit under the header, each with its fix. New comments are marked until you've read them, and the panel refreshes every 30 seconds. A PR tab that hasn't been given a PR shows the one for the folder's branch, including a PR from a fork checked out with **Review PR**. Pushing from that checkout sends your commits to the fork's PR branch when the author allows edits from maintainers.
 
 A PR you opened without checking it out still shows its own diff. Click its line counts or a thread's file name, and Changes fetches the PR from GitHub and shows its commits. The folder stays on its branch, and **Viewed** and **Comment on PR** still work. Click × next to the PR number to go back to the folder's own changes.
 
@@ -129,8 +127,6 @@ opencode plugin add github:koskokos2/opencode-loom#main
 OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the message box to open Sessions. If you're switching from a local checkout, first remove its path from `plugins` in your global `opencode.json(c)`.
 
 Because the command follows `main`, OpenCode checks for a new version on startup and every 24 hours, then installs and reloads it. If an update fails to load, the previous version keeps running. Installed Loom without `#main`? Then it stays on that version until you run `opencode plugin update`. To get automatic updates, run `opencode plugin remove github:koskokos2/opencode-loom` and add it again with the command above.
-
-On macOS, you can also click **Install** next to **Review PRs from other apps** in **Settings › Loom** to start reviews from a PR link in any app.
 
 | Requirement                  | Status       | Notes                                                                                                                                 |
 | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
