@@ -713,6 +713,18 @@ export default Plugin.define({
         return rangeFiles(directory, from, to, context.signal)
       },
 
+      gitCompare: async (input, context) => {
+        const { directory, sha } = input as { directory: string; sha: string }
+        if (!isAbsolute(directory) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return {}
+        const output = await capture(
+          directory,
+          ["rev-list", "--left-right", "--count", `HEAD...${sha}`],
+          context.signal,
+        )
+        const match = /^(\d+)\s+(\d+)$/.exec(output?.trim() ?? "")
+        return match ? { ahead: Number(match[1]), behind: Number(match[2]) } : {}
+      },
+
       gitFileDiff: (input, context) => {
         const value = input as {
           directory: string

@@ -338,7 +338,7 @@ export function createPrPanel(
     branchOf: (directory: string) => string | undefined
     checkoutBranch: (directory: string, branch: string) => void
     /** The folder's checked-out commit and its distance from the upstream branch, as of the last status check. */
-    gitStateOf: (directory: string) => { head?: string; ahead?: number; behind?: number } | undefined
+    gitStateOf: (directory: string) => { head?: string; ahead?: number; behind?: number; upstream?: string } | undefined
     pull: (directory: string) => void
     /** Called whenever a load finds the PR merged, so other views can catch up before their own refresh. */
     onMerged?: (target: PrTarget) => void
@@ -1656,6 +1656,28 @@ export function createPrPanel(
       if (value) untrack(() => deps.refreshPreview?.(props.sessionID, snapshotOf(value)))
     })
 
+    // A branch whose remote is a URL (as `gh pr checkout` sets up for forks) has no upstream, so git status reports no
+    // ahead/behind; those are counted against the PR's head commit instead.
+    const compareKey = () => {
+      const value = pr()
+      const state = deps.gitStateOf(props.directory)
+      if (!value?.headSha || !state?.head || state.upstream || state.head === value.headSha) return undefined
+      return `${props.directory}\n${state.head}\n${value.headSha}`
+    }
+    const [headDistance, setHeadDistance] = createSignal<{ key: string; ahead?: number; behind?: number }>()
+    createEffect(() => {
+      const key = compareKey()
+      const rpc = deps.rpc()
+      const sha = pr()?.headSha
+      if (!key || !rpc || !sha || untrack(headDistance)?.key === key) return
+      void rpc
+        .gitCompare({ directory: props.directory, sha })
+        .then((result) => {
+          if (compareKey() === key) setHeadDistance({ key, ...(result as { ahead?: number; behind?: number }) })
+        })
+        .catch(() => undefined)
+    })
+
     // The folder is on the PR's branch but not at its latest commit on GitHub, and isn't merely ahead with unpushed
     // work: there are commits to pull. The count comes from the last fetch; before one, it's known only that some exist.
     const unpulled = () => {
@@ -1663,8 +1685,14 @@ export function createPrPanel(
       const state = deps.gitStateOf(props.directory)
       if (!value?.headSha || !state?.head || wrongBranch() || closedOrMerged()) return undefined
       if (state.head === value.headSha) return undefined
-      if ((state.ahead ?? 0) > 0 && !state.behind) return undefined
-      return { count: state.behind ?? 0 }
+      let counts: { ahead?: number; behind?: number } = state
+      if (!state.upstream) {
+        const compared = headDistance()
+        if (compared?.key !== compareKey()) return undefined
+        counts = compared ?? {}
+      }
+      if ((counts.ahead ?? 0) > 0 && !counts.behind) return undefined
+      return { count: counts.behind ?? 0 }
     }
 
     const behindBase = () => pr()?.mergeState === "BEHIND" && !closedOrMerged() && pr()?.mergeable !== "CONFLICTING"

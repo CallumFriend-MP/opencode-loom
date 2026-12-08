@@ -958,6 +958,20 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
     },
+    // Commits on each side of HEAD and another commit; both are omitted when that commit isn't in the folder.
+    gitCompare: {
+      input: {
+        type: "object",
+        properties: { directory, sha: { type: "string" } },
+        required: ["directory", "sha"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { ahead: { type: "number" }, behind: { type: "number" } },
+        additionalProperties: false,
+      },
+    },
     gitCommit: {
       input: {
         type: "object",
