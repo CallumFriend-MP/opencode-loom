@@ -4293,8 +4293,9 @@
                       ><span
                         >A line under the left sidebar's search with sessions waiting for you, running and unread, and
                         the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it,
-                        and larger groups list just those sessions when clicked. Counts always shows one icon and a
-                        number per state. Off hides the strip.</span
+                        and larger groups list just those sessions when clicked. When the line runs out of room,
+                        running, unread and PR groups shrink to one icon and a number. Counts always shows one icon and
+                        a number per state. Off hides the strip.</span
                       >
                     </div>
                     <select class="asel" data-set="stripStyle" aria-labelledby="l-strip-style">
@@ -4335,6 +4336,7 @@
                       <option>3</option>
                       <option>5</option>
                       <option>10</option>
+                      <option>15</option>
                       <option>20</option>
                       <option>25</option>
                       <option>30</option>
@@ -5658,7 +5660,8 @@
               const marks = folded.has(st)
                 ? `${mark[st]}<span class="scount">${list.length}</span>`
                 : list.map(() => mark[st]).join("")
-              return `<button type="button" class="sgroup wts-strip-group" data-strip="${st}" aria-label="${list.length} ${label[st]}" aria-pressed="${only === st}" data-tip="${list.length} ${label[st]}: ${esc(list.map((x) => x.s.title).join(", "))}">${marks}</button>`
+              const target = list.length === 1 ? ` ${list[0].target}` : ""
+              return `<button type="button" class="sgroup wts-strip-group" data-strip="${st}"${target} aria-label="${list.length} ${label[st]}" aria-pressed="${only === st}" data-tip="${list.length} ${label[st]}: ${esc(list.map((x) => x.s.title).join(", "))}">${marks}</button>`
             })
             .join("")
           if (!groups && !prs.length) return ""

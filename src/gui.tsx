@@ -1429,7 +1429,7 @@ export default Plugin.define({
         "Shows commits to pull (↓), commits to push (↑), changed files (✱) and a dot when the branch is behind its base. Click the dot to merge the base.",
       "settings.stripStyle": "Activity strip",
       "settings.stripStyleDescription":
-        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it, and larger groups list just those sessions when clicked. Counts always shows one icon and a number per state. Off hides the strip.",
+        "A line under the left sidebar's search with sessions waiting for you, running and unread, and the folders' open PRs. Marks gives up to three sessions in a state a mark each that opens it, and larger groups list just those sessions when clicked. When the line runs out of room, running, unread and PR groups shrink to one icon and a number. Counts always shows one icon and a number per state. Off hides the strip.",
       "settings.stripStyle.marks": "Marks",
       "settings.stripStyle.counts": "Counts",
       "settings.stripStyle.off": "Off",
@@ -5825,9 +5825,12 @@ export default Plugin.define({
       if (kind && stripSessions(kind).length === 0) setStripFilter(undefined)
     })
 
-    // Spinners start at different moments, so each begins at the wall-clock phase and they all turn in step.
+    // Spinners start at different moments; anchoring each animation to the timeline origin keeps them turning in step
+    // at any duration, including the reduced-motion one. The animation only exists once the element is attached.
     const syncSpin = (element: HTMLElement) => {
-      element.style.animationDelay = `-${performance.now() % 800}ms`
+      requestAnimationFrame(() => {
+        for (const animation of element.getAnimations()) animation.startTime = 0
+      })
     }
     // Groups this small show a mark per session, each opening it; larger groups join into one that narrows the list.
     const STRIP_SEPARATE_MAX = 3
@@ -5864,7 +5867,7 @@ export default Plugin.define({
         pr: stripPrs().length,
       }))
       // Folds by importance until the line fits: running first (no action needed), then unread, then PRs. Waiting
-      // sessions always keep a mark each.
+      // sessions keep a mark each unless the Counts style folds every group.
       const folded = createMemo(() => {
         const n = counts()
         const set = new Set<keyof typeof STRIP_MARK>()
@@ -10460,7 +10463,7 @@ export default Plugin.define({
             >
               <ui.Select
                 label={ctx.t("settings.perFolder")}
-                options={(["3", "5", "10", "20", "25", "30"] as const).map((value) => ({ value, label: value }))}
+                options={(["3", "5", "10", "15", "20", "25", "30"] as const).map((value) => ({ value, label: value }))}
                 value={String(sessionStep())}
                 onChange={(value) => {
                   setLimits(reconcile({}))
