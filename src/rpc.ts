@@ -69,9 +69,12 @@ export type GitBranch = {
 export type GitResult = {
   ok: boolean
   output: string
-  /** The stash commit holding the local changes a base merge or rebase set aside. */
+  /** The stash commit holding the local changes a base merge, rebase or switch set aside. */
   stashBackup?: string
-  /** Where a failed base merge or rebase stopped: before it finished, or while reapplying the stash after it. */
+  /**
+   * Where a failed stashed action stopped: before the merge or rebase finished, or while reapplying the stash after
+   * the merge, rebase or switch.
+   */
   mergeStep?: "merge" | "reapply"
   /** Paths a discard left in place because git can't stash them, such as nested repositories. */
   remaining?: string[]
@@ -1603,11 +1606,24 @@ export const Loom = Rpc.define({
     gitSwitch: {
       input: {
         type: "object",
-        properties: { directory, runID, branch: { type: "string" }, remote: { type: "boolean" } },
+        properties: {
+          directory,
+          runID,
+          branch: { type: "string" },
+          remote: { type: "boolean" },
+          stash: { type: "boolean" },
+        },
         required: ["directory", "runID", "branch", "remote"],
         additionalProperties: false,
       },
-      output: result,
+      output: {
+        ...result,
+        properties: {
+          ...result.properties,
+          stashBackup: { type: "string" },
+          mergeStep: { type: "string", enum: ["reapply"] },
+        },
+      },
     },
     // Each folder's GitHub repo, from its `origin`; folders without one are left out.
     githubFolderRepos: {

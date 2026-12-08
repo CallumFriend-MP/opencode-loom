@@ -848,7 +848,7 @@ export default Plugin.define({
             const repo = await commonDir(directory)
             if (!repo) return { ok: false, output: "error: Couldn't identify the repository." }
             // Stash selectors are shared by linked worktrees.
-            return await queued(`merge:${repo}`, () => mergeBase(directory, runID, branch, base, stash, !!rebase))
+            return await queued(`stash:${repo}`, () => mergeBase(directory, runID, branch, base, stash, !!rebase))
           } finally {
             busy.delete(directory)
           }
@@ -1100,24 +1100,30 @@ export default Plugin.define({
       },
 
       gitSwitch: async (input) => {
-        const { directory, runID, branch, remote } = input as {
+        const { directory, runID, branch, remote, stash } = input as {
           directory: string
           runID: string
           branch: string
           remote: boolean
+          stash?: boolean
         }
-        const switched = async () => {
-          if (!remote) return run(directory, runID, ["switch", branch])
-          // A remote branch switches to its local counterpart, creating a tracking branch the first time.
-          const local = branch.slice(branch.indexOf("/") + 1)
-          const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
-          return exists === undefined
-            ? run(directory, runID, ["switch", "--track", branch])
-            : run(directory, runID, ["switch", local])
+        if (!stash) {
+          const result = await run(directory, runID, await switchArgs(directory, branch, remote))
+          void registration.events.emit("changed", { directory })
+          return result
         }
-        const result = await switched()
-        void registration.events.emit("changed", { directory })
-        return result
+        return mutate(directory, async () => {
+          if (busy.has(directory)) return { ok: false, output: "error: Another git action is still running here." }
+          busy.add(directory)
+          try {
+            const repo = await commonDir(directory)
+            if (!repo) return { ok: false, output: "error: Couldn't identify the repository." }
+            // Stash selectors are shared by linked worktrees.
+            return await queued(`stash:${repo}`, () => switchStashed(directory, runID, branch, remote))
+          } finally {
+            busy.delete(directory)
+          }
+        })
       },
 
       githubFolderRepos: async (input) => {
@@ -1358,6 +1364,72 @@ export default Plugin.define({
       }
     }
 
+    // Stashes all local changes, untracked included, under `message` and returns the stash commit. Stash positions are
+    // shared with other worktrees, so the stash is found by its unique message rather than as stash@{0}.
+    const stashAll = async (
+      directory: string,
+      message: string,
+      step: (...args: string[]) => Promise<boolean>,
+    ): Promise<string | { error: string }> => {
+      const read = (...args: string[]) => capture(directory, args)
+      const operation = await operationInProgress(directory)
+      if (operation) return { error: `error: Finish or abort the ${operation} first.` }
+      if (!(await step("stash", "push", "--include-untracked", "-m", message))) return { error: "" }
+      const list = await read("stash", "list", "--format=%H%x09%gs")
+      const saved = list
+        ?.split("\n")
+        .find((line) => line.endsWith(`: ${message}`))
+        ?.split("\t")[0]
+      if (!saved || (await read("status", "--porcelain", "--untracked-files=normal")) !== "")
+        return { error: "error: Couldn't stash all changes. Check the worktree and stash list before continuing." }
+      return saved
+    }
+
+    const switchArgs = async (directory: string, branch: string, remote: boolean) => {
+      if (!remote) return ["switch", branch]
+      // A remote branch switches to its local counterpart, creating a tracking branch the first time.
+      const local = branch.slice(branch.indexOf("/") + 1)
+      const exists = await capture(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`])
+      return exists === undefined ? ["switch", "--track", branch] : ["switch", local]
+    }
+
+    const switchStashed = async (directory: string, runID: string, branch: string, remote: boolean) => {
+      const args = await switchArgs(directory, branch, remote)
+      const status = await capture(directory, ["status", "--porcelain", "--untracked-files=normal"])
+      if (status === undefined) return { ok: false, output: "error: Couldn't read git status." }
+      if (!status) return stream(directory, runID, "git", args)
+      const message = `Loom switch to ${args.at(-1)} (${randomUUID()})`
+      let output = ""
+      const step = async (...args: string[]) => {
+        const result = await stream(directory, runID, "git", args)
+        output += result.output + "\n"
+        return result.ok
+      }
+      const saved = await stashAll(directory, message, step)
+      if (typeof saved !== "string") return { ok: false, output: output + saved.error }
+      if (!(await step(...args))) {
+        // Still on the original branch, so the changes go back where they came from.
+        if (await step("stash", "apply", "--index", saved)) return { ok: false, output }
+        return {
+          ok: false,
+          output: `${output}error: Couldn't switch or restore local changes. Stash ${saved} (${message}) is preserved.`,
+          stashBackup: saved,
+        }
+      }
+      if (!(await step("stash", "apply", "--index", saved)))
+        return {
+          ok: false,
+          output: `${output}error: Switched, but couldn't reapply local changes. Stash ${saved} (${message}) is preserved.`,
+          mergeStep: "reapply" as const,
+          stashBackup: saved,
+        }
+      return {
+        ok: true,
+        output: `${output}Reapplied local changes. Backup kept in stash ${saved} (${message}).`,
+        stashBackup: saved,
+      }
+    }
+
     const mergeBase = async (
       directory: string,
       runID: string,
@@ -1392,19 +1464,9 @@ export default Plugin.define({
         return result.ok
       }
       if (status) {
-        const operation = await operationInProgress(directory)
-        if (operation) return fail(`Finish or abort the ${operation} first.`)
-        if (!(await step("stash", "push", "--include-untracked", "-m", message))) return { ok: false, output }
-        const list = await read("stash", "list", "--format=%H%x09%gs")
-        saved = list
-          ?.split("\n")
-          .find((line) => line.endsWith(`: ${message}`))
-          ?.split("\t")[0]
-        if (!saved || (await read("status", "--porcelain", "--untracked-files=normal")) !== "")
-          return {
-            ok: false,
-            output: `${output}error: Couldn't stash all changes. Check the worktree and stash list before continuing.`,
-          }
+        const stashed = await stashAll(directory, message, step)
+        if (typeof stashed !== "string") return { ok: false, output: output + stashed.error }
+        saved = stashed
       }
       const check = await checkMergeCheckout(directory, target)
       const backup = saved ? `\nLocal edits remain in stash ${saved} (${message}).` : ""

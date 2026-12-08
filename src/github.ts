@@ -1328,12 +1328,67 @@ type BranchPrNode = {
   reviews?: {
     nodes?: { author?: { login?: string } | null; state?: string; submittedAt?: string | null; body?: string }[]
   }
+  headRepositoryOwner?: { login?: string } | null
 }
 
 // Enough to tell whether someone else commented since the PR panel last loaded; the panel counts exactly. Issue
 // comments can't be empty, so only reviews need their body to skip the ones the panel doesn't show.
 const BRANCH_PR_COMMENT_FIELDS =
   "comments(last: 5) { nodes { author { login } createdAt } } reviews(last: 5) { nodes { author { login } state submittedAt body } }"
+const BRANCH_PR_FIELDS = `id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } ${BRANCH_PR_COMMENT_FIELDS}`
+
+const sameOwner = (a: string | undefined, b: string | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+
+/**
+ * Where a local branch's PR lives on GitHub when its name alone can't find it: the PR ref it tracks, or the branch it
+ * tracks under another name or in a fork (`gh pr checkout` sets either up for a PR from a fork). Undefined for a
+ * branch without an upstream, tracking a local branch, or tracking origin's branch of the same name.
+ */
+type BranchUpstream = { pull: number } | { head: string; owner: string }
+const branchUpstream = async (
+  directory: string,
+  branch: string,
+  originOwner: string,
+): Promise<BranchUpstream | undefined> => {
+  const output = await run("git", ["-C", directory, "config", "--get-regexp", "^(branch|remote)\\."])
+  if (output.code !== 0) return undefined
+  const config = new Map<string, string>()
+  for (const line of output.stdout.split("\n")) {
+    const space = line.indexOf(" ")
+    if (space > 0) config.set(line.slice(0, space), line.slice(space + 1).trim())
+  }
+  const merge = config.get(`branch.${branch}.merge`)
+  if (!merge) return undefined
+  const pull = /^refs\/pull\/(\d+)\/head$/.exec(merge)
+  if (pull) return { pull: Number(pull[1]) }
+  if (!merge.startsWith("refs/heads/")) return undefined
+  const head = merge.slice("refs/heads/".length)
+  const remote = config.get(`branch.${branch}.remote`)
+  if (!remote) return undefined
+  const owner = githubRepo(config.get(`remote.${remote}.url`) ?? remote)?.split("/")[0]
+  if (!owner || (head === branch && sameOwner(owner, originOwner))) return undefined
+  return { head, owner }
+}
+
+// A tracked PR ref whose PR no longer resolves fails the whole query, though every other field still answered.
+const onlyMissingTrackedPrs = (stdout: string) => {
+  try {
+    const body = JSON.parse(stdout) as { data?: unknown; errors?: { type?: string; path?: unknown[] }[] }
+    return (
+      !!body.data &&
+      !!body.errors?.length &&
+      body.errors.every(
+        (error) =>
+          error.type === "NOT_FOUND" &&
+          error.path?.length === 2 &&
+          typeof error.path[1] === "string" &&
+          /^u\d+$/.test(error.path[1]),
+      )
+    )
+  } catch {
+    return false
+  }
+}
 
 const othersCommentedAt = (node: BranchPrNode, viewer: string) => {
   const others = (author?: { login?: string } | null) => !viewer || author?.login !== viewer
@@ -1376,7 +1431,12 @@ export async function branchPullRequests(
   const meta: {
     alias: string
     repo: string
-    branches: { alias: string; branch: string; directories: string[] }[]
+    branches: {
+      alias: string
+      branch: string
+      directories: string[]
+      upstream?: { alias: string; source: BranchUpstream }
+    }[]
   }[] = []
 
   for (let i = 0; i < repoEntries.length; i++) {
@@ -1384,15 +1444,25 @@ export async function branchPullRequests(
     const [owner, name] = repo.split("/")
     if (!owner || !name) continue
     const alias = `r${i}`
-    const branchEntries: { alias: string; branch: string; directories: string[] }[] = []
+    const branchEntries: (typeof meta)[number]["branches"] = []
     const fields: string[] = ["defaultBranchRef { name }"]
     let j = 0
     for (const [branch, directories] of branchMap) {
-      const bAlias = `b${j++}`
-      branchEntries.push({ alias: bAlias, branch, directories })
+      const index = j++
+      const bAlias = `b${index}`
       fields.push(
-        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { id number title url state isDraft updatedAt baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } ${BRANCH_PR_COMMENT_FIELDS} } }`,
+        `${bAlias}: pullRequests(headRefName: ${JSON.stringify(branch)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 5) { nodes { ${BRANCH_PR_FIELDS} } }`,
       )
+      const source = await branchUpstream(directories[0]!, branch, owner)
+      const upstream = source ? { alias: `u${index}`, source } : undefined
+      if (upstream) {
+        fields.push(
+          "pull" in upstream.source
+            ? `${upstream.alias}: pullRequest(number: ${upstream.source.pull}) { ${BRANCH_PR_FIELDS} }`
+            : `${upstream.alias}: pullRequests(headRefName: ${JSON.stringify(upstream.source.head)}, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }, first: 10) { nodes { ${BRANCH_PR_FIELDS} headRepositoryOwner { login } } }`,
+        )
+      }
+      branchEntries.push({ alias: bAlias, branch, directories, ...(upstream ? { upstream } : {}) })
     }
     blocks.push(
       `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields.join(" ")} }`,
@@ -1404,7 +1474,7 @@ export async function branchPullRequests(
   const query = `query { viewer { login } ${blocks.join(" ")} }`
   const output = await run("gh", ["api", "graphql", "-f", `query=${query}`])
   if (output.code === "ENOENT") return { status: "missing", prs: {} }
-  if (output.code !== 0) {
+  if (output.code !== 0 && !onlyMissingTrackedPrs(output.stdout)) {
     const message = `${output.stderr}\n${output.stdout}`.trim()
     const loggedOut = /gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(message)
     return { status: loggedOut ? "logged-out" : "error", prs: {} }
@@ -1417,12 +1487,31 @@ export async function branchPullRequests(
     const repoData = data[entry.alias]
     if (!repoData) continue
     const defaultBranch = repoData.defaultBranchRef?.name as string | undefined
-    for (const item of entry.branches) {
-      if (defaultBranch && item.branch === defaultBranch) continue
-      const nodes = ((repoData[item.alias]?.nodes ?? []) as Partial<BranchPrNode>[]).filter(
+    const [repoOwner] = entry.repo.split("/")
+    const usable = (list: readonly (Partial<BranchPrNode> | null | undefined)[]) =>
+      list.filter(
         (node): node is BranchPrNode =>
           typeof node?.number === "number" && (node.state === "OPEN" || node.state === "MERGED"),
       )
+    for (const item of entry.branches) {
+      if (defaultBranch && item.branch === defaultBranch) continue
+      const named = usable((repoData[item.alias]?.nodes ?? []) as Partial<BranchPrNode>[])
+      const source = item.upstream?.source
+      const upstreamData = item.upstream ? repoData[item.upstream.alias] : undefined
+      const tracked = !source
+        ? []
+        : "pull" in source
+          ? usable([upstreamData as Partial<BranchPrNode> | null])
+          : // Origin's default branch is never a PR's head here, as for a branch checked out under that name.
+            sameOwner(source.owner, repoOwner) && source.head === defaultBranch
+            ? []
+            : usable((upstreamData?.nodes ?? []) as Partial<BranchPrNode>[]).filter((node) =>
+                sameOwner(node.headRepositoryOwner?.login, source.owner),
+              )
+      // A fork's branch or a PR ref only comes from checking out someone else's PR, so it's the better answer; a
+      // branch of origin pushed under another name only stands in when nothing has the local name.
+      const fork = !!source && ("pull" in source || !sameOwner(source.owner, repoOwner))
+      const nodes = fork ? (tracked.length > 0 ? tracked : named) : named.length > 0 ? named : tracked
       if (nodes.length === 0) continue
       nodes.sort((a, b) => {
         const rank = (node: BranchPrNode) => (node.state === "OPEN" ? 0 : 1)

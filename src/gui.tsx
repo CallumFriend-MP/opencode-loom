@@ -89,6 +89,7 @@ import openIn from "./icons/open-in.svg?raw"
 import pr from "./icons/pr.svg?raw"
 import prMerged from "./icons/pr-merged.svg?raw"
 import split from "./icons/split.svg?raw"
+import textSearch from "./icons/text-search.svg?raw"
 import changesCss from "./changes.css?inline"
 import css from "./tree.css?inline"
 
@@ -551,6 +552,7 @@ export default Plugin.define({
     pr,
     prMerged,
     split,
+    textSearch,
   },
   stores: {
     tree: Store.global(Schema.Struct({ collapsed: Schema.Array(Schema.String) }), { collapsed: [] }),
@@ -861,8 +863,10 @@ export default Plugin.define({
       "command.toggle": "Show sessions",
       "command.refresh": "Refresh sessions sidebar",
       search: "Search sessions",
+      "search.titles": "Search titles",
       empty: "No sessions",
-      "empty.search": "No sessions\nfound",
+      "empty.search": "No sessions found",
+      "empty.searchHistory": "Search history",
       "dialog.all": "All",
       "dialog.active": "Active",
       "dialog.new": "New",
@@ -1636,6 +1640,10 @@ export default Plugin.define({
       "git.pushed": "Pushed",
       "git.pushedTo": "Pushed to {{ref}}",
       "git.switchedTo": "Switched to {{branch}}",
+      "git.switchedWithBackup": "Switched to {{branch}} · local changes reapplied, stash backup kept",
+      "git.stashSwitch": "Stash, switch and reapply",
+      "git.fixSwitchReapplyPrompt":
+        "This folder is now on {{branch}}, but restoring the local changes afterwards failed; git's output is attached. Before switching, Loom stashed all local changes, staged and untracked included, as stash commit {{stash}}. After the switch it ran `git stash apply --index {{stash}}` once, and that run stopped partway: the worktree may hold some of the changes, conflict markers, or none of them.\n1. Don't run `git stash apply` or `git stash pop` again; changes already restored would be applied twice.\n2. Compare the worktree with the stash: `git stash show -p --include-untracked {{stash}}` lists every stashed change, and `git diff {{stash}}^1 {{stash}}^2` shows which of them were staged.\n3. Resolve conflict markers and restore the missing changes by hand, so {{branch}}'s code and the local changes both survive. Stop and ask when you can't tell what the right result is.\n4. Stage exactly what the stash had staged.\n5. Keep stash {{stash}}; don't drop it.\n6. Don't switch branches, pull, push, reset, rebase or discard changes.\n7. Tell me what you did and list any changes you couldn't restore.",
       "git.failedGeneric": "git exited with an error",
       "git.fixInSession": "Fix in new session",
       "git.fixPullPrompt":
@@ -1959,6 +1967,7 @@ export default Plugin.define({
       "prompts.name.fixRebaseStashed": "Fix a failed base rebase with stashed changes",
       "prompts.name.fixRebaseReapply": "Restore changes after a base rebase",
       "prompts.name.maintenance": "Clean up a repository",
+      "prompts.name.fixSwitchReapply": "Restore changes after a branch switch",
       "prompts.name.fixPush": "Fix a failed push",
       "prompts.name.fixCommitHook": "Fix a failed commit hook",
       "prompts.where.explainFile": "Git changes › Explain on a file header.",
@@ -1987,6 +1996,8 @@ export default Plugin.define({
         "Rebase onto base branch (hold ⌥, or Shift on Windows and Linux, in the folder menu) › Fix in new session, after Stash, rebase and reapply stops before the rebase finishes.",
       "prompts.where.fixRebaseReapply":
         "Rebase onto base branch (hold ⌥, or Shift on Windows and Linux, in the folder menu) › Fix in new session, after Stash, rebase and reapply rebases but can't reapply the stash.",
+      "prompts.where.fixSwitchReapply":
+        "Switch branch › Fix in new session, after Stash, switch and reapply switches but can't reapply the stash.",
       "prompts.where.fixPush": "Sidebar Push or Git changes › Commit & Push › Fix in new session, after a push fails.",
       "prompts.where.fixCommitHook": "Git changes › Fix in new session, when a hook blocks a commit.",
       "prompts.where.maintenance":
@@ -2113,6 +2124,13 @@ export default Plugin.define({
       return { rows, removable }
     }
     const [removableWorktrees, setRemovableWorktrees] = createSignal<ReadonlySet<string>>(new Set())
+    // The worktree list only holds what OpenCode created or last discovered, so worktrees added with git elsewhere
+    // stay hidden until a refresh; one that finds changes sends `worktree.updated`, which reloads the projects.
+    const refreshWorktrees = () => {
+      const ref = server()
+      if (!ref) return
+      for (const project of projects()) void ref.client.worktree.refresh({ projectID: project.id }).catch(() => {})
+    }
 
     type SessionInfo = Awaited<ReturnType<OpenCodeClient["session"]["get"]>>
     const sessionRow = (info: SessionInfo): SessionRow => ({
@@ -3388,6 +3406,7 @@ export default Plugin.define({
         const ref = /->\s+(\S+)/.exec(text)?.[1]
         return ref ? ctx.t("git.pushedTo", { ref }) : ctx.t("git.pushed")
       }
+      if (result.stashBackup) return ctx.t("git.switchedWithBackup", { branch: target ?? "" })
       return ctx.t("git.switchedTo", { branch: target ?? "" })
     }
 
@@ -3423,6 +3442,8 @@ export default Plugin.define({
       onDone?: (result: GitResult) => void
       /** Offers a failed run to the agent in a fresh session: the prompt sent with git's output quoted. */
       fix?: { prompt: (result: GitResult) => string; command: string; when?: (result: GitResult) => boolean }
+      /** Offers a failed run another way to go, like stashing what blocked it; replaces Fix in new session. */
+      retry?: { label: string; when: (result: GitResult) => boolean; run: () => void }
     }) => {
       const summarize = (done: GitResult) => input.summary?.(done) ?? gitSummary(input.action, done, input.target)
       const rpc = gitRpc()
@@ -3440,8 +3461,13 @@ export default Plugin.define({
         if (event.data.runID === runID) setOutput((text) => text + event.data.text)
       })
 
+      const canRetry = (done: GitResult | undefined) => done?.ok === false && !!input.retry?.when(done)
+      const retry = () => {
+        handle?.close()
+        input.retry?.run()
+      }
       const canFix = (done: GitResult | undefined) =>
-        done?.ok === false && !!input.fix && (input.fix.when?.(done) ?? true)
+        done?.ok === false && !canRetry(done) && !!input.fix && (input.fix.when?.(done) ?? true)
       const fix = () => {
         const failed = result()
         if (!input.fix || !failed) return
@@ -3461,7 +3487,11 @@ export default Plugin.define({
               description={description}
               size="fit"
               footer={
-                canFix(result()) ? (
+                canRetry(result()) ? (
+                  <ui.Button variant="submit" onClick={retry}>
+                    {input.retry!.label}
+                  </ui.Button>
+                ) : canFix(result()) ? (
                   <ui.Button variant="submit" onClick={fix}>
                     {ctx.t("git.fixInSession")}
                   </ui.Button>
@@ -3535,6 +3565,7 @@ export default Plugin.define({
               description,
               actions: [
                 { label: ctx.t("git.details"), run: show },
+                ...(canRetry(done) ? [{ label: input.retry!.label, run: retry }] : []),
                 ...(canFix(done) ? [{ label: ctx.t("git.fixInSession"), run: fix }] : []),
               ],
             })
@@ -3660,6 +3691,11 @@ export default Plugin.define({
       }
       const target = choice.remote ? choice.name.slice(choice.name.indexOf("/") + 1) : choice.name
       if (!(await confirmIfRunning(directory, ctx.t("git.title.switch")))) return
+      runSwitch(directory, target, choice)
+    }
+
+    // A switch that local changes would overwrite offers to stash them, switch, then reapply them on the new branch.
+    const runSwitch = (directory: string, target: string, choice: GitBranch, stash = false) =>
       runGit({
         action: "switch",
         directory,
@@ -3670,9 +3706,21 @@ export default Plugin.define({
             runID,
             branch: choice.name,
             remote: choice.remote,
+            ...(stash && { stash: true }),
           }) as Promise<GitResult>,
+        retry: stash
+          ? undefined
+          : {
+              label: ctx.t("git.stashSwitch"),
+              when: (done) => /would be overwritten by checkout|commit your changes or stash them/i.test(done.output),
+              run: () => runSwitch(directory, target, choice, true),
+            },
+        fix: {
+          command: `git switch ${target}`,
+          when: (done) => done.mergeStep === "reapply" && !!done.stashBackup,
+          prompt: (done) => prompt("git.fixSwitchReapplyPrompt", { branch: target, stash: done.stashBackup ?? "" }),
+        },
       })
-    }
 
     const checkoutNamed = async (directory: string, name: string) => {
       const rpc = gitRpc()
@@ -3700,18 +3748,7 @@ export default Plugin.define({
         return
       }
       if (!(await confirmIfRunning(directory, ctx.t("git.title.switch")))) return
-      runGit({
-        action: "switch",
-        directory,
-        target: name,
-        start: (rpc, runID) =>
-          rpc.gitSwitch({
-            directory,
-            runID,
-            branch: match.name,
-            remote: match.remote,
-          }) as Promise<GitResult>,
-      })
+      runSwitch(directory, name, match)
     }
 
     const desktopApps = ctx.desktop ? openAppsFor(ctx.desktop.os) : []
@@ -6145,6 +6182,9 @@ export default Plugin.define({
         ? ctx.t("filter.hiding", { states: label(hidden) })
         : ctx.t("filter.showing", { states: label(shown) })
     }
+    // The search finds nothing even before the filter narrows it, so showing all states wouldn't help.
+    const searchMissed = () =>
+      !!query().trim() && (sidebarSearch.groups() ?? []).length === 0 && sidebarSearch.globalPinIds().length === 0
     const StripFilteredList = (props: { flat?: boolean; onPick?: () => void }) => (
       <>
         <Show when={sessionFilterOn()}>
@@ -6158,12 +6198,14 @@ export default Plugin.define({
         <Show
           when={(stripSearch.groups() ?? []).length > 0 || stripSearch.globalPinIds().length > 0}
           fallback={
-            <EmptyState>
-              {sessionFilterOn() || !query().trim() ? (
-                ctx.t("filter.none")
-              ) : (
-                <span class="wts-empty-search">{ctx.t("empty.search")}</span>
-              )}
+            <EmptyState
+              actions={
+                <Show when={searchMissed()}>
+                  <SearchHistory text={query().trim()} />
+                </Show>
+              }
+            >
+              {searchMissed() ? <span class="wts-empty-search">{ctx.t("empty.search")}</span> : ctx.t("filter.none")}
             </EmptyState>
           }
         >
@@ -6177,6 +6219,11 @@ export default Plugin.define({
     const ClearSearch = (props: { set: (value: string) => void }) => (
       <ui.Button size="small" variant="ghost" onClick={() => props.set("")}>
         {ctx.t("dialog.clearSearch")}
+      </ui.Button>
+    )
+    const SearchHistory = (props: { text: string }) => (
+      <ui.Button size="small" variant="neutral" onClick={() => showMessageSearch(props.text)}>
+        {ctx.t("empty.searchHistory")}
       </ui.Button>
     )
 
@@ -6384,15 +6431,15 @@ export default Plugin.define({
             <div class="wts-search-field">
               <ui.TextInput
                 type="search"
-                label={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search")}
-                placeholder={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search")}
+                label={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search.titles")}
+                placeholder={search.messages() ? ctx.t("messages.searchShort") : ctx.t("search.titles")}
                 value={search.query()}
                 onInput={search.set}
               />
               <span class="wts-search-end">
                 <ui.Tooltip placement="bottom" value={toggleLabel()} keys={[isMac ? "⌥" : "Alt", "↵"]}>
                   <ui.IconButton
-                    icon="speech-bubble"
+                    icon={ctx.icons.textSearch}
                     size="small"
                     variant="ghost-muted"
                     label={toggleLabel()}
@@ -6463,11 +6510,17 @@ export default Plugin.define({
             >
               {(list) => (
                 <Show
-                  when={list().length > 0}
+                  when={list().length > 0 || (search.sidebar && sessionFilterOn())}
                   fallback={
                     <EmptyState
                       actions={
-                        <Show when={!search.sidebar && search.query().trim()}>{<ClearSearch set={search.set} />}</Show>
+                        <Show when={search.query().trim()}>
+                          {search.sidebar ? (
+                            <SearchHistory text={search.query().trim()} />
+                          ) : (
+                            <ClearSearch set={search.set} />
+                          )}
+                        </Show>
                       }
                     >
                       {search.sidebar && search.query().trim() ? (
@@ -6545,6 +6598,7 @@ export default Plugin.define({
       expanded: expandedPanels,
       rpc: gitRpc,
       targetOf: prTargetOf,
+      branchPrOf: branchPr,
       branchOf: (directory) => branch(directory),
       checkoutBranch: (directory, name) => void checkoutBranch(directory, name),
       gitStateOf: (directory) => gitStates()[directory],
@@ -6663,7 +6717,7 @@ export default Plugin.define({
         const tabs: PanelTab[] = []
         for (const id of input.open) {
           if (id === "pr") {
-            const pr = prTargetOf(input.session.id)
+            const pr = prTargetOf(input.session.id) ?? branchPr(input.session.directory)
             tabs.push({ id: "pr", group: "pr", title: pr ? `#${pr.number}` : ctx.t("pr.title"), closable: "compact" })
             continue
           }
@@ -6745,7 +6799,8 @@ export default Plugin.define({
         session.id,
         pendingOffers(session.id).filter((item) => samePr(item, offer)),
       )
-      const target = prTargetOf(session.id)
+      const directory = sessionsById().get(session.id)?.directory
+      const target = prTargetOf(session.id) ?? (directory ? branchPr(directory) : undefined)
       const mainOpen = tabOpen(prPanel.panelKey, session)
       const ownKey = `${ctx.id}:${agentTabId(offer)}`
       // GitHub ignores case in repo names, so a tab for the PR under other casing counts as its tab.
@@ -8975,6 +9030,7 @@ export default Plugin.define({
       setNewQuery("")
       setPrQuery("")
       setMessagesQuery("")
+      refreshWorktrees()
       const start = stores.popupTab.value.open
       const preferred =
         start === "last"
@@ -9465,6 +9521,7 @@ export default Plugin.define({
       "git.fixRebaseStashedPrompt": "prompts.name.fixRebaseStashed",
       "git.fixRebaseReapplyPrompt": "prompts.name.fixRebaseReapply",
       "git.maintenancePrompt": "prompts.name.maintenance",
+      "git.fixSwitchReapplyPrompt": "prompts.name.fixSwitchReapply",
     } as const satisfies Record<PromptKey, string>
     const PROMPT_WHERE = {
       "changes.explainPrompt": "prompts.where.explainFile",
@@ -9490,6 +9547,7 @@ export default Plugin.define({
       "git.fixRebaseStashedPrompt": "prompts.where.fixRebaseStashed",
       "git.fixRebaseReapplyPrompt": "prompts.where.fixRebaseReapply",
       "git.maintenancePrompt": "prompts.where.maintenance",
+      "git.fixSwitchReapplyPrompt": "prompts.where.fixSwitchReapply",
     } as const satisfies Record<PromptKey, string>
 
     // Starts from the user's version or the default; saving the default text (or nothing) goes back to the default.
@@ -10780,7 +10838,10 @@ export default Plugin.define({
       id: "refresh",
       title: ctx.t("command.refresh"),
       group: ctx.t("title"),
-      run: () => void load(true),
+      run: () => {
+        refreshWorktrees()
+        void load(true)
+      },
     }))
   },
 })

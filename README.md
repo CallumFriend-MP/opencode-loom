@@ -9,7 +9,7 @@ Loom replaces OpenCode Desktop's flat session list with one folder per git workt
 **[Take the interactive tour →](https://koskokos2.github.io/opencode-loom/)** Every demo on the site runs locally, and nothing is sent to GitHub.
 
 ```sh
-opencode plugin add github:koskokos2/opencode-loom
+opencode plugin add github:koskokos2/opencode-loom#main
 ```
 
 ## Somewhere in here is an unpushed commit
@@ -25,7 +25,7 @@ opencode plugin add github:koskokos2/opencode-loom
   </tr>
 </table>
 
-Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts are buttons: click ↓ to pull, ↑ to push and ✱ to open the folder's changes. Right-click a folder for its git and worktree actions, and hold <kbd>⌥</kbd> (<kbd>Shift</kbd> on Windows and Linux) in that menu to swap **Changes** for **Discard changes**, **Review PR** for **Copy PR link**, **Reveal** for **Copy path** and **Merge** for **Rebase**. Discarding moves everything uncommitted into a named stash, so `git stash apply --index` brings it back. Right-click a session to pin it to the top of its folder or of the whole sidebar; click its pin icon to unpin it.
+Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts are buttons: click ↓ to pull, ↑ to push and ✱ to open the folder's changes. Right-click a folder for its git and worktree actions, and hold <kbd>⌥</kbd> (<kbd>Shift</kbd> on Windows and Linux) in that menu to swap **Changes** for **Discard changes**, **Review PR** for **Copy PR link**, **Reveal** for **Copy path** and **Merge** for **Rebase**. Discarding moves everything uncommitted into a named stash, so `git stash apply --index` brings it back. Right-click a session to pin it to the top of its folder or of the whole sidebar; click its pin icon to unpin it. When local changes block **Switch branch**, **Stash, switch and reapply** carries them over to the new branch and keeps a named stash as a backup.
 
 ## The exclamation mark survives the fold
 
@@ -85,6 +85,10 @@ On macOS, a Quick Action starts a review straight from Slack, a browser or any o
 
 Start a session in the ticket's worktree and paste the ticket ID. While the agent works, the sidebar tells you when it needs you. Review its changes, stage what you want to keep, then **Draft** a commit message and **Commit & Push**. When the agent opens the PR, it appears in the side panel.
 
+## When Git fails, the agent picks it up
+
+When a pull, merge, rebase, branch switch, commit or push fails, Loom offers **Fix in new session**. It opens a session in the same folder with Git's output attached and an instruction to finish the job without losing local work, asking you when the right result isn't clear. A commit blocked by a hook sends your draft message along too. The repository maintenance reminder works the same way with **Clean up in new session**. Edit any of these instructions in **Settings › Loom › Agent prompts**.
+
 ## Your new favorite diff viewer
 
 <table>
@@ -106,7 +110,7 @@ Open **Git changes** with ✱ to review the agent's edits before you commit:
 
 <img src="docs/readme/pr-panel.png" alt="The PR panel with review threads, Fix and Ask buttons, and reviewer status">
 
-The PR panel splits the review into **Threads**, **Conversation**, **Checks** and **Description**. Blockers such as conflicts, failing checks or a branch that's behind sit under the header, each with its fix. New comments are marked until you've read them, and the panel refreshes every 30 seconds.
+The PR panel splits the review into **Threads**, **Conversation**, **Checks** and **Description**. Blockers such as conflicts, failing checks or a branch that's behind sit under the header, each with its fix. New comments are marked until you've read them, and the panel refreshes every 30 seconds. A PR tab that hasn't been given a PR shows the one for the folder's branch, including a PR from a fork checked out with **Review PR**.
 
 A PR you opened without checking it out still shows its own diff. Click its line counts or a thread's file name, and Changes fetches the PR from GitHub and shows its commits. The folder stays on its branch, and **Viewed** and **Comment on PR** still work. Click × next to the PR number to go back to the folder's own changes.
 
@@ -119,10 +123,12 @@ A PR you opened without checking it out still shows its own diff. Click its line
 With the [OpenCode V2 CLI](https://opencode.ai/docs/#cli), run:
 
 ```sh
-opencode plugin add github:koskokos2/opencode-loom
+opencode plugin add github:koskokos2/opencode-loom#main
 ```
 
 OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the message box to open Sessions. If you're switching from a local checkout, first remove its path from `plugins` in your global `opencode.json(c)`.
+
+Because the command follows `main`, OpenCode checks for a new version on startup and every 24 hours, then installs and reloads it. If an update fails to load, the previous version keeps running. Installed Loom without `#main`? Then it stays on that version until you run `opencode plugin update`. To get automatic updates, run `opencode plugin remove github:koskokos2/opencode-loom` and add it again with the command above.
 
 On macOS, you can also click **Install** next to **Review PRs from other apps** in **Settings › Loom** to start reviews from a PR link in any app.
 

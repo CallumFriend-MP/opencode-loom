@@ -36,6 +36,7 @@ export const EDITABLE_PROMPTS = [
   { key: "git.fixRebaseStashedPrompt", group: "git", vars: ["branch", "base", "stash"] },
   { key: "git.fixRebaseReapplyPrompt", group: "git", vars: ["branch", "base", "stash"] },
   { key: "git.maintenancePrompt", group: "git", vars: ["repo"] },
+  { key: "git.fixSwitchReapplyPrompt", group: "git", vars: ["branch", "stash"] },
 ] as const
 
 export type PromptKey = (typeof EDITABLE_PROMPTS)[number]["key"]

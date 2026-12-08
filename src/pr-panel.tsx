@@ -332,6 +332,8 @@ export function createPrPanel(
     }
     /** The pull request shown for each session, kept across reloads. */
     targetOf: (sessionID: string) => PrTarget | undefined
+    /** The PR of the folder's checked-out branch, shown by a session's PR tab that has no PR of its own. */
+    branchPrOf?: (directory: string) => PrTarget | undefined
     /** The folder's checked-out branch, if known. */
     branchOf: (directory: string) => string | undefined
     checkoutBranch: (directory: string, branch: string) => void
@@ -387,7 +389,12 @@ export function createPrPanel(
   // Without `pr`, the session's own PR tab (`targetOf`, under `panelKey`); with it, an extra tab for that PR under
   // `tabKey`.
   function View(props: { sessionID: string; directory: string; pr?: PrTarget; tabKey?: string }): JSX.Element {
-    const target = () => props.pr ?? deps.targetOf(props.sessionID)
+    // Keeps the same PR when its source refreshes, since a new target resets the view.
+    const target = createMemo(
+      (): PrTarget | undefined => props.pr ?? deps.targetOf(props.sessionID) ?? deps.branchPrOf?.(props.directory),
+      undefined,
+      { equals: (a, b) => a?.repo === b?.repo && a?.number === b?.number },
+    )
     const tabKey = () => props.tabKey ?? panelKey
     const memoryKey = () => `${props.sessionID}\n${tabKey()}`
     // Reconciled by stable id so 30s polls update in place without remounting threads or stealing reply focus.
