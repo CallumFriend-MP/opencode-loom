@@ -893,6 +893,17 @@
   opacity: 0.42;
 }
 
+.wts-flat .wts-session-row .wts-pin svg,
+.wts-flat .wts-session-row .wts-pin [data-component="icon"] {
+  width: 12px;
+  height: 12px;
+}
+
+.wts-flat .wts-session-row .wts-pin:hover,
+.wts-flat .wts-session-row .wts-pin:focus-visible {
+  opacity: 1;
+}
+
 .wts-flat .wts-more {
   padding-left: 20px;
 }
@@ -1304,8 +1315,16 @@
 }
 
 .wts-pin {
+  display: flex;
   flex-shrink: 0;
   opacity: 0.5;
+  cursor: pointer;
+}
+
+.wts-session-row .wts-pin:hover,
+.wts-session-row .wts-pin:focus-visible {
+  opacity: 1;
+  outline: none;
 }
 
 .wts-unread .wts-label {
@@ -1330,7 +1349,10 @@
   z-index: 1000;
   display: flex;
   flex-direction: column;
+  /* Its own width, not what's left of the window, so the menu can be measured and pulled back from the edge. */
+  width: max-content;
   min-width: 160px;
+  max-width: calc(100vw - 16px);
   padding: 2px;
   border-radius: 6px;
   background: var(--v2-background-bg-layer-01, #1f1f1f);
@@ -1350,7 +1372,20 @@
   color: inherit;
   font: inherit;
   text-align: left;
+  white-space: nowrap;
   cursor: default;
+}
+
+.wts-menu-label {
+  display: grid;
+}
+
+.wts-menu-label > span {
+  grid-area: 1 / 1;
+}
+
+.wts-menu-label-hidden {
+  visibility: hidden;
 }
 
 .wts-menu-item-highlight,
@@ -2927,6 +2962,10 @@
   opacity: 0.6;
 }
 
+.wpr button.wpr-behind-button[aria-busy="true"]:not([data-component])::before {
+  margin-right: 0;
+}
+
 .wpr-behind-menu {
   right: auto;
   color: var(--v2-text-text-base, currentColor);
@@ -3091,6 +3130,10 @@
 
 .wpr-rev-glyph[data-state="changes"] {
   color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-rev-glyph[data-state="dismissed"] {
+  opacity: 0.55;
 }
 
 .wpr-rev-glyph[data-state="pending"] {
@@ -3436,6 +3479,10 @@
 
 .wpr-check-status[data-status="fail"] {
   color: var(--syntax-diff-delete, #f85149);
+}
+
+.wpr-check-status[data-status="cancelled"] {
+  color: var(--v2-text-text-muted, color-mix(in srgb, currentColor 65%, transparent));
 }
 
 .wpr-check-status[data-status="pending"] {
@@ -4669,6 +4716,7 @@
   animation: wts-spin 0.8s linear infinite;
 }
 
+.wpr button[aria-busy="true"]:not([data-component]) > svg,
 .wcp button[aria-busy="true"]:not([data-component]) > svg {
   display: none;
 }
@@ -4749,6 +4797,32 @@
 .wts-review-sub [data-tone="info"],
 .wts-pr-folder[data-tone="info"] {
   color: var(--wcp-check-blue, #3b6fd1);
+}
+
+.wts-review-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--border-weak-base, rgba(127, 127, 127, 0.3));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-weak, inherit);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wts-review-mode:hover {
+  background: var(--surface-raised-base-hover, rgba(127, 127, 127, 0.12));
+}
+
+.wts-review-mode[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 60%, transparent);
+  background: color-mix(in srgb, var(--syntax-diff-add, #3fb950) 14%, transparent);
+  color: var(--syntax-diff-add, #3fb950);
 }
 
 .wts-review-badge {

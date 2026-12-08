@@ -553,9 +553,19 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       viewerLatestReview { state }
       body
       headRefOid
+      baseRefOid
       author { login __typename avatarUrl(size: 64) url ... on User { name } }
       latestOpinionatedReviews(first: 20) {
         nodes { author { login avatarUrl(size: 64) url ... on User { name } } state submittedAt }
+      }
+      dismissals: timelineItems(itemTypes: [REVIEW_DISMISSED_EVENT], last: 50) {
+        nodes {
+          ... on ReviewDismissedEvent {
+            createdAt
+            previousReviewState
+            review { author { login avatarUrl(size: 64) url ... on User { name } } }
+          }
+        }
       }
       reviewRequests(first: 20) {
         nodes {
@@ -656,7 +666,7 @@ type CheckContextNode =
     }
 
 const PASS_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"])
-const CHECK_ORDER: Record<PrCheck["status"], number> = { fail: 0, pending: 1, pass: 2 }
+const CHECK_ORDER: Record<PrCheck["status"], number> = { fail: 0, cancelled: 1, pending: 2, pass: 3 }
 
 const parseCheck = (node: CheckContextNode): PrCheck | undefined => {
   if (node.__typename === "CheckRun") {
@@ -665,7 +675,9 @@ const parseCheck = (node: CheckContextNode): PrCheck | undefined => {
         ? "pending"
         : node.conclusion && PASS_CONCLUSIONS.has(node.conclusion)
           ? "pass"
-          : "fail"
+          : node.conclusion === "CANCELLED"
+            ? "cancelled"
+            : "fail"
     const start = node.startedAt ? Date.parse(node.startedAt) : Number.NaN
     const end = node.completedAt ? Date.parse(node.completedAt) : Number.NaN
     const duration =
@@ -786,22 +798,50 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   }
 
   const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup
-  // Keep the latest entry when GitHub reports multiple runs with the same check name.
-  const checkByName = new Map<string, PrCheck>()
-  for (const node of (rollup?.contexts?.nodes ?? []) as CheckContextNode[]) {
-    const parsed = parseCheck(node)
-    if (parsed) checkByName.set(parsed.name, parsed)
-  }
-  const checkItems: PrCheck[] = [...checkByName.values()].sort(
-    (a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status] || a.name.localeCompare(b.name),
-  )
+  // Every check GitHub counts toward the commit's status, so the list and its counts agree with GitHub's. That includes
+  // runs a newer run superseded, which can share names with the newer run's checks.
+  const checkItems: PrCheck[] = ((rollup?.contexts?.nodes ?? []) as (CheckContextNode | null)[])
+    .flatMap((node) => (node ? (parseCheck(node) ?? []) : []))
+    .sort((a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status] || a.name.localeCompare(b.name))
 
   const reviewerMap = new Map<string, PrReviewer>()
-  for (const review of (pr.latestOpinionatedReviews?.nodes ?? []) as {
-    author: (ActorNode & { url?: string; name?: string | null }) | null
+  type Author = (ActorNode & { url?: string; name?: string | null }) | null
+  const profile = (author: NonNullable<Author>) => ({
+    ...(author.name ? { name: author.name } : {}),
+    ...(author.avatarUrl ? { avatarUrl: author.avatarUrl } : {}),
+    ...(author.url ? { url: author.url } : {}),
+  })
+  const opinionated = (pr.latestOpinionatedReviews?.nodes ?? []) as {
+    author: Author
     state: string
     submittedAt?: string | null
+  }[]
+  const opinionatedLogins = new Set(opinionated.map((review) => review.author?.login))
+  // A dismissed review drops out of latestOpinionatedReviews, so a dismissal only fills in reviewers missing from it.
+  for (const event of (pr.dismissals?.nodes ?? []) as {
+    createdAt?: string
+    previousReviewState?: string
+    review?: { author: Author } | null
   }[]) {
+    const author = event.review?.author
+    if (!author?.login || author.login === prAuthor || opinionatedLogins.has(author.login)) continue
+    const previous =
+      event.previousReviewState === "APPROVED"
+        ? "approved"
+        : event.previousReviewState === "CHANGES_REQUESTED"
+          ? "changes"
+          : undefined
+    reviewerMap.set(author.login, {
+      login: author.login,
+      state: "dismissed",
+      ...profile(author),
+      dismissed: {
+        ...(event.createdAt ? { at: Date.parse(event.createdAt) } : {}),
+        ...(previous ? { previous } : {}),
+      },
+    })
+  }
+  for (const review of opinionated) {
     const author = review.author
     if (!author?.login || author.login === prAuthor) continue
     const state =
@@ -810,9 +850,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     reviewerMap.set(author.login, {
       login: author.login,
       state,
-      ...(author.name ? { name: author.name } : {}),
-      ...(author.avatarUrl ? { avatarUrl: author.avatarUrl } : {}),
-      ...(author.url ? { url: author.url } : {}),
+      ...profile(author),
       ...(review.submittedAt ? { at: Date.parse(review.submittedAt) } : {}),
     })
   }
@@ -830,15 +868,17 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     // A team is listed by its display name; its org/slug goes in the hover card.
     const login = reviewer?.login ?? reviewer?.name ?? undefined
     if (!reviewer || !login || login === prAuthor) continue
+    const previous = reviewerMap.get(login)
     reviewerMap.set(login, {
       login,
       state: "pending",
+      ...(previous?.dismissed ? { dismissed: previous.dismissed } : {}),
       ...(team ? { team: true, slug: reviewer.combinedSlug } : reviewer.name ? { name: reviewer.name } : {}),
       ...(reviewer.avatarUrl ? { avatarUrl: reviewer.avatarUrl } : {}),
       ...(reviewer.url ? { url: reviewer.url } : {}),
     })
   }
-  const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, pending: 2 }
+  const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, dismissed: 2, pending: 3 }
   const reviewers: PrReviewer[] = [...reviewerMap.values()].sort(
     (a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login),
   )
@@ -898,6 +938,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       viewerReview: pr.viewerLatestReview?.state ?? "",
       description: typeof pr.body === "string" ? pr.body : "",
       headSha: typeof pr.headRefOid === "string" ? pr.headRefOid : "",
+      ...(typeof pr.baseRefOid === "string" && pr.baseRefOid ? { baseSha: pr.baseRefOid } : {}),
       fork: !!pr.isCrossRepository,
       merge: {
         canMerge: ["ADMIN", "MAINTAIN", "WRITE"].includes(repoNode.viewerPermission),

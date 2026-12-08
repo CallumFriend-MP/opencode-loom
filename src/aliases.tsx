@@ -395,8 +395,8 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
     onBack: () => void
     /** `remember` is set when the user ticked the step's "don't ask again" box. */
     onPick: (choice: AliasChoice, remember: boolean) => void
-    /** Label of the "don't ask again" box, naming where the step was opened from. */
-    rememberLabel: string
+    /** Tooltip of the "don't ask again" box, naming where the step was opened from. */
+    rememberHint: string
     /** Shown at the end of the step's header, such as a shortcuts button. */
     end?: JSX.Element
   }): JSX.Element {
@@ -478,9 +478,9 @@ export function createAliases(ctx: Context, deps: AliasesDeps) {
             </div>
           </Show>
         </div>
-        <label class="wla-remember" title={ctx.t("aliases.rememberHint")}>
+        <label class="wla-remember" title={props.rememberHint}>
           <input type="checkbox" checked={remember()} onChange={(event) => setRemember(event.currentTarget.checked)} />
-          <span>{props.rememberLabel}</span>
+          <span>{ctx.t("aliases.remember")}</span>
         </label>
       </div>
     )

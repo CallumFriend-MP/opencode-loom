@@ -25,7 +25,7 @@ opencode plugin add github:koskokos2/opencode-loom
   </tr>
 </table>
 
-Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts are buttons: click ↓ to pull, ↑ to push and ✱ to open the folder's changes.
+Each worktree gets a folder with its branch and ↓ ↑ ✱ counts. The counts are buttons: click ↓ to pull, ↑ to push and ✱ to open the folder's changes. Right-click a folder for its git and worktree actions, and hold <kbd>⌥</kbd> (<kbd>Shift</kbd> on Windows and Linux) in that menu to swap **Changes** for **Discard changes**, **Review PR** for **Copy PR link**, **Reveal** for **Copy path** and **Merge** for **Rebase**. Discarding moves everything uncommitted into a named stash, so `git stash apply --index` brings it back. Right-click a session to pin it to the top of its folder or of the whole sidebar; click its pin icon to unpin it.
 
 ## The exclamation mark survives the fold
 
@@ -73,7 +73,9 @@ History uses OpenCode's experimental full-text index, which is off by default. A
 
 ## Review their code. Keep your place.
 
-Copy a PR link and run **Review pull request**. Loom checks it out in a review worktree, so your own work stays on its branch, and opens the PR panel beside a new session. Select lines to ask the agent or comment on the PR, tick **Viewed** as you go, then approve or request changes.
+Copy a PR link, press <kbd>Shift+Tab</kbd> in the message box to open Sessions, press <kbd>Tab</kbd> until you reach **PRs** and paste it. Loom checks it out in a review worktree, so your own work stays on its branch, and opens the PR panel beside a new session. Select lines to ask the agent or comment on the PR, tick **Viewed** as you go, then approve or request changes.
+
+On macOS, a Quick Action starts a review straight from Slack, a browser or any other app. Click **Install** next to **Review PRs from other apps** in **Settings › Loom**, then right-click a GitHub PR link and choose **Services › Review PR in Loom**. It copies the link, brings OpenCode forward and presses <kbd>⌘⌥⇧E</kbd> (Loom's **Review pull request** command), so the PRs tab opens with the link in its search. The first time, macOS asks for Accessibility access so the shortcut can be pressed; allow it under **System Settings › Privacy & Security › Accessibility**. The link stays on your clipboard. The Quick Action presses the default shortcut, so it stops working if you rebind **Review pull request**.
 
 ## Resolve the threads. Land your PR.
 
@@ -94,7 +96,7 @@ Start a session in the ticket's worktree and paste the ticket ID. While the agen
 
 Open **Git changes** with ✱ to review the agent's edits before you commit:
 
-- Unstaged, staged, uncommitted, the agent's last turn, or the branch's commits
+- Unstaged, staged, uncommitted, the agent's last turn, the branch's commits, or a PR's commits without checking it out
 - Moved code, changed words and the enclosing function, all marked
 - Images compared side by side, by swipe or by onion skin
 - Stage or discard by file, hunk or line
@@ -106,9 +108,11 @@ Open **Git changes** with ✱ to review the agent's edits before you commit:
 
 The PR panel splits the review into **Threads**, **Conversation**, **Checks** and **Description**. Blockers such as conflicts, failing checks or a branch that's behind sit under the header, each with its fix. New comments are marked until you've read them, and the panel refreshes every 30 seconds.
 
+A PR you opened without checking it out still shows its own diff. Click its line counts or a thread's file name, and Changes fetches the PR from GitHub and shows its commits. The folder stays on its branch, and **Viewed** and **Comment on PR** still work. Click × next to the PR number to go back to the folder's own changes.
+
 ## Make it your own
 
-**Settings › Loom** covers the layout (grouped by folder or most recent first), what each folder row shows, model aliases, which editor **Open in** uses, and the agent prompts behind **Ask**, **Fix**, **Fix CI** and the other actions. Turn off **Show in left sidebar** to get OpenCode's own list back while keeping the Sessions pop-up.
+**Settings › Loom** covers the layout (grouped by folder or most recent first), what each folder row shows, model aliases, which editor **Open in** uses, repository maintenance reminders, and the agent prompts behind **Ask**, **Fix**, **Fix CI** and the other actions. Turn off **Show in left sidebar** to get OpenCode's own list back while keeping the Sessions pop-up.
 
 ## Install
 
@@ -119,6 +123,8 @@ opencode plugin add github:koskokos2/opencode-loom
 ```
 
 OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the message box to open Sessions. If you're switching from a local checkout, first remove its path from `plugins` in your global `opencode.json(c)`.
+
+On macOS, you can also click **Install** next to **Review PRs from other apps** in **Settings › Loom** to start reviews from a PR link in any app.
 
 | Requirement                  | Status       | Notes                                                                                                                                 |
 | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -132,6 +138,7 @@ OpenCode picks it up without a restart. Press <kbd>Shift+Tab</kbd> in the messag
 
 - **Only git, gh and your Linear MCP server use the network.** Loom runs them with your existing credentials and has no account, server or analytics of its own.
 - **Loom never pulls, pushes or prunes on its own.** It fetches each repo every three minutes while OpenCode is focused, and reads status without taking git's lock.
+- **It tells you when a repo needs housekeeping.** Loom counts each repo's local branches and stashes, checks for piled-up loose objects or pack files and a failed background `git gc`, and notices performance warnings in the output of the git commands it runs. When it finds one of these (more than 300 branches or 50 stashes by default), a reminder stays on screen until you act on it. **Clean up in new session** hands the findings to an agent, which tidies up git's own storage and asks before deleting any branch or stash. A closed reminder returns at most once a day. **Mute** silences that repo until you unmute it in **Settings › Loom › Repository maintenance**, where you can also change the limits.
 - **It falls back cleanly.** Plugins have no supported way to add to the left sidebar, so Loom attaches to the app's markup. If an OpenCode update changes it, the built-in list comes back with a notice, and the Sessions pop-up keeps working.
 - **Pins, unread marks and settings belong to Loom.** They survive restarts, but OpenCode's built-in list doesn't see them.
 

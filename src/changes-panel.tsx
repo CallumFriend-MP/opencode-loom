@@ -49,6 +49,7 @@ import type {
   GitResult,
   ImageSide,
   Loom,
+  PrFetch,
 } from "./rpc"
 
 type Rpc = RpcClient<typeof Loom>
@@ -813,6 +814,14 @@ export type ChangesPanelDeps = {
   commitBase?: (directory: string) => string | undefined
   /** The open or draft PR for the folder's checked-out branch, with its head and base commits on GitHub. */
   pullRequest?: (directory: string) => BranchPullRequest | undefined
+  /**
+   * A PR the session's panel shows from GitHub without checking it out: its commits stand in for the branch's, and
+   * the folder's own changes aren't shown until it's cleared.
+   */
+  prPreview?: {
+    get: (sessionID: string) => BranchPullRequest | undefined
+    clear: (sessionID: string) => void
+  }
   /** Called after Commit & Push pushed. */
   pushed?: () => void
   fixPush: (directory: string, branch: string | undefined, output: string) => void
@@ -880,6 +889,37 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       ),
     )
     createEffect(on(commitView, (view) => view && setTurnView(false), { defer: true }))
+    const preview = createMemo(() => deps.prPreview?.get(props.sessionID), undefined, {
+      equals: (a, b) =>
+        a?.repo === b?.repo &&
+        a?.number === b?.number &&
+        a?.branch === b?.branch &&
+        a?.base === b?.base &&
+        a?.headSha === b?.headSha &&
+        a?.baseSha === b?.baseSha &&
+        a?.id === b?.id,
+    })
+    const previewKey = () => {
+      const pr = preview()
+      return pr ? `${pr.repo}#${pr.number}` : undefined
+    }
+    // A preview only has commits to show; leaving it returns to the folder's own changes.
+    createEffect(
+      on(previewKey, (key, previous) => {
+        if (key && ((previous !== undefined && key !== previous) || !untrack(commitView))) setCommitView("all")
+        else if (!key && previous) setCommitView(undefined)
+      }),
+    )
+    const [previewStatus, setPreviewStatus] = createSignal<{ fetching: true } | { error: string }>()
+    const previewFetching = () => {
+      const status = previewStatus()
+      return !!preview() && !!status && "fetching" in status
+    }
+    const previewError = () => {
+      const status = previewStatus()
+      return preview() && status && "error" in status ? status.error : undefined
+    }
+    const exitPreview = () => deps.prPreview?.clear(props.sessionID)
     const mode = (): DiffMode => (turnView() ? "turn" : commitView() ? "range" : workMode())
     // Commit views and the agent turn show changes that can't be staged, discarded or committed from here.
     const readOnly = () => turnView() || !!commitView()
@@ -1169,7 +1209,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       } catch (cause) {
         if (current === generation) setError(cause instanceof Error ? cause.message : String(cause))
       }
-      if (commitView()) void loadCommits()
+      if (commitView()) void loadCommits({ poll: true })
     }
     // One refresh runs at a time: a status of a very large change can take seconds, and overlapping ones only slow
     // each other down. Requests meanwhile share a single follow-up, which resolves once it has the newer state.
@@ -1198,30 +1238,69 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     // Set by a request to show all commits; whichever load finishes next applies it, as an earlier one may be
     // superseded by a base change.
     let wantAllCommits = false
-    const commitBase = () => deps.commitBase?.(props.directory) || undefined
-    const pullRequest = () => deps.pullRequest?.(props.directory)
+    const commitBase = () => preview()?.base ?? (deps.commitBase?.(props.directory) || undefined)
+    const pullRequest = () => preview() ?? deps.pullRequest?.(props.directory)
     const prBaseSha = () => pullRequest()?.baseSha
-    const commitsKey = (directory: string, base: string | undefined) => `${directory}\n${base ?? ""}`
-    const loadCommits = async () => {
+    const commitsKey = (directory: string, base: string | undefined, head?: string) =>
+      `${directory}\n${base ?? ""}\n${head ?? ""}`
+    // A preview's commits change only with its PR details, so polls leave them alone instead of asking GitHub again.
+    const loadCommits = async (options?: { poll?: boolean }) => {
       const rpc = deps.rpc()
       if (!rpc) return
+      const pr = preview()
+      if (pr && options?.poll) return
       const current = ++commitsGeneration
       const base = commitBase()
       const baseSha = untrack(prBaseSha)
+      const directory = props.directory
+      let head: string | undefined
+      if (pr) {
+        if (!untrack(() => commits())) setPreviewStatus({ fetching: true })
+        const fetched = (await rpc
+          .gitFetchPr({
+            directory,
+            repo: pr.repo,
+            number: pr.number,
+            ...(pr.headSha ? { headSha: pr.headSha } : {}),
+            ...(pr.base ? { base: pr.base } : {}),
+            ...(pr.baseSha ? { baseSha: pr.baseSha } : {}),
+          })
+          .catch((cause: unknown) => ({ ok: false, reason: "error", output: String(cause) }))) as PrFetch
+        if (current !== commitsGeneration) return
+        if (!fetched.ok) {
+          setPreviewStatus({
+            error:
+              fetched.reason !== "mismatch"
+                ? `${ctx.t("changes.previewFailed", { number: pr.number })}\n${fetched.output}`
+                : fetched.output
+                  ? ctx.t("changes.previewMismatch", { number: pr.number, other: pr.repo, repo: fetched.output })
+                  : ctx.t("review.noRepo"),
+          })
+          return
+        }
+        head = fetched.head
+      }
+      setPreviewStatus(undefined)
       const result = (await rpc
-        .gitCommits({ directory: props.directory, ...(base ? { base } : {}), ...(baseSha ? { baseSha } : {}) })
+        .gitCommits({
+          directory,
+          ...(base ? { base } : {}),
+          ...(baseSha ? { baseSha } : {}),
+          ...(head ? { head } : {}),
+        })
         .catch(() => undefined)) as BranchCommits | undefined
       if (current !== commitsGeneration || !result) return
-      putLru(commitsCache, commitsKey(props.directory, base), result, DIR_CACHE_MAX)
+      putLru(commitsCache, commitsKey(directory, base, pr?.headSha), result, DIR_CACHE_MAX)
       setCommits(result)
       if (wantAllCommits) {
         wantAllCommits = false
         if (result.commits.length > 0) setCommitView("all")
       }
       // A commit that left the branch (amend, rebase) falls back to all commits, and no commits to the working copy.
+      // A preview keeps "all" even when empty, as it has no working copy to fall back to.
       const view = commitView()
       if (view && view !== "all" && !result.commits.some((entry) => entry.sha === view)) setCommitView("all")
-      if (commitView() && result.commits.length === 0) setCommitView(undefined)
+      if (commitView() && result.commits.length === 0 && !pr) setCommitView(undefined)
     }
 
     // A commit range's files only change when the range does, so they load once per range.
@@ -1303,7 +1382,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         setChanges({ loaded: false, branch: undefined, files: [], total: 0 })
         bumpFiles()
       }
-      setCommits(getLru(commitsCache, commitsKey(directory, untrack(commitBase))))
+      setCommits(getLru(commitsCache, commitsKey(directory, untrack(commitBase), untrack(preview)?.headSha)))
       // This effect also re-runs when the RPC client or commit base changes (startLoad and loadCommits read them); only
       // a real folder change drops the commit view, so the one restored for this session survives startup.
       if (directoryShown !== undefined && directoryShown !== directory) setCommitView(undefined)
@@ -1966,11 +2045,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const pr = pullRequest()
       const list = commits()
       if (commitView() !== "all" || !pr?.headSha || !pr.baseSha || !list?.head) return undefined
+      const previewing = !!preview()
       const reason =
         list.head !== pr.headSha
-          ? ctx.t("changes.prCommentBehind")
+          ? ctx.t(previewing ? "changes.prCommentPreviewStale" : "changes.prCommentBehind", { number: pr.number })
           : list.baseSha !== pr.baseSha
-            ? ctx.t("changes.prCommentBase")
+            ? ctx.t(previewing ? "changes.prCommentPreviewBase" : "changes.prCommentBase")
             : deps.prefs.ignoreWhitespace()
               ? ctx.t("changes.prCommentWhitespace")
               : undefined
@@ -2089,7 +2169,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     createEffect(() => {
       const req = deps.revealTarget?.()
       if (!req || req.sessionID !== props.sessionID || req.seq === lastRevealSeq || !visible()) return
-      const working = changes.files.find((item) => item.path === req.path)
+      const working = !preview() && changes.files.find((item) => item.path === req.path)
       if (working) {
         if (commitView()) setCommitView(undefined)
         setTurnView(false)
@@ -2104,7 +2184,8 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         setCommitView("all")
         return
       }
-      if (rangeFiles.files.some((item) => item.path === req.path)) {
+      // The list still shown may be the previous view's, so wait for this range's files.
+      if (rangeLoaded() && rangeFiles.files.some((item) => item.path === req.path)) {
         lastRevealSeq = req.seq
         setQuery("")
         resetFilters()
@@ -2416,6 +2497,17 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         />
       </Show>
     )
+    // Branch names share prefixes and differ at the end, so the start shrinks and the tail always shows.
+    const BranchName = (nameProps: { name: string }) => {
+      const tail = () => nameProps.name.slice(-Math.min(BRANCH_TAIL, Math.floor(nameProps.name.length / 2)))
+      const head = () => nameProps.name.slice(0, nameProps.name.length - tail().length)
+      return (
+        <span class="wcp-branch-name" title={nameProps.name}>
+          <span class="wcp-branch-start">{head()}</span>
+          <span class="wcp-branch-end">{tail()}</span>
+        </span>
+      )
+    }
     // How long ago a commit was made, such as "now", "5m", "3h" or "2d", like session times in the sidebar.
     const commitAge = (time: number) => {
       const minutes = Math.round((Date.now() - time) / 60_000)
@@ -2477,7 +2569,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       const currentRange = range()
       if (currentRange) {
         const commit = viewedCommit()
-        const label = commit ? `Commit ${commit.sha.slice(0, 8)} (${commit.subject})` : "Branch commits"
+        const pr = preview()
+        const label = commit
+          ? `Commit ${commit.sha.slice(0, 8)} (${commit.subject})`
+          : pr
+            ? `Pull request ${pr.repo}#${pr.number}, not checked out`
+            : "Branch commits"
         return `${label} · ${file.path} (git diff ${currentRange.from}..${currentRange.to} -- ${file.path})`
       }
       const currentMode = workMode()
@@ -3197,6 +3294,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                       class="wcp-mode-option"
                       onPointerEnter={() => setCommitsOpen(false)}
                       onClick={() => {
+                        exitPreview()
                         setWorkMode(value)
                         setCommitView(undefined)
                         setTurnView(false)
@@ -3220,6 +3318,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                     title={ctx.t("changes.mode.turnHint")}
                     onPointerEnter={() => setCommitsOpen(false)}
                     onClick={() => {
+                      exitPreview()
                       setCommitView(undefined)
                       setTurnView(true)
                       setMenuOpen(false)
@@ -3319,29 +3418,47 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
               </div>
             </Show>
           </div>
-          <Show when={changes.branch}>
-            {(name) => {
-              // Branch names share prefixes and differ at the end, so the start shrinks and the tail always shows.
-              const tail = () => name().slice(-Math.min(BRANCH_TAIL, Math.floor(name().length / 2)))
-              const head = () => name().slice(0, name().length - tail().length)
-              return (
-                <span class="wcp-branch-slot" ref={(element) => (branchEl = element)}>
-                  <ui.Button
-                    variant="ghost"
+          <Show
+            when={preview()}
+            fallback={
+              <Show when={changes.branch}>
+                {(name) => (
+                  <span class="wcp-branch-slot" ref={(element) => (branchEl = element)}>
+                    <ui.Button
+                      variant="ghost"
+                      size="small"
+                      onClick={() => deps.switchBranch(props.directory)}
+                      class="wcp-branch"
+                    >
+                      <ui.Icon name="branch" size="small" class="wcp-branch-icon" />
+                      <BranchName name={name()} />
+                      <ui.Icon name="chevron-down" size="small" class="wcp-chevron" />
+                    </ui.Button>
+                  </span>
+                )}
+              </Show>
+            }
+          >
+            {(pr) => (
+              <span class="wcp-branch-slot wcp-preview" ref={(element) => (branchEl = element)}>
+                <ui.Tooltip value={ctx.t("changes.previewHint", { number: pr().number, branch: pr().branch })}>
+                  <span class="wcp-branch wcp-preview-chip">
+                    <ui.Icon name={deps.icons.pr} size="small" class="wcp-branch-icon" />
+                    <span class="wcp-preview-number">#{pr().number}</span>
+                    <BranchName name={pr().branch} />
+                  </span>
+                </ui.Tooltip>
+                <ui.Tooltip value={ctx.t("changes.previewExit")}>
+                  <ui.IconButton
+                    icon="close-small"
                     size="small"
-                    onClick={() => deps.switchBranch(props.directory)}
-                    class="wcp-branch"
-                  >
-                    <ui.Icon name="branch" size="small" class="wcp-branch-icon" />
-                    <span class="wcp-branch-name" title={name()}>
-                      <span class="wcp-branch-start">{head()}</span>
-                      <span class="wcp-branch-end">{tail()}</span>
-                    </span>
-                    <ui.Icon name="chevron-down" size="small" class="wcp-chevron" />
-                  </ui.Button>
-                </span>
-              )
-            }}
+                    variant="ghost-muted"
+                    label={ctx.t("changes.previewExit")}
+                    onClick={exitPreview}
+                  />
+                </ui.Tooltip>
+              </span>
+            )}
           </Show>
           <Show when={fold() < 1}>
             <span class="wcp-context-slot" ref={(element) => (contextEl = element)}>
@@ -3654,10 +3771,15 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
           when={turnView() ? turnFiles.loaded : commitView() ? rangeLoaded() : changes.loaded}
           fallback={
             <div class="wcp-empty wcp-empty-state">
-              <Show when={!error()} fallback={error()}>
+              <Show
+                when={!(commitView() && previewError()) && !error()}
+                fallback={<span class="wcp-preview-error">{(commitView() && previewError()) || error()}</span>}
+              >
                 <span class="wcp-loading">
                   <span class="wts-spinner" aria-hidden="true" />
-                  {ctx.t("changes.loading")}
+                  {commitView() && previewFetching()
+                    ? ctx.t("changes.previewFetching", { number: preview()?.number ?? "" })
+                    : ctx.t("changes.loading")}
                 </span>
               </Show>
             </div>
@@ -3777,7 +3899,13 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
                                   />
                                 </ui.Tooltip>
                               </span>
-                              <Show when={statusOf(file, mode()) !== "D" && deps.openIn?.(props.directory, file.path)}>
+                              <Show
+                                when={
+                                  !preview() &&
+                                  statusOf(file, mode()) !== "D" &&
+                                  deps.openIn?.(props.directory, file.path)
+                                }
+                              >
                                 {(action) => (
                                   <span class="wcp-open-file" onClick={(event) => event.stopPropagation()}>
                                     <ui.Tooltip value={action().label}>
@@ -5023,6 +5151,31 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       return { "--wcp-digits": String(String(max).length) }
     })
 
+    // The panel can scroll to where sections above will settle before their new heights reach the DOM, so a window
+    // measured then is placed against stale layout and nothing scrolls afterwards to correct it. Once the frame has
+    // laid out, a body that has moved within the scroll content is measured again.
+    const [relayout, setRelayout] = createSignal(0)
+    let relayoutFrame = 0
+    let measuredTop = 0
+    onCleanup(() => cancelAnimationFrame(relayoutFrame))
+    const contentTop = (root: HTMLElement, body: HTMLElement) =>
+      body.offsetParent === root
+        ? body.offsetTop
+        : body.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop
+    const bodyTop = (root: HTMLElement, body: HTMLElement, vp: { top: number }) => {
+      const offsetParent = body.offsetParent === root
+      const relTop = offsetParent
+        ? body.offsetTop - vp.top
+        : body.getBoundingClientRect().top - root.getBoundingClientRect().top
+      measuredTop = relTop + (offsetParent ? vp.top : root.scrollTop)
+      cancelAnimationFrame(relayoutFrame)
+      relayoutFrame = requestAnimationFrame(() => {
+        relayoutFrame = 0
+        if (body.isConnected && Math.abs(contentTop(root, body) - measuredTop) >= 1) setRelayout((v) => v + 1)
+      })
+      return relTop
+    }
+
     const measureWindow = () => {
       const { items, totalHeight } = rows()
       if (!virtualized()) {
@@ -5039,10 +5192,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         setWindowRange((prev) => (prev.start === 0 && prev.end === end ? prev : { start: 0, end }))
         return
       }
-      const relTop =
-        body.offsetParent === root
-          ? body.offsetTop - vp.top
-          : body.getBoundingClientRect().top - root.getBoundingClientRect().top
+      const relTop = bodyTop(root, body, vp)
       const viewStart = Math.max(0, -relTop - OVERSCAN_PX)
       const viewEnd = Math.min(totalHeight, -relTop + vp.height + OVERSCAN_PX)
       if (viewEnd <= 0 || viewStart >= totalHeight) {
@@ -5058,7 +5208,10 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       void rows()
       void props.wrap
       void bodyEl()
-      if (virtualized()) void props.viewport()
+      if (virtualized()) {
+        void props.viewport()
+        void relayout()
+      }
       measureWindow()
     })
 
@@ -5153,14 +5306,12 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         const root = props.root
         const body = bodyEl()
         const vp = props.viewport()
+        void relayout()
         if (!root || !body || vp.height === 0) {
           const end = Math.min(count, 2)
           return { start: 0, end, top: 0, bottom: total - offsets[end] }
         }
-        const relTop =
-          body.offsetParent === root
-            ? body.offsetTop - vp.top
-            : body.getBoundingClientRect().top - root.getBoundingClientRect().top
+        const relTop = bodyTop(root, body, vp)
         const from = -relTop - OVERSCAN_PX
         const to = -relTop + vp.height + OVERSCAN_PX
         if (to <= 0) return { start: 0, end: 0, top: 0, bottom: total }

@@ -63,7 +63,7 @@ window.mountPrReview = function ({
           )
           .join("")}</nav>
       <div class="wpr-thread-bar" data-filters>
-        ${action("Mark threads seen", "data-pr-seen hidden", "check")}${action("Fix all", 'data-pr-fix="all"', "edit")}${action("Ask all", 'data-pr-ask="all"', "comment")}
+        ${action("Fix all", 'data-pr-fix="all"', "edit")}${action("Ask all", 'data-pr-ask="all"', "comment")}${action("Mark threads seen", "data-pr-seen hidden", "check")}
         ${action("", 'data-toggle-resolved aria-pressed="false"')}
         <span class="wpr-rail-toggle" hidden>${iconButton('data-rail-toggle aria-pressed="true"', "tree", "Hide files with comments")}</span>
       </div>

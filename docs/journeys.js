@@ -139,7 +139,7 @@ function mountJourneys({ renderTree, reviewPickerRow, commitBoxHTML }) {
     alias: () =>
       frame(
         `<div class="wla-step-head">${icon("chev-left")}<b class="wla-step-title">New session in checkout-api-refund-cap</b></div>${query("Search aliases")}<div class="wts-list"><div class="wts-row wla-choice"><span class="wts-label">Coding</span><span class="wla-choice-model">Coding model · High</span></div></div>
-        <label class="wla-remember"><input type="checkbox"><span>Don't ask again in the pop-up</span></label>`,
+        <label class="wla-remember"><input type="checkbox"><span>Don't ask again</span></label>`,
       ),
     instruction: () =>
       sessionText(

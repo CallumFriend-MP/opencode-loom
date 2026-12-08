@@ -36,6 +36,23 @@ export type GitCheck = {
   watcher?: GitWatcher
 }
 
+export type RepoHealthIssue = {
+  kind: "branches" | "stashes" | "looseObjects" | "packs" | "gcFailed" | "warnings"
+  count?: number
+}
+
+export type RepoHealth = {
+  /** The repository's common git directory, shared by its worktrees. */
+  repo: string
+  /** The folder a cleanup session starts in. */
+  directory: string
+  name: string
+  /** Empty when nothing needs attention. */
+  issues: RepoHealthIssue[]
+  /** What the check found, written for the agent asked to clean up. */
+  details: string
+}
+
 export type GitInfo = {
   version?: string
   executable?: string
@@ -52,10 +69,12 @@ export type GitBranch = {
 export type GitResult = {
   ok: boolean
   output: string
-  /** The stash commit holding the local changes a base merge set aside. */
+  /** The stash commit holding the local changes a base merge or rebase set aside. */
   stashBackup?: string
-  /** Where a failed base merge stopped: before the merge commit, or while reapplying the stash after it. */
+  /** Where a failed base merge or rebase stopped: before it finished, or while reapplying the stash after it. */
   mergeStep?: "merge" | "reapply"
+  /** Paths a discard left in place because git can't stash them, such as nested repositories. */
+  remaining?: string[]
 }
 export type CommitResult = { ok: boolean; committed: boolean; pushed: boolean; output: string }
 export type DraftCommitResult = { ok: boolean; message: string; output: string }
@@ -336,7 +355,7 @@ export type ReviewThread = {
 
 export type PrCheck = {
   name: string
-  status: "pass" | "fail" | "pending"
+  status: "pass" | "fail" | "cancelled" | "pending"
   url?: string
   duration?: number
 }
@@ -344,7 +363,7 @@ export type PrCheck = {
 export type PrReviewer = {
   /** A person's login, or a team's display name. */
   login: string
-  state: "approved" | "changes" | "pending"
+  state: "approved" | "changes" | "dismissed" | "pending"
   /** A person's full name, when they have set one. */
   name?: string
   team?: boolean
@@ -355,6 +374,13 @@ export type PrReviewer = {
   url?: string
   /** When they approved or requested changes. */
   at?: number
+  /** Their latest review was dismissed; kept when they're asked to review again. */
+  dismissed?: {
+    /** When it was dismissed. */
+    at?: number
+    /** What the dismissed review was. */
+    previous?: "approved" | "changes"
+  }
 }
 
 export type PrConversationComment = {
@@ -426,6 +452,8 @@ export type PullRequestDetails = {
     description: string
     /** The PR's latest commit on GitHub. */
     headSha: string
+    /** The latest commit of the base branch on GitHub; GitHub's PR diff starts where the PR left it. */
+    baseSha?: string
     /** The head branch lives in a fork. */
     fork?: boolean
     /** What merging allows: the viewer's permission, the repo's merge methods and settings, and a merge queue. */
@@ -461,6 +489,9 @@ export type BranchCommits = {
   added: number
   deleted: number
 }
+
+/** A PR's head fetched for viewing without a checkout; "mismatch" carries the folder's own repo in `output`. */
+export type PrFetch = { ok: true; head: string } | { ok: false; reason: "mismatch" | "error"; output: string }
 
 /**
  * For binary files, `oldSize`/`newSize` are byte sizes of each side; a missing side means the file was added or deleted.
@@ -848,7 +879,8 @@ export const Loom = Rpc.define({
       input: {
         type: "object",
         // `baseSha`: GitHub's tip of the PR's base branch; when it exists locally the branch is measured from it.
-        properties: { directory, base: { type: "string" }, baseSha: { type: "string" } },
+        // `head`: a full commit id to measure instead of the checked-out HEAD, such as a fetched PR's head.
+        properties: { directory, base: { type: "string" }, baseSha: { type: "string" }, head: { type: "string" } },
         required: ["directory"],
         additionalProperties: false,
       },
@@ -878,6 +910,34 @@ export const Loom = Rpc.define({
           },
         },
         required: ["commits", "added", "deleted"],
+        additionalProperties: false,
+      },
+    },
+    // Fetches a PR's head commit (and its base branch, when GitHub's base commit is missing) from the folder's origin,
+    // without checking anything out. `head` is the commit to show; "mismatch" means origin is another repo.
+    gitFetchPr: {
+      input: {
+        type: "object",
+        properties: {
+          directory,
+          repo: { type: "string" },
+          number: { type: "number" },
+          headSha: { type: "string" },
+          base: { type: "string" },
+          baseSha: { type: "string" },
+        },
+        required: ["directory", "repo", "number"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          head: { type: "string" },
+          reason: { type: "string", enum: ["mismatch", "error"] },
+          output: { type: "string" },
+        },
+        required: ["ok"],
         additionalProperties: false,
       },
     },
@@ -913,6 +973,23 @@ export const Loom = Rpc.define({
         required: ["ok", "committed", "pushed", "output"],
         additionalProperties: false,
       },
+    },
+    quickActionStatus: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: { supported: { type: "boolean" }, installed: { type: "boolean" } },
+        required: ["supported", "installed"],
+        additionalProperties: false,
+      },
+    },
+    installQuickAction: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: result,
+    },
+    readClipboard: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: { type: "string" },
     },
     polishText: {
       input: {
@@ -1386,6 +1463,55 @@ export const Loom = Rpc.define({
         additionalProperties: false,
       },
     },
+    gitHealth: {
+      input: {
+        type: "object",
+        properties: {
+          directories: { type: "array", items: { type: "string" } },
+          branches: { type: "number" },
+          stashes: { type: "number" },
+          fresh: { type: "boolean" },
+        },
+        required: ["directories", "branches", "stashes"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          repos: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                repo: { type: "string" },
+                directory: { type: "string" },
+                name: { type: "string" },
+                issues: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      kind: {
+                        type: "string",
+                        enum: ["branches", "stashes", "looseObjects", "packs", "gcFailed", "warnings"],
+                      },
+                      count: { type: "number" },
+                    },
+                    required: ["kind"],
+                    additionalProperties: false,
+                  },
+                },
+                details: { type: "string" },
+              },
+              required: ["repo", "directory", "name", "issues", "details"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["repos"],
+        additionalProperties: false,
+      },
+    },
     gitStage: {
       input: {
         type: "object",
@@ -1417,10 +1543,33 @@ export const Loom = Rpc.define({
       },
       output: result,
     },
+    gitDiscardAll: {
+      input: {
+        type: "object",
+        properties: { directory },
+        required: ["directory"],
+        additionalProperties: false,
+      },
+      output: {
+        ...result,
+        properties: {
+          ...result.properties,
+          stashBackup: { type: "string" },
+          remaining: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
     gitMergeBase: {
       input: {
         type: "object",
-        properties: { directory, runID, branch: directory, base: directory, stash: { type: "boolean" } },
+        properties: {
+          directory,
+          runID,
+          branch: directory,
+          base: directory,
+          stash: { type: "boolean" },
+          rebase: { type: "boolean" },
+        },
         required: ["directory", "runID", "branch", "base", "stash"],
         additionalProperties: false,
       },
