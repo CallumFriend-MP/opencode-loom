@@ -967,7 +967,10 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   }
   const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, dismissed: 2, pending: 3 }
   const reviewers: PrReviewer[] = [...reviewerMap.values()].sort(
-    (a, b) => REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] || a.login.localeCompare(b.login),
+    (a, b) =>
+      Number(!!a.team) - Number(!!b.team) ||
+      REVIEWER_ORDER[a.state] - REVIEWER_ORDER[b.state] ||
+      a.login.localeCompare(b.login),
   )
 
   const conversation = parseConversation(pr)
