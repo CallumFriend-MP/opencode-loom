@@ -4318,6 +4318,20 @@
                   </div>
                   <div class="set-row">
                     <div class="lab">
+                      <b id="l-session-order">Session order</b
+                      ><span
+                        >How sessions are sorted within each folder in the left sidebar. By status lists the ones
+                        waiting for you first, then unread, then running, then the rest, each group newest first. Pinned
+                        sessions stay on top either way.</span
+                      >
+                    </div>
+                    <select class="asel" data-set="sessionOrder" aria-labelledby="l-session-order">
+                      <option value="recent">Most recent activity first</option>
+                      <option value="status">By status, then most recent</option>
+                    </select>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
                       <b id="l-order">Folder order</b
                       ><span
                         >How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the
@@ -5574,8 +5588,12 @@
         function folderAgo(f) {
           return f.sessions.length ? Math.min(...f.sessions.map(ago)) : Infinity
         }
-        function sortedSessions(f) {
-          return f.sessions.map((s, i) => [s, i]).sort((a, b) => (b[0].pinned ? 1 : 0) - (a[0].pinned ? 1 : 0))
+        const STATUS_RANK = { waiting: 0, unread: 1, running: 2 }
+        function sortedSessions(f, byStatus) {
+          const rank = (s) => (byStatus ? (STATUS_RANK[s.status] ?? 3) : 0)
+          return f.sessions
+            .map((s, i) => [s, i])
+            .sort((a, b) => (b[0].pinned ? 1 : 0) - (a[0].pinned ? 1 : 0) || rank(a[0]) - rank(b[0]))
         }
         // Mirrors the plugin's sidebar filter: session states (reset each run) and folder options, behind a funnel.
         const SF_LABEL = { waiting: "Waiting for you", running: "Running", unread: "Unread", other: "Other" }
@@ -5757,7 +5775,7 @@
           if (c.order === "recent") order.sort((a, b) => folderAgo(a[0]) - folderAgo(b[0]))
           order.forEach(([f, fi]) => {
             if (f.hidden) return
-            let list = sortedSessions(f)
+            let list = sortedSessions(f, c.sessionOrder === "status")
             if (flt) {
               if (flt.hideIdleFolders && !q && idleFolder(f, flt.hideIdle, flt.idleAfter)) return
               list = list.filter(([s]) => matches(s))
@@ -8352,6 +8370,7 @@
           stripStyle: "marks",
           size: 14,
           order: "name",
+          sessionOrder: "recent",
           per: 5,
           openIn: "auto",
           maintenance: true,

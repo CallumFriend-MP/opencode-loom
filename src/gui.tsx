@@ -756,6 +756,7 @@ export default Plugin.define({
     folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
     openIn: Store.global(Schema.Struct({ app: Schema.String }), { app: "auto" }),
     folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
+    sessionOrder: Store.global(Schema.Struct({ by: Schema.Literals(["recent", "status"]) }), { by: "recent" }),
     afterArchive: Store.global(Schema.Struct({ go: Schema.Literals(["previous", "next", "stay"]) }), {
       go: "previous",
     }),
@@ -1558,6 +1559,11 @@ export default Plugin.define({
         "How folders are sorted in the left sidebar and the pop-up's All tab. Most recent puts the folder whose session last worked first.",
       "settings.folderOrder.name": "Alphabetical",
       "settings.folderOrder.recent": "Most recent activity first",
+      "settings.sessionOrder": "Session order",
+      "settings.sessionOrderDescription":
+        "How sessions are sorted within each folder in the left sidebar. By status lists the ones waiting for you first, then unread, then running, then the rest, each group newest first. Pinned sessions stay on top either way.",
+      "settings.sessionOrder.recent": "Most recent activity first",
+      "settings.sessionOrder.status": "By status, then most recent",
       "settings.perFolder": "Sessions per folder",
       "settings.perFolderDescription":
         "How many sessions each folder lists before Show more, which then adds the same number again. Also applies to the pop-up's All tab.",
@@ -2946,6 +2952,16 @@ export default Plugin.define({
       focus?: boolean
       all?: boolean
     }
+    // Waiting sessions come first, then unread, then running, then the rest; each group newest first.
+    const SESSION_STATUS_RANK = { waiting: 0, unread: 1, running: 2, other: 3 } as const
+    const sessionOrder = (a: SessionRow, b: SessionRow) => {
+      if (stores.sessionOrder.value.by === "status") {
+        const rank = (session: SessionRow) => SESSION_STATUS_RANK[stripKindOf(session) ?? "other"]
+        const gap = rank(a) - rank(b)
+        if (gap) return gap
+      }
+      return b.updated - a.updated
+    }
     const groupsFor = (needle: string, narrow?: Narrow): ProjectGroup[] | undefined => {
       const keep = narrow?.session
       const rows = sessions()
@@ -3026,7 +3042,7 @@ export default Plugin.define({
           if (b.directory === project.canonical) return 1
           return b.updated - a.updated
         })
-        for (const worktree of project.worktrees) worktree.sessions.sort((a, b) => b.updated - a.updated)
+        for (const worktree of project.worktrees) worktree.sessions.sort(sessionOrder)
       }
       return list
     }
@@ -3174,6 +3190,8 @@ export default Plugin.define({
     // A manual mark shows even on the open session; it clears the next time the session is opened.
     const unread = (session: SessionRow) =>
       markedUnread(session.id) || (session.id !== activeID() && serverUnread(session))
+    const stripKindOf = (session: SessionRow): "waiting" | "running" | "unread" | undefined =>
+      needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
     const setMarked = (id: string, value: boolean) =>
       stores.marks.update((draft) => {
         const index = draft.unread.indexOf(id)
@@ -3272,7 +3290,7 @@ export default Plugin.define({
     const folderOrder = (directory: string) => {
       const inFolder = (sessions() ?? [])
         .filter((session) => session.directory === directory && !pinnedGlobally(session.id))
-        .sort((a, b) => b.updated - a.updated)
+        .sort(sessionOrder)
       return [
         ...inFolder.filter((session) => pinnedLocally(session.id)),
         ...inFolder.filter((session) => !pinnedLocally(session.id)),
@@ -6131,8 +6149,6 @@ export default Plugin.define({
     const ALL_SHOWN: Record<ShowKind, boolean> = { waiting: true, running: true, unread: true, other: true }
     const [sessionShow, setSessionShow] = createSignal<Record<ShowKind, boolean>>(ALL_SHOWN)
     const sessionFilterOn = () => SHOW_KINDS.some((kind) => !sessionShow()[kind])
-    const stripKindOf = (session: SessionRow): StripKind | undefined =>
-      needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
     const hideIdle = () => stores.idleSessions.value.hide
     const pinnedSession = (session: SessionRow) => pinnedLocally(session.id) || pinnedGlobally(session.id)
     const idleAfterDays = () => stores.idleAfter.value.days
@@ -10845,6 +10861,12 @@ export default Plugin.define({
           keywords: "folder order sort alphabetical recent activity loom",
         },
         {
+          id: "session-order",
+          title: ctx.t("settings.sessionOrder"),
+          description: ctx.t("settings.sessionOrderDescription"),
+          keywords: "session order sort status waiting running unread recent activity within folder loom",
+        },
+        {
           id: "per-folder",
           title: ctx.t("settings.perFolder"),
           description: ctx.t("settings.perFolderDescription"),
@@ -11017,6 +11039,21 @@ export default Plugin.define({
                 }))}
                 value={String(stores.folderSize.value.px)}
                 onChange={(value) => stores.folderSize.set({ px: Number(value) })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="session-order"
+              title={ctx.t("settings.sessionOrder")}
+              description={ctx.t("settings.sessionOrderDescription")}
+            >
+              <ui.Select
+                label={ctx.t("settings.sessionOrder")}
+                options={(["recent", "status"] as const).map((value) => ({
+                  value,
+                  label: ctx.t(`settings.sessionOrder.${value}`),
+                }))}
+                value={stores.sessionOrder.value.by}
+                onChange={(by) => stores.sessionOrder.set({ by })}
               />
             </ui.SettingsRow>
             <ui.SettingsRow
