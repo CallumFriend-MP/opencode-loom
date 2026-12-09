@@ -753,6 +753,12 @@ export default Plugin.define({
     idleAfter: Store.global(Schema.Struct({ days: Schema.Number }), { days: 0 }),
     // "Hide idle folders" in the sidebar filter.
     idleFolders: Store.global(Schema.Struct({ hide: Schema.Boolean }), { hide: false }),
+    // Changes and commits to push that "Hide idle folders" looks past. Kept apart from idleFolders so its saved value
+    // still decodes.
+    idleFolderIgnore: Store.global(Schema.Struct({ changes: Schema.Boolean, ahead: Schema.Boolean }), {
+      changes: false,
+      ahead: false,
+    }),
     folderSize: Store.global(Schema.Struct({ px: Schema.Number }), { px: 14 }),
     openIn: Store.global(Schema.Struct({ app: Schema.String }), { app: "auto" }),
     folderOrder: Store.global(Schema.Struct({ by: Schema.Literals(["name", "recent"]) }), { by: "name" }),
@@ -1522,6 +1528,8 @@ export default Plugin.define({
       "filter.other": "Other",
       "filter.hideIdleFolders": "Hide idle folders",
       "filter.idleFoldersHint": "No shown sessions, changes, commits to push or open PR",
+      "filter.ignoreChanges": "Ignore uncommitted changes",
+      "filter.ignoreAhead": "Ignore commits to push",
       "filter.reset": "Reset",
       "filter.hideIdle": "Hide idle sessions",
       "filter.idleAfter": "Idle after",
@@ -6169,11 +6177,12 @@ export default Plugin.define({
         ),
     )
     // Idle: no shown sessions, uncommitted changes, commits to push or open/draft PR. Merged PRs and commits to pull
-    // don't count as activity.
+    // don't count as activity, and changes or commits to push stop counting when the filter is told to ignore them.
     const idleFolder = (directory: string) => {
       if (foldersWithSessions().has(directory)) return false
       const git = gitStates()[directory]
-      if (git?.changes || git?.ahead) return false
+      const ignore = stores.idleFolderIgnore.value
+      if ((git?.changes && !ignore.changes) || (git?.ahead && !ignore.ahead)) return false
       const pr = branchPr(directory)
       return !pr || pr.state === "merged"
     }
@@ -6190,6 +6199,7 @@ export default Plugin.define({
       setSessionShow(ALL_SHOWN)
       stores.idleSessions.set({ hide: false })
       stores.idleFolders.set({ hide: false })
+      stores.idleFolderIgnore.set({ changes: false, ahead: false })
     }
     // OpenCode closes a session's tab only when its own UI archives the session, and never closes tabs of sessions left
     // behind, so the strip keeps every session ever opened, and each one slows startup. Loom closes archived ones once
@@ -6721,6 +6731,28 @@ export default Plugin.define({
                   onToggle={() => stores.idleFolders.set({ hide: !hideIdleFolders() })}
                 />
                 <div class="wts-filter-sub">{ctx.t("filter.idleFoldersHint")}</div>
+                <Row
+                  label={ctx.t("filter.ignoreChanges")}
+                  checked={stores.idleFolderIgnore.value.changes}
+                  onToggle={() => {
+                    stores.idleFolderIgnore.update((draft) => {
+                      draft.changes = !draft.changes
+                      return undefined
+                    })
+                    stores.idleFolders.set({ hide: true })
+                  }}
+                />
+                <Row
+                  label={ctx.t("filter.ignoreAhead")}
+                  checked={stores.idleFolderIgnore.value.ahead}
+                  onToggle={() => {
+                    stores.idleFolderIgnore.update((draft) => {
+                      draft.ahead = !draft.ahead
+                      return undefined
+                    })
+                    stores.idleFolders.set({ hide: true })
+                  }}
+                />
               </div>
             </Portal>
           </Show>

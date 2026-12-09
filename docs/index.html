@@ -5618,13 +5618,13 @@
           [14, "2w"],
           [21, "3w"],
         ]
-        const idleFolder = (f, hideIdle, days) =>
-          !(f.sessions || []).some((s) => !hideIdle || !idleSession(s, days)) &&
-          !f.changed &&
-          !f.up &&
+        const idleFolder = (f, flt) =>
+          !(f.sessions || []).some((s) => !flt.hideIdle || !idleSession(s, flt.idleAfter)) &&
+          (!f.changed || flt.ignoreChanges) &&
+          (!f.up || flt.ignoreAhead) &&
           !(f.pr && f.pr !== "merged")
         function filterMenu(flt) {
-          const active = flt.hideIdle || flt.hideIdleFolders || !!flt.only
+          const active = flt.hideIdle || flt.hideIdleFolders || flt.ignoreChanges || flt.ignoreAhead || !!flt.only
           const row = (attr, k, on, label) =>
             `<button type="button" role="menuitemcheckbox" aria-checked="${on}" ${attr}="${k}"><span class="chk ${on ? "on" : ""}"></span><span>${label}</span></button>`
           return `<div class="cp-flt-menu sfmenu" role="menu" aria-label="Filter sessions and folders">
@@ -5634,6 +5634,8 @@
     <div class="sfsep"></div>
     ${row("data-sf-idle-folders", "on", !!flt.hideIdleFolders, "Hide idle folders")}
     <div class="sfsub">No shown sessions, changes, commits to push or open PR</div>
+    ${row("data-sf-ignore-changes", "on", !!flt.ignoreChanges, "Ignore uncommitted changes")}
+    ${row("data-sf-ignore-ahead", "on", !!flt.ignoreAhead, "Ignore commits to push")}
   </div>`
         }
         function activityStrip(m, only, width, countsOnly) {
@@ -5777,7 +5779,7 @@
             if (f.hidden) return
             let list = sortedSessions(f, c.sessionOrder === "status")
             if (flt) {
-              if (flt.hideIdleFolders && !q && idleFolder(f, flt.hideIdle, flt.idleAfter)) return
+              if (flt.hideIdleFolders && !q && idleFolder(f, flt)) return
               list = list.filter(([s]) => matches(s))
               if (flt.only && !list.length) return
             }
@@ -6557,7 +6559,15 @@
         let openDemoMessages = () => toast("Opens Sessions on the History tab with this search")
 
         function mountSidebar(root, model, cfg) {
-          const filter = { open: false, only: null, hideIdle: false, hideIdleFolders: false, idleAfter: 0 }
+          const filter = {
+            open: false,
+            only: null,
+            hideIdle: false,
+            hideIdleFolders: false,
+            ignoreChanges: false,
+            ignoreAhead: false,
+            idleAfter: 0,
+          }
           root.classList.add("demo-sidebar")
           root.innerHTML = `<div class="wts-search">
             <div class="wts-search-field">${desktopPreview.searchField("Search titles")}<span class="wts-search-end">${messageToggle(false, "Search history in Sessions")}<button type="button" class="aclear wts-search-clear" data-sidebar-clear aria-label="Clear search" hidden>${ic("x")}</button></span></div>
@@ -6625,15 +6635,30 @@
           menu.onclick = (event) => {
             const option = event.target.closest("button")
             if (!option) return
-            const { sfReset, sfAge, sfIdle, sfIdleFolders } = option.dataset
+            const { sfReset, sfAge, sfIdle, sfIdleFolders, sfIgnoreChanges, sfIgnoreAhead } = option.dataset
             if (sfReset !== undefined)
-              Object.assign(filter, { only: null, hideIdle: false, hideIdleFolders: false, idleAfter: 0 })
+              Object.assign(filter, {
+                only: null,
+                hideIdle: false,
+                hideIdleFolders: false,
+                ignoreChanges: false,
+                ignoreAhead: false,
+                idleAfter: 0,
+              })
             if (sfAge !== undefined) {
               filter.idleAfter = Number(sfAge)
               filter.hideIdle = true
             }
             if (sfIdle !== undefined) filter.hideIdle = !filter.hideIdle
             if (sfIdleFolders !== undefined) filter.hideIdleFolders = !filter.hideIdleFolders
+            if (sfIgnoreChanges !== undefined) {
+              filter.ignoreChanges = !filter.ignoreChanges
+              filter.hideIdleFolders = true
+            }
+            if (sfIgnoreAhead !== undefined) {
+              filter.ignoreAhead = !filter.ignoreAhead
+              filter.hideIdleFolders = true
+            }
             const attr = option.getAttributeNames().find((name) => name.startsWith("data-sf-"))
             setMenu(true)
             paint()
