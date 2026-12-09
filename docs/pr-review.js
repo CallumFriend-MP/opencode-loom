@@ -210,14 +210,28 @@ window.mountPrReview = function ({
     return `<span class="wpr-avatar" style="--wpr-avatar-hue:${hash % 360}" aria-hidden="true">${initials}</span>`
   }
   const reviewerState = (r) => (r.mark === "✓" ? "approved" : r.mark === "×" ? "changes" : "pending")
+  // GitHub drops a code owner's review request once they review, so the lock replaces only the pending clock.
+  const codeOwnerPending = (r) => r.codeOwner && reviewerState(r) === "pending"
+  const revIcon = (body) =>
+    `<svg class="wpr-rev-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+  const lockIcon = revIcon('<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>')
+  const clockIcon = revIcon('<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/>')
+  const reviewerMark = (r) =>
+    codeOwnerPending(r)
+      ? `<span class="wpr-rev-glyph" data-state="code-owner">${lockIcon}</span>`
+      : `<span class="wpr-rev-glyph" data-state="${reviewerState(r)}">${reviewerState(r) === "pending" ? clockIcon : r.mark}</span>`
   // The hover card on a reviewer: picture, name and handle, then their review status.
   function reviewerCard(r) {
-    const state = reviewerState(r)
-    const status = { approved: "Approved", changes: "Changes requested", pending: "Review requested" }[state]
-    return personCard(r, `<span class="wpr-rev-glyph" data-state="${state}">${r.mark}</span>${status}`)
+    const status = codeOwnerPending(r)
+      ? "Code owner review requested"
+      : { approved: "Approved", changes: "Changes requested", pending: "Review requested" }[reviewerState(r)]
+    const owner = r.codeOwnerFor
+      ? `<span class="wpr-rev-card-state">Code owner for ${esc(r.codeOwnerFor.join(", "))}</span>`
+      : ""
+    return personCard(r, `${reviewerMark(r)}${status}`, owner)
   }
-  function personCard(person, state) {
-    return `<span class="wpr-rev-card"><span class="wpr-rev-card-who">${avatar(person.login).replace('class="wpr-avatar"', 'class="wpr-avatar wpr-avatar-large"')}<span class="wpr-rev-card-names"><span class="wpr-rev-card-name">${esc(person.name || person.login)}</span>${person.name ? `<span class="wpr-rev-card-handle">@${esc(person.login)}</span>` : ""}</span></span><span class="wpr-rev-card-state">${state}</span><span class="wpr-rev-card-hint">Click to open on GitHub</span></span>`
+  function personCard(person, state, extra = "") {
+    return `<span class="wpr-rev-card"><span class="wpr-rev-card-who">${avatar(person.login).replace('class="wpr-avatar"', 'class="wpr-avatar wpr-avatar-large"')}<span class="wpr-rev-card-names"><span class="wpr-rev-card-name">${esc(person.name || person.login)}</span>${person.name ? `<span class="wpr-rev-card-handle">@${esc(person.login)}</span>` : ""}</span></span><span class="wpr-rev-card-state">${state}</span>${extra}<span class="wpr-rev-card-hint">Click to open on GitHub</span></span>`
   }
   function commentNode(comment) {
     const el = document.createElement("div")
@@ -482,7 +496,7 @@ window.mountPrReview = function ({
     $(".wpr-revs-inline").innerHTML = pr.reviewers
       .map(
         (r) =>
-          `<button type="button" class="wpr-rev-inline wpr-rev-link" data-reviewer="${esc(r.login)}" data-tip-raw="${esc(reviewerCard(r))}"><span class="wpr-rev-glyph" data-state="${reviewerState(r)}">${r.mark}</span><span>${r.login}</span></button>`,
+          `<button type="button" class="wpr-rev-inline wpr-rev-link" data-reviewer="${esc(r.login)}" data-tip-raw="${esc(reviewerCard(r))}">${reviewerMark(r)}<span>${r.login}</span></button>`,
       )
       .join("")
     if ($("[data-approve]"))
@@ -845,7 +859,7 @@ window.mountPrReview = function ({
         onConfirm() {
           pr.draft = false
           pr.review = "Review required"
-          pr.reviewers = [{ login: "maintainer", mark: "·" }]
+          pr.reviewers = [{ login: "maintainer", mark: "pending" }]
           paint()
           feedback(`Marked #${pr.number} ready for review`)
         },

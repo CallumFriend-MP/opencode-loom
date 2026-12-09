@@ -2363,7 +2363,26 @@ export function createPrPanel(
                         <For each={currentPr().reviewers}>
                           {(reviewer) => {
                             const glyph = (state: PrReviewer["state"]) =>
-                              state === "approved" ? "✓" : state === "changes" ? "×" : state === "dismissed" ? "○" : "·"
+                              state === "approved" ? (
+                                "✓"
+                              ) : state === "changes" ? (
+                                "×"
+                              ) : state === "dismissed" ? (
+                                "○"
+                              ) : (
+                                <svg
+                                  class="wpr-rev-icon"
+                                  viewBox="0 0 16 16"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  stroke-width="1.5"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                >
+                                  <circle cx="8" cy="8" r="6" />
+                                  <path d="M8 4.8V8l2.2 1.4" />
+                                </svg>
+                              )
                             const withAge = (state: string, at: number | undefined) => {
                               const age = at ? relative(at, now()) : ""
                               if (!age) return state
@@ -2372,11 +2391,30 @@ export function createPrPanel(
                                 : ctx.t("pr.reviewer.when", { state, age })
                             }
                             const status = () => {
+                              if (reviewer.codeOwner && reviewer.state === "pending") {
+                                const kind = reviewer.codeOwnerDismissed
+                                  ? "codeOwnerAgain"
+                                  : reviewer.team
+                                    ? "teamCodeOwner"
+                                    : "codeOwner"
+                                const required = currentPr().codeOwnerReviewRequired ? "Required" : ""
+                                return ctx.t(`pr.reviewer.${kind}${required}`)
+                              }
                               if (reviewer.team && reviewer.state === "pending") return ctx.t("pr.reviewer.teamPending")
                               return withAge(ctx.t(`pr.reviewer.${reviewer.state}`), reviewer.at)
                             }
-                            // A re-requested reviewer keeps the dismissed mark until they review again.
-                            const inlineState = () => (reviewer.dismissed ? "dismissed" : reviewer.state)
+                            const mark = (state: PrReviewer["state"]) => {
+                              const lock = reviewer.codeOwner && state === "pending"
+                              return (
+                                <span class="wpr-rev-glyph" data-state={lock ? "code-owner" : state} aria-hidden="true">
+                                  {lock ? <ui.Icon name="lock" size="small" class="wpr-rev-icon" /> : glyph(state)}
+                                </span>
+                              )
+                            }
+                            // A re-requested reviewer keeps the dismissed mark until they review again, unless the
+                            // request is a code owner's, whose lock matters more.
+                            const inlineState = () =>
+                              reviewer.dismissed && !reviewer.codeOwner ? "dismissed" : reviewer.state
                             const card = (
                               <span class="wpr-rev-card">
                                 <span class="wpr-rev-card-who">
@@ -2390,9 +2428,7 @@ export function createPrPanel(
                                 </span>
                                 <Show when={reviewer.state !== "dismissed"}>
                                   <span class="wpr-rev-card-state">
-                                    <span class="wpr-rev-glyph" data-state={reviewer.state} aria-hidden="true">
-                                      {glyph(reviewer.state)}
-                                    </span>
+                                    {mark(reviewer.state)}
                                     {status()}
                                   </span>
                                 </Show>
@@ -2415,6 +2451,13 @@ export function createPrPanel(
                                     </span>
                                   )}
                                 </Show>
+                                <Show when={reviewer.codeOwnerFor}>
+                                  {(teams) => (
+                                    <span class="wpr-rev-card-state">
+                                      {ctx.t("pr.reviewer.codeOwnerFor", { teams: teams().join(", ") })}
+                                    </span>
+                                  )}
+                                </Show>
                                 <Show when={reviewer.url}>
                                   <span class="wpr-rev-card-hint">{ctx.t("pr.reviewer.open")}</span>
                                 </Show>
@@ -2422,9 +2465,7 @@ export function createPrPanel(
                             )
                             const content = (
                               <>
-                                <span class="wpr-rev-glyph" data-state={inlineState()} aria-hidden="true">
-                                  {glyph(inlineState())}
-                                </span>
+                                {mark(inlineState())}
                                 <span>{reviewer.login}</span>
                               </>
                             )

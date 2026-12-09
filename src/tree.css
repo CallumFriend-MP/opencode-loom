@@ -3092,6 +3092,19 @@
   text-decoration: underline;
 }
 
+.wpr-rev-glyph:has(> .wpr-rev-icon) {
+  display: inline-flex;
+}
+
+.wpr-rev-glyph[data-state="code-owner"] {
+  opacity: 0.75;
+}
+
+.wpr-rev-icon {
+  width: 11px;
+  height: 11px;
+}
+
 .wpr-meta-author.wpr-rev-link {
   color: var(--v2-text-text-base, currentColor);
   font-weight: 500;

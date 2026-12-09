@@ -14,7 +14,7 @@ const reviewFixtures = {
     mergeState: "BLOCKED",
     review: "Changes requested",
     reviewers: [
-      { login: "maintainer", mark: "✓" },
+      { login: "maintainer", mark: "✓", codeOwnerFor: ["Payments"] },
       { login: "reviewer", mark: "×" },
     ],
     commits: [
@@ -238,7 +238,7 @@ const reviewFixtures = {
     author: "contributor",
     viewer: "you",
     review: "Review required",
-    reviewers: [{ login: "you", mark: "·" }],
+    reviewers: [{ login: "you", mark: "pending", codeOwner: true }],
     commits: [
       {
         key: "cache",

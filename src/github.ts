@@ -556,19 +556,28 @@ const DETAILS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       baseRefOid
       author { login __typename avatarUrl(size: 64) url ... on User { name } }
       latestOpinionatedReviews(first: 20) {
-        nodes { author { login avatarUrl(size: 64) url ... on User { name } } state submittedAt }
+        nodes {
+          author { login avatarUrl(size: 64) url ... on User { name } }
+          state
+          submittedAt
+          onBehalfOf(first: 10) { nodes { name combinedSlug avatarUrl(size: 64) url } }
+        }
       }
       dismissals: timelineItems(itemTypes: [REVIEW_DISMISSED_EVENT], last: 50) {
         nodes {
           ... on ReviewDismissedEvent {
             createdAt
             previousReviewState
-            review { author { login avatarUrl(size: 64) url ... on User { name } } }
+            review {
+              author { login avatarUrl(size: 64) url ... on User { name } }
+              onBehalfOf(first: 10) { nodes { name combinedSlug avatarUrl(size: 64) url } }
+            }
           }
         }
       }
       reviewRequests(first: 20) {
         nodes {
+          asCodeOwner
           requestedReviewer {
             ... on User { login name avatarUrl(size: 64) url }
             ... on Team { name combinedSlug avatarUrl(size: 64) url }
@@ -741,11 +750,52 @@ async function commitsBehindBase(owner: string, name: string, number: number): P
   }
 }
 
+const CODE_OWNER_RULE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      baseRef {
+        rules(first: 100) {
+          nodes { type parameters { ... on PullRequestParameters { requireCodeOwnerReview } } }
+        }
+      }
+    }
+  }
+}`
+
+// Rulesets are readable without admin rights, unlike classic branch protection, so `false` only means no ruleset
+// requires it. Fetched apart from the details so a failure here can't fail the whole panel.
+async function codeOwnerReviewRequired(owner: string, name: string, number: number): Promise<boolean | undefined> {
+  const output = await run("gh", [
+    "api",
+    "graphql",
+    "-f",
+    `query=${CODE_OWNER_RULE_QUERY}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `name=${name}`,
+    "-F",
+    `number=${number}`,
+  ])
+  if (output.code !== 0) return undefined
+  try {
+    const rules = JSON.parse(output.stdout)?.data?.repository?.pullRequest?.baseRef?.rules?.nodes
+    if (!Array.isArray(rules)) return undefined
+    return rules.some(
+      (rule: { type?: string; parameters?: { requireCodeOwnerReview?: boolean } | null } | null) =>
+        rule?.type === "PULL_REQUEST" && !!rule.parameters?.requireCodeOwnerReview,
+    )
+  } catch {
+    return undefined
+  }
+}
+
 /** One pull request with its checks, reviewers, conversation, and review threads. */
 export async function pullRequestDetails(repo: string, number: number): Promise<PullRequestDetails> {
   const [owner, name] = repo.split("/")
   if (!owner || !name || !Number.isInteger(number)) return { status: "error", message: "Invalid pull request" }
   const behindPromise = commitsBehindBase(owner, name, number)
+  const codeOwnerRulePromise = codeOwnerReviewRequired(owner, name, number)
   const output = await run("gh", [
     "api",
     "graphql",
@@ -811,20 +861,35 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
     ...(author.avatarUrl ? { avatarUrl: author.avatarUrl } : {}),
     ...(author.url ? { url: author.url } : {}),
   })
-  const opinionated = (pr.latestOpinionatedReviews?.nodes ?? []) as {
+  type OwnerTeam = { name?: string | null; combinedSlug?: string; avatarUrl?: string; url?: string } | null
+  type BehalfOf = { onBehalfOf?: { nodes?: OwnerTeam[] } | null }
+  const ownerTeams = (review: BehalfOf | null | undefined) =>
+    (review?.onBehalfOf?.nodes ?? []).flatMap((team) => (team?.name ? [team as NonNullable<OwnerTeam>] : []))
+  const codeOwnerFor = (review: BehalfOf | null | undefined) => {
+    const names = ownerTeams(review).map((team) => team.name!)
+    return names.length ? { codeOwnerFor: names } : {}
+  }
+  const opinionated = (pr.latestOpinionatedReviews?.nodes ?? []) as ({
     author: Author
     state: string
     submittedAt?: string | null
-  }[]
+  } & BehalfOf)[]
   const opinionatedLogins = new Set(opinionated.map((review) => review.author?.login))
+  const approvedTeams = new Set(
+    opinionated.flatMap((review) => (review.state === "APPROVED" ? ownerTeams(review).map((team) => team.name) : [])),
+  )
+  const dismissedTeams = new Map<string, NonNullable<OwnerTeam>>()
   // A dismissed review drops out of latestOpinionatedReviews, so a dismissal only fills in reviewers missing from it.
   for (const event of (pr.dismissals?.nodes ?? []) as {
     createdAt?: string
     previousReviewState?: string
-    review?: { author: Author } | null
+    review?: ({ author: Author } & BehalfOf) | null
   }[]) {
     const author = event.review?.author
     if (!author?.login || author.login === prAuthor || opinionatedLogins.has(author.login)) continue
+    if (event.previousReviewState === "APPROVED") {
+      for (const team of ownerTeams(event.review)) dismissedTeams.set(team.name!, team)
+    }
     const previous =
       event.previousReviewState === "APPROVED"
         ? "approved"
@@ -835,6 +900,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       login: author.login,
       state: "dismissed",
       ...profile(author),
+      ...codeOwnerFor(event.review),
       dismissed: {
         ...(event.createdAt ? { at: Date.parse(event.createdAt) } : {}),
         ...(previous ? { previous } : {}),
@@ -851,10 +917,12 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       login: author.login,
       state,
       ...profile(author),
+      ...codeOwnerFor(review),
       ...(review.submittedAt ? { at: Date.parse(review.submittedAt) } : {}),
     })
   }
   for (const request of (pr.reviewRequests?.nodes ?? []) as {
+    asCodeOwner?: boolean
     requestedReviewer: {
       login?: string
       name?: string | null
@@ -873,10 +941,29 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       login,
       state: "pending",
       ...(previous?.dismissed ? { dismissed: previous.dismissed } : {}),
+      ...(previous?.codeOwnerFor ? { codeOwnerFor: previous.codeOwnerFor } : {}),
+      ...(request.asCodeOwner ? { codeOwner: true } : {}),
       ...(team ? { team: true, slug: reviewer.combinedSlug } : reviewer.name ? { name: reviewer.name } : {}),
       ...(reviewer.avatarUrl ? { avatarUrl: reviewer.avatarUrl } : {}),
       ...(reviewer.url ? { url: reviewer.url } : {}),
     })
+  }
+  // GitHub fulfils a team's code owner request when a member approves for it and doesn't restore it when that
+  // approval is dismissed, so the team comes back here while the review decision still wants approval.
+  if (pr.reviewDecision === "REVIEW_REQUIRED" || pr.reviewDecision === "CHANGES_REQUESTED") {
+    for (const [teamName, team] of dismissedTeams) {
+      if (approvedTeams.has(teamName) || reviewerMap.has(teamName)) continue
+      reviewerMap.set(teamName, {
+        login: teamName,
+        state: "pending",
+        team: true,
+        codeOwner: true,
+        codeOwnerDismissed: true,
+        ...(team.combinedSlug ? { slug: team.combinedSlug } : {}),
+        ...(team.avatarUrl ? { avatarUrl: team.avatarUrl } : {}),
+        ...(team.url ? { url: team.url } : {}),
+      })
+    }
   }
   const REVIEWER_ORDER: Record<PrReviewer["state"], number> = { changes: 0, approved: 1, dismissed: 2, pending: 3 }
   const reviewers: PrReviewer[] = [...reviewerMap.values()].sort(
@@ -886,6 +973,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
   const conversation = parseConversation(pr)
   const conversationMore = conversationCursors(pr)
   const behindBy = await behindPromise
+  const codeOwnerRule = await codeOwnerRulePromise
 
   const threads = (pr.reviewThreads.nodes as ThreadNode[]).map((thread) => ({
     id: thread.id,
@@ -954,6 +1042,7 @@ export async function pullRequestDetails(repo: string, number: number): Promise<
       checks: rollup?.state ?? "",
       checkItems,
       reviewers,
+      ...(codeOwnerRule !== undefined ? { codeOwnerReviewRequired: codeOwnerRule } : {}),
       conversation,
       ...(conversationMore ? { conversationMore } : {}),
       threads,

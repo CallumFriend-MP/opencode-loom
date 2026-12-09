@@ -384,6 +384,15 @@ export type PrReviewer = {
   url?: string
   /** When they approved or requested changes. */
   at?: number
+  /**
+   * A code owner review is outstanding from them: GitHub requested one because CODEOWNERS owns files in the change,
+   * or, for a team, a dismissal undid its code owner approval.
+   */
+  codeOwner?: boolean
+  /** A team GitHub isn't requesting: its code owner approval was dismissed and nobody has approved for it since. */
+  codeOwnerDismissed?: boolean
+  /** Teams this review was submitted for as their code owner. */
+  codeOwnerFor?: string[]
   /** Their latest review was dismissed; kept when they're asked to review again. */
   dismissed?: {
     /** When it was dismissed. */
@@ -478,6 +487,8 @@ export type PullRequestDetails = {
     checks: string
     checkItems: PrCheck[]
     reviewers: PrReviewer[]
+    /** A ruleset on the base branch requires code owner review; absent when unknown, as with classic protection. */
+    codeOwnerReviewRequired?: boolean
     conversation: PrConversationComment[]
     /** Set when GitHub has older comments or review summaries than the ones loaded. */
     conversationMore?: ConversationCursors
