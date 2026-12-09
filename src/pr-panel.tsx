@@ -51,6 +51,7 @@ const HUNK_TAIL_LINES = 3
 const WIDE_WIDTH = 720
 // At or below this panel width, the review and merge buttons get their own line under the author line.
 const STACKED_ACTIONS_WIDTH = 560
+const NARROW_WIDTH = 420
 const BOT_CLAMP_CHARS = 220
 const BOT_CLAMP_LINES = 4
 const QUIET_MENU_WIDTH = 300
@@ -457,6 +458,7 @@ export function createPrPanel(
     const [now, setNow] = createSignal(Date.now())
     const [wide, setWide] = createSignal(false)
     const [stackedActions, setStackedActions] = createSignal(false)
+    const [narrow, setNarrow] = createSignal(false)
     const [activeFile, setActiveFile] = createSignal<string>()
     const [scrolling, setScrolling] = createSignal(false)
     const [fadeTop, setFadeTop] = createSignal(false)
@@ -475,6 +477,7 @@ export function createPrPanel(
       const observer = new ResizeObserver(([entry]) => {
         setWide(entry.contentRect.width >= WIDE_WIDTH)
         setStackedActions(entry.contentRect.width <= STACKED_ACTIONS_WIDTH)
+        setNarrow(entry.contentRect.width <= NARROW_WIDTH)
       })
       observer.observe(el)
       onCleanup(() => observer.disconnect())
@@ -1941,6 +1944,7 @@ export function createPrPanel(
         ref={observeRoot}
         data-expanded={expanded() ? "" : undefined}
         data-wide={wide() ? "" : undefined}
+        data-narrow={narrow() ? "" : undefined}
       >
         <Show
           when={pr()}

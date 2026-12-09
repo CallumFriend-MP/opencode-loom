@@ -2886,6 +2886,36 @@
   flex: 1 1 360px;
 }
 
+/* On a thin panel the title keeps to three lines, the tab row scrolls sideways instead of clipping its last tab, and
+   the reviewers stay on one line that scrolls, so the header stops growing with every reviewer. */
+.wpr[data-narrow] .wpr-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.wpr[data-narrow] .wpr-revs-inline {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wpr[data-narrow] .wpr-rev-inline {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.wpr[data-narrow] .wpr-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wpr[data-narrow] .wpr-tab {
+  flex-shrink: 0;
+}
+
 .wpr-meta-row {
   display: flex;
   align-items: center;
