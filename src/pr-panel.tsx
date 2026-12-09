@@ -1936,7 +1936,12 @@ export function createPrPanel(
     }
 
     return (
-      <div class="wpr" ref={observeRoot} data-expanded={expanded() ? "" : undefined}>
+      <div
+        class="wpr"
+        ref={observeRoot}
+        data-expanded={expanded() ? "" : undefined}
+        data-wide={wide() ? "" : undefined}
+      >
         <Show
           when={pr()}
           fallback={
