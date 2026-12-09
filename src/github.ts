@@ -32,7 +32,7 @@ const run = (command: string, args: string[]) =>
   })
 
 // "git@github.com:owner/repo.git", "https://github.com/owner/repo(.git)" and "ssh://git@github.com/owner/repo".
-const githubRepo = (url: string) => {
+export const githubRepo = (url: string) => {
   const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim())
   return match ? `${match[1]}/${match[2]}` : undefined
 }

@@ -199,11 +199,9 @@ const formatBytes = (bytes: number) => {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
 const commitDrafts = new Map<string, string>()
-// Where each session's diff column was scrolled, as the file at the top and how far into it, so the spot survives
+// Where a session's diff column was scrolled, as the file at the top and how far into it, so the spot survives
 // sections being re-estimated or files above it changing. `top` is the fallback once that file is gone.
-type ScrollSpot = { path?: string; offset: number; top: number }
-const scrollSpots = new Map<string, ScrollSpot>()
-const SCROLL_SPOTS_KEPT = 100
+export type ScrollSpot = { path?: string; offset: number; top: number }
 
 const putLru = <V,>(map: Map<string, V>, key: string, value: V, max: number) => {
   if (map.has(key)) map.delete(key)
@@ -757,6 +755,11 @@ export type ChangesPanelDeps = {
     filter: IconName
     split: IconName
     pr: IconName
+  }
+  /** Where each session's diff column was scrolled, per session and folder; saved across restarts. */
+  scrollSpots: {
+    get: (key: string) => ScrollSpot | undefined
+    set: (key: string, spot: ScrollSpot) => void
   }
   /** Whether the file list is shown and its width; saved across restarts. Width 0 means the default. */
   fileList: {
@@ -1570,7 +1573,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
       if (files.length === 0) return
       const index = Math.min(files.length - 1, sectionAt(offsets, top))
       const spot = { path: files[index].path, offset: top - offsets[index], top }
-      putLru(scrollSpots, untrack(spotKey), spot, SCROLL_SPOTS_KEPT)
+      deps.scrollSpots.set(untrack(spotKey), spot)
     }
     const restoreSpot = () => {
       const spot = pendingSpot
@@ -1585,7 +1588,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
     }
     createEffect(
       on(spotKey, (key) => {
-        pendingSpot = scrollSpots.get(key) ?? { offset: 0, top: 0 }
+        pendingSpot = deps.scrollSpots.get(key) ?? { offset: 0, top: 0 }
         // Sessions in one folder share the listed files, so nothing else may change to trigger the restore.
         queueMicrotask(restoreSpot)
       }),
@@ -1599,7 +1602,7 @@ export function createChangesPanel(ctx: Context, deps: ChangesPanelDeps) {
         const height = root.clientHeight
         // A hidden column reads as scrolled to the top, so it's scrolled back once shown again.
         if (height === 0) {
-          pendingSpot ??= scrollSpots.get(untrack(spotKey))
+          pendingSpot ??= deps.scrollSpots.get(untrack(spotKey))
           return
         }
         restoreSpot()

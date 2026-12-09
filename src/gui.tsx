@@ -35,12 +35,12 @@ import {
 } from "@opencode/plugin/gui"
 import type { OpenCodeClient } from "@opencode/client"
 import { type AliasChoice, createAliases } from "./aliases"
-import { createChangesPanel } from "./changes-panel"
+import { createChangesPanel, type ScrollSpot } from "./changes-panel"
 import { canFixPush, plainGitOutput } from "./git-recovery"
 import { createPolishField } from "./polish"
 import { isMacPlatform } from "./key-hint"
 import { DEFAULT_COMMIT_INSTRUCTIONS, EDITABLE_PROMPTS, fillPrompt, type PromptKey, type PromptVars } from "./prompts"
-import { createPrPanel, type PrPreview } from "./pr-panel"
+import { createPrPanel, type PrPreview, type PrTabView } from "./pr-panel"
 import { LeftSidebarTree } from "./left-sidebar"
 import {
   type AgentPr,
@@ -95,6 +95,12 @@ import css from "./tree.css?inline"
 const SERVER = "sidecar"
 const PAGE_SIZE = 100
 const MAX_SESSIONS = 400
+// OpenCode loads every open session's tab at startup; past about 50 the app is noticeably slower to start and switch.
+// It also keeps side tabs and other per-session state for 50 sessions, open tabs first, so staying under 50 leaves
+// room for the sessions closed most recently.
+const OPEN_SESSION_LIMIT = 45
+// A pinned session used within this many days stays loaded ahead of the rest; after that it ranks like any other.
+const PINNED_PRIORITY_DAYS = 5
 const SNAPSHOT_SESSIONS = 200
 const SNAPSHOT_DELAY_MS = 5_000
 const REFRESH_DEBOUNCE_MS = 300
@@ -594,6 +600,7 @@ export default Plugin.define({
             base: Schema.optional(Schema.String),
             baseBehind: Schema.optional(Schema.Number),
             ahead: Schema.optional(Schema.Number),
+            tracking: Schema.optional(Schema.String),
             changes: Schema.Number,
             watched: Schema.Boolean,
           }),
@@ -655,6 +662,60 @@ export default Plugin.define({
     prTabs: Store.global(
       Schema.Struct({
         list: Schema.Array(Schema.Struct({ session: Schema.String, repo: Schema.String, number: Schema.Number })),
+      }),
+      { list: [] },
+    ),
+    // What each PR tab last showed: the PR, the tab in front and how far it was scrolled, keyed by session and tab.
+    prTabViews: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({
+            key: Schema.String,
+            pr: Schema.String,
+            tab: Schema.String,
+            spots: Schema.Array(
+              Schema.Struct({
+                tab: Schema.String,
+                anchor: Schema.optional(Schema.String),
+                offset: Schema.Number,
+                top: Schema.Number,
+              }),
+            ),
+          }),
+        ),
+      }),
+      { list: [] },
+    ),
+    // Where each session's Changes diff was scrolled, keyed by session and folder.
+    changesScroll: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({
+            key: Schema.String,
+            path: Schema.optional(Schema.String),
+            offset: Schema.Number,
+            top: Schema.Number,
+          }),
+        ),
+      }),
+      { list: [] },
+    ),
+    // When each session was last on screen, so it ranks as recent after a restart too.
+    viewedAt: Store.global(
+      Schema.Struct({ list: Schema.Array(Schema.Struct({ key: Schema.String, at: Schema.Number })) }),
+      { list: [] },
+    ),
+    // Loom's side tabs of each session whose tab closed, in strip order, with the one that was on screen; put back
+    // when the session's tab opens again.
+    closedPanels: Store.global(
+      Schema.Struct({
+        list: Schema.Array(
+          Schema.Struct({
+            session: Schema.String,
+            ids: Schema.Array(Schema.String),
+            selected: Schema.optional(Schema.String),
+          }),
+        ),
       }),
       { list: [] },
     ),
@@ -1053,6 +1114,8 @@ export default Plugin.define({
       "pr.askMergeBaseHint": "Ask the agent to merge the latest base into this branch, run checks and push",
       "pr.mergeBasePrompt":
         "Bring this pull request up to date with {{base}}.\n1. Check that this folder is on branch {{branch}}. If it isn't, stop and tell me.\n2. Fetch and merge the latest {{base}} into it. Merge rather than rebase unless the repo clearly expects rebasing, and ask me before any force-push.\n3. If there are conflicts, resolve each so both sides' changes keep working. If you can't tell what the right result is, stop and ask.\n4. Run the relevant checks, commit the merge, and push.",
+      "pr.forkPushNote":
+        'This branch tracks {{head}} on the fork {{repo}} under a different name, so a plain `git push` fails. Push with `git push "$(git config branch.{{branch}}.remote)" HEAD:{{head}}`.',
       "pr.approve": "Approve",
       "pr.approving": "Approving…",
       "pr.approveTitle": "Approve #{{number}}?",
@@ -3269,6 +3332,7 @@ export default Plugin.define({
     const archive = async (session: SessionRow) => {
       if (archiveRunning.has(session.id)) return
       const plan = leaveTarget(session)
+      const hadTab = ctx.tabs.list().some((tab) => tab.session?.id === session.id)
       archivingHere.add(session.id)
       archiveRunning.add(session.id)
       try {
@@ -3287,11 +3351,17 @@ export default Plugin.define({
           {
             label: ctx.t("archive.undo"),
             run: () =>
-              void setArchived(session.id, false)?.catch(() =>
-                ctx.toast.show({
-                  variant: "error",
-                  title: ctx.t("archive.failed"),
-                }),
+              void setArchived(session.id, false)?.then(
+                () => {
+                  // Archiving closed the tab; cleared here first so the unarchive event can't race the reopen.
+                  markArchived(session.id, false)
+                  if (hadTab) ctx.tabs.open({ server: SERVER, id: session.id })
+                },
+                () =>
+                  ctx.toast.show({
+                    variant: "error",
+                    title: ctx.t("archive.failed"),
+                  }),
               ),
           },
         ],
@@ -3664,6 +3734,10 @@ export default Plugin.define({
         action: "push",
         directory,
         start: (rpc, runID) => rpc.gitPush({ directory, runID }) as Promise<GitResult>,
+        // A fork checkout counts ↑ against the PR's latest commit, which only the PR refresh brings in.
+        onDone: (done) => {
+          if (done.ok && gitStates()[directory]?.tracking) scheduleBranchPrs(true)
+        },
         fix: {
           command: "git push",
           prompt: () => pushRecoveryPrompt(target),
@@ -4449,11 +4523,22 @@ export default Plugin.define({
       return stores.reviewBases.value.list.find((item) => item.directory === directory && item.branch === current)?.base
     }
 
+    // The latest commit of the PR open for a fork checkout's branch: the server counts ahead and behind against it,
+    // since git status can't.
+    const forkHead = (directory: string) => {
+      const pr = branchPr(directory)
+      if (!gitStates()[directory]?.tracking || !pr?.headSha || pr.state === "merged") return undefined
+      return pr.headSha
+    }
+
     function baseHints(directories: string[]) {
       return directories.flatMap((directory) => {
         const base = commitBase(directory)
+        const head = forkHead(directory)
         const current = branch(directory)
-        return base && current ? [{ directory, branch: current, base }] : []
+        return (base || head) && current
+          ? [{ directory, branch: current, ...(base ? { base } : {}), ...(head ? { head } : {}) }]
+          : []
       })
     }
     createEffect(
@@ -4462,9 +4547,9 @@ export default Plugin.define({
         (hints, previous = []) => {
           const old = new Map(previous.map((hint) => [hint.directory, hint]))
           const changed = new Set<string>()
-          for (const { directory, branch, base } of hints) {
+          for (const { directory, branch, base, head } of hints) {
             const hint = old.get(directory)
-            if (hint?.branch !== branch || hint.base !== base) changed.add(directory)
+            if (hint?.branch !== branch || hint.base !== base || hint.head !== head) changed.add(directory)
             old.delete(directory)
           }
           for (const directory of old.keys()) changed.add(directory)
@@ -4526,8 +4611,8 @@ export default Plugin.define({
         if (fresh?.branch !== branch || fresh.base !== base || !baseState(directory)?.count) return
         const changes = fresh.changes
         // Rebasing commits already on the upstream means the next push has to replace them. A base branch tracking
-        // its own origin only replays commits that aren't pushed yet.
-        const pushedTo = rebase && fresh.upstream !== `origin/${base}` ? fresh.upstream : undefined
+        // its own origin only replays commits that aren't pushed yet. A fork checkout's commits came from the fork.
+        const pushedTo = !rebase || fresh.upstream === `origin/${base}` ? undefined : (fresh.upstream ?? fresh.tracking)
         if (pushedTo || changes) {
           const ok = await ctx.dialogs.confirm({
             title: ctx.t(rebase ? "git.rebaseBase" : "git.mergeBase", { base: label }),
@@ -5268,6 +5353,52 @@ export default Plugin.define({
       return !!saved?.text.trim() && saved.base?.trim() !== defaultPrompt(key).trim()
     }
 
+    // Kept in memory as it changes and saved a second after the last change, so a value updated on every scroll frame
+    // isn't written each time. The most recent MAX_SESSIONS entries are kept.
+    const savedMemory = <V extends object>(store: {
+      readonly value: { readonly list: readonly (V & { readonly key: string })[] }
+      set(value: { list: (V & { key: string })[] }): void
+    }) => {
+      // Values set in this window since the last save. Other windows save to the same store meanwhile, so a save
+      // merges into what's stored rather than replacing it.
+      const unsaved = new Map<string, V & { key: string }>()
+      let list: readonly (V & { readonly key: string })[] | undefined
+      let byKey = new Map<string, V>()
+      const stored = () => {
+        const current = untrack(() => store.value.list)
+        if (current !== list) {
+          list = current
+          byKey = new Map(current.map((item) => [item.key, item]))
+        }
+        return byKey
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const save = () => {
+        timer = undefined
+        const kept = untrack(() => store.value.list).filter((item) => !unsaved.has(item.key))
+        store.set({ list: [...kept, ...unsaved.values()].slice(-MAX_SESSIONS) })
+        unsaved.clear()
+      }
+      const flush = () => {
+        if (!timer) return
+        clearTimeout(timer)
+        save()
+      }
+      onCleanup(flush)
+      return {
+        flush,
+        get: (key: string): V | undefined => unsaved.get(key) ?? stored().get(key),
+        set: (key: string, value: V) => {
+          unsaved.delete(key)
+          unsaved.set(key, { ...value, key })
+          clearTimeout(timer)
+          timer = setTimeout(save, 1_000)
+        },
+      }
+    }
+    const prViews = savedMemory<PrTabView>(stores.prTabViews)
+    const changesScroll = savedMemory<ScrollSpot>(stores.changesScroll)
+
     // The Changes panel belongs to the routed session, so this routes to a session first: the given one, or for a
     // folder the current session when it belongs to that folder, else an unused or new session there.
     // Shared by the Changes and PR panels, so expanding one keeps the other expanded in that session.
@@ -5306,6 +5437,7 @@ export default Plugin.define({
       PolishField,
       rpc: gitRpc,
       expanded: expandedPanels,
+      scrollSpots: changesScroll,
       prompt,
       commitInstructions: () => customPrompt("changes.commitDraftPrompt"),
       switchBranch: (directory) => void switchBranch(directory),
@@ -6036,6 +6168,191 @@ export default Plugin.define({
       stores.idleSessions.set({ hide: false })
       stores.idleFolders.set({ hide: false })
     }
+    // OpenCode closes a session's tab only when its own UI archives the session, and never closes tabs of sessions left
+    // behind, so the strip keeps every session ever opened, and each one slows startup. Loom closes archived ones once
+    // they're off screen and keeps the rest to OPEN_SESSION_LIMIT; the sidebar still lists every unarchived session.
+    const [archivedIds, setArchivedIds] = createSignal<ReadonlySet<string>>(new Set())
+    const markArchived = (id: string, archived: boolean) =>
+      setArchivedIds((ids) => {
+        if (ids.has(id) === archived) return ids
+        const next = new Set(ids)
+        if (archived) next.add(id)
+        else next.delete(id)
+        return next
+      })
+    createKeyed(
+      () => server()?.data,
+      (data) => {
+        onCleanup(data.on("session.archived", (event) => markArchived(event.data.sessionID, true)))
+        onCleanup(data.on("session.unarchived", (event) => markArchived(event.data.sessionID, false)))
+      },
+    )
+    const sessionTabs = createMemo(() =>
+      ctx.tabs
+        .list()
+        .flatMap((tab) =>
+          tab.session?.server.id === SERVER && !tab.session.pending
+            ? [{ key: tab.key, id: tab.session.id, active: tab.active, ref: tab.session }]
+            : [],
+        ),
+    )
+    // A tab whose session isn't listed (another folder, or older than the list reaches) is asked about once, to learn
+    // whether it was archived and, if not, how recent it is. A failed lookup is asked again after UNLISTED_RETRY_MS.
+    const UNLISTED_RETRY_MS = 60_000
+    const tabsAsked = new Set<string>()
+    const [unlistedUpdated, setUnlistedUpdated] = createSignal<ReadonlyMap<string, number>>(new Map())
+    let askingTabs = false
+    const askUnlistedTabs = async () => {
+      if (askingTabs) return
+      askingTabs = true
+      try {
+        while (!disposed) {
+          const ref = server()
+          const listed = sessionsById()
+          const tab = sessionTabs().find((item) => !listed.has(item.id) && !tabsAsked.has(item.id))
+          if (!ref || !tab) return
+          tabsAsked.add(tab.id)
+          const info = await ref.client.session.get({ sessionID: tab.id }).catch(() => undefined)
+          if (!info) {
+            setTimeout(() => {
+              tabsAsked.delete(tab.id)
+              void askUnlistedTabs()
+            }, UNLISTED_RETRY_MS)
+            continue
+          }
+          if (info.time.archived) markArchived(tab.id, true)
+          else setUnlistedUpdated((map) => new Map(map).set(tab.id, info.time.updated))
+        }
+      } finally {
+        askingTabs = false
+      }
+    }
+    // When each session was last on screen, so one just read ranks as recent without new activity.
+    const viewedAt = savedMemory<{ at: number }>(stores.viewedAt)
+    let onScreen: string | undefined
+    createEffect(() => {
+      const id = activeID()
+      const now = Date.now()
+      if (onScreen) viewedAt.set(onScreen, { at: now })
+      if (id) viewedAt.set(id, { at: now })
+      onScreen = id
+    })
+    // Hiding the window saves at once, with the session on screen counted as viewed until then. Closing it can't: the
+    // app closes storage before a plugin's page-hide listener runs.
+    const onHidden = () => {
+      if (document.visibilityState !== "hidden") return
+      if (onScreen) viewedAt.set(onScreen, { at: Date.now() })
+      for (const memory of [viewedAt, prViews, changesScroll]) memory.flush()
+    }
+    document.addEventListener("visibilitychange", onHidden)
+    onCleanup(() => document.removeEventListener("visibilitychange", onHidden))
+    // A tab opened after startup counts as just viewed, so one opened in the background isn't closed at once for its old
+    // activity. Declared before the limit below so the mark is there when it runs.
+    let knownTabs: ReadonlySet<string> | undefined
+    createEffect(() => {
+      const ids = sessionTabs().map((tab) => tab.id)
+      const now = Date.now()
+      if (knownTabs) for (const id of ids) if (!knownTabs.has(id)) viewedAt.set(id, { at: now })
+      if (knownTabs || ids.length > 0) knownTabs = new Set(ids)
+    })
+    // OpenCode finds a closed tab's place in the strip at once but removes it a moment later, so a second close before
+    // the first lands removes the wrong tab. Tabs close one at a time, each after the previous one has left the list.
+    let closingKey: string | undefined
+    createEffect(() => {
+      // Until the route settles no tab is on screen, and the one about to be restored must stay.
+      if (!sessionsLive() || !ctx.tabs.list().some((tab) => tab.active)) return
+      if (closingKey && sessionTabs().some((tab) => tab.key === closingKey)) return
+      const archived = archivedIds()
+      const rows = sessionsById()
+      const unlisted = unlistedUpdated()
+      // An unlisted tab counts once its session has been asked about; until then it is neither kept nor closed.
+      const open = sessionTabs().flatMap((tab) => {
+        if (archived.has(tab.id)) return []
+        const row = rows.get(tab.id)
+        // Unread sessions aren't kept: closing a tab leaves the session unread, and one that just finished ranks as recent.
+        // Nor are ones with an unsent message: a session just left ranks as recent, and an old draft isn't worth a tab.
+        const kept = tab.active || needsAttention(tab.id) || running(tab.id)
+        if (row) return [{ tab, updated: row.updated, kept, pinned: pinnedSession(row) }]
+        const updated = unlisted.get(tab.id)
+        return updated === undefined ? [] : [{ tab, updated, kept, pinned: false }]
+      })
+      const kept = open.filter((item) => item.kept).length
+      const recent = (item: (typeof open)[number]) => Math.max(item.updated, viewedAt.get(item.tab.id)?.at ?? 0)
+      const pinnedSince = Date.now() - PINNED_PRIORITY_DAYS * DAY_MS
+      // Only the user's own visits keep a pinned session's priority, not an agent's activity in it.
+      const rank = (item: (typeof open)[number]) =>
+        item.pinned && (viewedAt.get(item.tab.id)?.at ?? 0) >= pinnedSince ? 1 : 0
+      const overflow = open
+        .filter((item) => !item.kept)
+        .sort((a, b) => rank(b) - rank(a) || recent(b) - recent(a))
+        .slice(Math.max(0, OPEN_SESSION_LIMIT - kept))
+        .map(({ tab }) => tab)
+      const next = [...sessionTabs().filter((tab) => !tab.active && archived.has(tab.id)), ...overflow][0]
+      closingKey = next?.key
+      untrack(() => {
+        if (next) ctx.tabs.close(next.key)
+        void askUnlistedTabs()
+      })
+    })
+
+    // OpenCode forgets a session's side tabs soon after its tab closes, however it closes, so loom keeps a copy of its
+    // own for each open session and saves it when the tab goes, to put them back when the session's tab opens again.
+    type SidePanels = { ids: readonly string[]; selected?: string }
+    const sidePanelsOf = (session: SessionRef): SidePanels => {
+      const ids = ctx.layout.stored(session)
+      const selected = ids.find((id) => ctx.layout.state(`${ctx.id}:${id}`, session) === "visible")
+      return selected ? { ids, selected } : { ids }
+    }
+    const sidePanels = new Map<string, SidePanels>()
+    // A closing tab loses its side region a moment before it leaves the list, which reads as nothing on screen; that
+    // change waits to see whether the tab is still open.
+    const SIDE_CLOSE_SETTLE_MS = 500
+    createEffect(() => {
+      const current = new Map(sessionTabs().map((tab) => [tab.id, { ref: tab.ref, panels: sidePanelsOf(tab.ref) }]))
+      untrack(() => {
+        for (const [id, { ref, panels }] of current) {
+          const before = sidePanels.get(id)
+          if (!before?.selected || panels.selected || !panels.ids.includes(before.selected)) {
+            sidePanels.set(id, panels)
+            continue
+          }
+          setTimeout(() => {
+            if (sessionTabs().some((tab) => tab.id === id)) sidePanels.set(id, sidePanelsOf(ref))
+          }, SIDE_CLOSE_SETTLE_MS)
+        }
+        const gone = [...sidePanels].filter(([id]) => !current.has(id))
+        if (gone.length === 0) return
+        for (const [id] of gone) sidePanels.delete(id)
+        const saved = gone.filter(([, panels]) => panels.ids.length > 0)
+        if (saved.length === 0) return
+        stores.closedPanels.update((draft) => {
+          const ids = new Set(saved.map(([id]) => id))
+          draft.list = draft.list.filter((item) => !ids.has(item.session))
+          for (const [session, panels] of saved) draft.list.push({ session, ...panels, ids: [...panels.ids] })
+          if (draft.list.length > MAX_SESSIONS) draft.list.splice(0, draft.list.length - MAX_SESSIONS)
+          return undefined
+        })
+      })
+    })
+    createEffect(() => {
+      if (!ctx.layout.ready()) return
+      const open = new Map(sessionTabs().map((tab) => [tab.id, tab.ref]))
+      const due = stores.closedPanels.value.list.filter((item) => open.has(item.session))
+      if (due.length === 0) return
+      untrack(() => {
+        for (const item of due) {
+          const session = open.get(item.session)
+          if (!session) continue
+          for (const id of item.ids) ctx.layout.open(`${ctx.id}:${id}`, session, { tab: "append" })
+          if (item.selected) ctx.layout.open(`${ctx.id}:${item.selected}`, session, { tab: "select", background: true })
+        }
+        stores.closedPanels.update((draft) => {
+          draft.list = draft.list.filter((item) => !open.has(item.session))
+          return undefined
+        })
+      })
+    })
+
     const stripSessions = (kind: StripKind) => allActiveSessions().filter((session) => stripKindOf(session) === kind)
     // One entry per open or draft PR, at the first folder that has its branch checked out.
     const stripPrs = createMemo(() => {
@@ -6834,6 +7151,7 @@ export default Plugin.define({
       PolishField,
       prompt,
       expanded: expandedPanels,
+      views: prViews,
       rpc: gitRpc,
       targetOf: prTargetOf,
       branchPrOf: branchPr,

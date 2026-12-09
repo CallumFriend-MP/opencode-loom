@@ -17,6 +17,11 @@ export type GitState = {
   baseBehind?: number
   /** Local commits that are not on the upstream branch; absent without an upstream. */
   ahead?: number
+  /**
+   * The fork branch a Review PR checkout of a fork follows by URL, as `owner/repo:branch`. Git reports no upstream for
+   * it, so ahead and behind count against the PR's latest commit instead, once that commit is local.
+   */
+  tracking?: string
   /** Changed, added, deleted and untracked files in the working copy. */
   changes: number
   /** Git's built-in watcher is configured. */
@@ -696,9 +701,11 @@ const gitState = {
     branch: { type: "string" },
     head: { type: "string" },
     behind: { type: "number" },
+    upstream: { type: "string" },
     base: { type: "string" },
     baseBehind: { type: "number" },
     ahead: { type: "number" },
+    tracking: { type: "string" },
     changes: { type: "number" },
     watched: { type: "boolean" },
   },
@@ -759,8 +766,8 @@ export const Loom = Rpc.define({
             type: "array",
             items: {
               type: "object",
-              properties: { directory, branch: directory, base: directory },
-              required: ["directory", "branch", "base"],
+              properties: { directory, branch: directory, base: directory, head: { type: "string" } },
+              required: ["directory", "branch"],
               additionalProperties: false,
             },
           },

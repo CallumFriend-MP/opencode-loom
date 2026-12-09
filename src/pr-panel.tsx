@@ -28,7 +28,15 @@ export type UpdateMethod = "merge" | "rebase"
 /** `known`: comments that never count as new, newer than `at` or not: ones you posted and ones you acted on. */
 export type PrSeen = { at: number; known: readonly string[] }
 const SEEN_KNOWN_KEPT = 200
-type PrTab = "threads" | "conversation" | "checks" | "description"
+const PR_TABS = ["threads", "conversation", "checks", "description"] as const
+type PrTab = (typeof PR_TABS)[number]
+/**
+ * Where a PR sub-tab was scrolled: the thread or comment at the top (`anchor`) and how far into it, so the spot holds
+ * when content above it changes. `top` is the fallback once that item is gone.
+ */
+export type PrSpot = { tab: string; anchor?: string; offset: number; top: number }
+/** What a session's PR tab last showed: the PR (`owner/repo#number`), the sub-tab in front, and each sub-tab's spot. */
+export type PrTabView = { pr: string; tab: string; spots: readonly PrSpot[] }
 export type ConvoRead = { id: string; at: number }
 /** A PR shown in Changes from GitHub, without checking it out. */
 export type PrPreview = Pick<
@@ -297,8 +305,8 @@ const Avatar = (props: { login: string; url?: string; large?: boolean }) => {
   )
 }
 
-// Each session gets its own panel, so a session switch remounts it. The last loaded PR and the tab in front are
-// kept here so coming back shows them right away while a fresh load runs.
+// Each session gets its own panel, so a session switch remounts it. The last loaded PR is kept here so coming back
+// shows it right away while a fresh load runs.
 type CachedPr = {
   data: Details
   older: PrConversationComment[]
@@ -306,9 +314,7 @@ type CachedPr = {
   olderLoaded: boolean
 }
 const PR_CACHE_MAX = 20
-const TAB_MEMORY_MAX = 50
 const prCache = new Map<string, CachedPr>()
-const tabMemory = new Map<string, { key: string; tab: PrTab }>()
 
 const putLru = <V,>(map: Map<string, V>, key: string, value: V, max: number) => {
   map.delete(key)
@@ -334,13 +340,20 @@ export function createPrPanel(
     }
     /** The pull request shown for each session, kept across reloads. */
     targetOf: (sessionID: string) => PrTarget | undefined
+    /** What each PR tab last showed, keyed by session and tab; saved across restarts. */
+    views: {
+      get: (key: string) => PrTabView | undefined
+      set: (key: string, view: PrTabView) => void
+    }
     /** The PR of the folder's checked-out branch, shown by a session's PR tab that has no PR of its own. */
     branchPrOf?: (directory: string) => PrTarget | undefined
     /** The folder's checked-out branch, if known. */
     branchOf: (directory: string) => string | undefined
     checkoutBranch: (directory: string, branch: string) => void
     /** The folder's checked-out commit and its distance from the upstream branch, as of the last status check. */
-    gitStateOf: (directory: string) => { head?: string; ahead?: number; behind?: number; upstream?: string } | undefined
+    gitStateOf: (
+      directory: string,
+    ) => { head?: string; ahead?: number; behind?: number; upstream?: string; tracking?: string } | undefined
     pull: (directory: string) => void
     /** Called whenever a load finds the PR merged, so other views can catch up before their own refresh. */
     onMerged?: (target: PrTarget) => void
@@ -474,12 +487,82 @@ export function createPrPanel(
       setFadeBottom(box.scrollTop + box.clientHeight < box.scrollHeight - 4)
     }
 
+    // Each sub-tab opens where it was left, or at the top. A remembered spot waits until its item is shown and the
+    // content can reach it, and is dropped once the user scrolls or switches sub-tabs. Nothing is saved while it waits,
+    // so the short, still-loading view can't overwrite it.
+    let spots: PrSpot[] = []
+    let pendingSpot: PrSpot | undefined
+    const anchorsOf = (tab: string) =>
+      tab === "threads" ? threadSections : tab === "conversation" ? convoItems : undefined
+    const shown = (el: HTMLElement | undefined): el is HTMLElement => !!el?.isConnected && el.checkVisibility()
+    const offsetIn = (box: HTMLElement, el: HTMLElement) =>
+      el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+    const spotIn = (box: HTMLElement, tab: PrTab): PrSpot => {
+      const top = box.scrollTop
+      let anchor: { id: string; at: number } | undefined
+      for (const [id, el] of anchorsOf(tab) ?? []) {
+        if (!shown(el)) continue
+        const at = offsetIn(box, el)
+        if (at <= top && (!anchor || at > anchor.at)) anchor = { id, at }
+      }
+      return anchor ? { tab, anchor: anchor.id, offset: top - anchor.at, top } : { tab, offset: 0, top }
+    }
+    const restoreSpot = () => {
+      const box = scrollEl
+      const spot = pendingSpot
+      if (!spot || !box || box.clientHeight === 0) return
+      if (spot.tab !== untrack(activeTab)) {
+        pendingSpot = undefined
+        return
+      }
+      const el = spot.anchor ? anchorsOf(spot.tab)?.get(spot.anchor) : undefined
+      // While the PR loads its items aren't shown yet; once it has loaded, a missing item falls back to the offset.
+      if (spot.anchor && !shown(el) && !untrack(pr)) return
+      const target = shown(el) ? offsetIn(box, el) + spot.offset : spot.top
+      const max = box.scrollHeight - box.clientHeight
+      if (max >= target) pendingSpot = undefined
+      box.scrollTop = Math.min(target, max)
+    }
+    // Finding the item at the top measures every thread or comment, so it runs at most once a frame while scrolling.
+    let rememberFrame = 0
+    const rememberSoon = () => {
+      rememberFrame ||= requestAnimationFrame(() => {
+        rememberFrame = 0
+        rememberView()
+      })
+    }
+    onCleanup(() => cancelAnimationFrame(rememberFrame))
+    const rememberView = () => {
+      const key = untrack(seenKey)
+      const tab = untrack(activeTab)
+      const box = scrollEl
+      if (!key || pendingSpot?.tab === tab) return
+      pendingSpot = undefined
+      if (box && box.clientHeight > 0) spots = [...spots.filter((spot) => spot.tab !== tab), spotIn(box, tab)]
+      deps.views.set(untrack(memoryKey), { pr: key, tab, spots })
+    }
+    createEffect(() => {
+      void pr()
+      void older()
+      requestAnimationFrame(restoreSpot)
+    })
+
     const observeScroll = (el: HTMLDivElement) => {
       scrollEl = el
       queueMicrotask(() => updateScrollEdges(el))
-      const observer = new ResizeObserver(() => updateScrollEdges(el))
+      const observer = new ResizeObserver(() => {
+        restoreSpot()
+        updateScrollEdges(el)
+      })
       observer.observe(el)
-      onCleanup(() => observer.disconnect())
+      const stopRestore = () => (pendingSpot = undefined)
+      for (const type of ["wheel", "pointerdown", "keydown", "touchstart"] as const)
+        el.addEventListener(type, stopRestore, { passive: true })
+      onCleanup(() => {
+        observer.disconnect()
+        for (const type of ["wheel", "pointerdown", "keydown", "touchstart"] as const)
+          el.removeEventListener(type, stopRestore)
+      })
     }
 
     const switchTab = (tab: PrTab) => {
@@ -489,6 +572,7 @@ export function createPrPanel(
 
     const onScroll = (event: Event) => {
       const box = event.currentTarget as HTMLDivElement
+      rememberSoon()
       updateScrollEdges(box)
       if (activeTab() === "threads") {
         let topFile = groupPaths()[0]
@@ -650,7 +734,9 @@ export function createPrPanel(
       void target()?.repo
       const key = seenKey()
       const cached = untrack(() => prCache.get(key))
-      const remembered = tabMemory.get(memoryKey())
+      const remembered = deps.views.get(memoryKey())
+      const same = remembered?.pr === key
+      spots = same ? [...remembered.spots] : []
       seen = cached && untrack(deps.seenReady) ? untrack(() => deps.seenOf(key)) : undefined
       setFresh(cached ? freshOf(cached.data) : new Set<string>())
       setOpenRead(reconcile({}))
@@ -660,7 +746,7 @@ export function createPrPanel(
       setOlderLoaded(cached?.olderLoaded ?? false)
       setPrStore("data", cached ? structuredClone(cached.data) : undefined)
       setLoadError(undefined)
-      setActiveTab(remembered?.key === key ? remembered.tab : "threads")
+      setActiveTab((same && PR_TABS.find((tab) => tab === remembered.tab)) || "threads")
       setMoreOpen(false)
       setUpdateMenuOpen(false)
       setQuietUpdateOpen(false)
@@ -676,9 +762,15 @@ export function createPrPanel(
       setConvoBody("")
       void load()
     })
+    // After the reset above, so a new PR's spots are in place first.
     createEffect(() => {
       const key = seenKey()
-      if (key) putLru(tabMemory, memoryKey(), { key, tab: activeTab() }, TAB_MEMORY_MAX)
+      const tab = activeTab()
+      untrack(() => {
+        pendingSpot = spots.find((spot) => spot.tab === tab) ?? { tab, offset: 0, top: 0 }
+        if (key) deps.views.set(memoryKey(), { pr: key, tab, spots })
+        requestAnimationFrame(restoreSpot)
+      })
     })
 
     const closedOrMerged = () => {
@@ -975,6 +1067,20 @@ export function createPrPanel(
       )
     }
 
+    // A prompt that ends in a push, naming the branch as checked out: a fork's PR is checked out under its owner's
+    // prefix, and that branch tracks the fork's branch under another name, which a plain `git push` refuses.
+    const pushPrompt = (currentPr: Details, key: PromptKey, vars: PromptVars = {}) => {
+      const current = deps.branchOf(props.directory)
+      const branch = current && current === currentPr.localBranch ? current : currentPr.branch
+      const text = deps.prompt(key, { ...vars, branch })
+      const tracking = deps.gitStateOf(props.directory)?.tracking
+      if (!tracking || current !== branch) return text
+      const split = tracking.indexOf(":")
+      const head = tracking.slice(split + 1)
+      if (head === branch) return text
+      return `${text}\n\n${ctx.t("pr.forkPushNote", { branch, head, repo: tracking.slice(0, split) })}`
+    }
+
     const ask = (currentPr: Details, threads: readonly ReviewThread[], mode: "assess" | "fix" = "assess") => {
       if (threads.length === 0) return
       markThreadsSeen(threads)
@@ -987,9 +1093,8 @@ export function createPrPanel(
           ),
         ].join("\n\n---\n\n"),
         mode === "fix"
-          ? deps.prompt(threads.length === 1 ? "pr.fixOnePrompt" : "pr.fixAllPrompt", {
+          ? pushPrompt(currentPr, threads.length === 1 ? "pr.fixOnePrompt" : "pr.fixAllPrompt", {
               count: threads.length,
-              branch: currentPr.branch,
             })
           : deps.prompt(threads.length === 1 ? "pr.askOnePrompt" : "pr.askAllPrompt", { count: threads.length }),
       )
@@ -1001,9 +1106,7 @@ export function createPrPanel(
       sendQuote(
         currentPr,
         `${header}\n\n@${comment.author}${label} (${comment.url}):\n${comment.body.trim()}`,
-        mode === "fix"
-          ? deps.prompt("pr.fixConvoPrompt", { branch: currentPr.branch })
-          : deps.prompt("pr.askConvoPrompt"),
+        mode === "fix" ? pushPrompt(currentPr, "pr.fixConvoPrompt") : deps.prompt("pr.askConvoPrompt"),
         mode === "fix" ? "edit" : "comment",
       )
     }
@@ -1014,7 +1117,7 @@ export function createPrPanel(
       sendQuote(
         currentPr,
         `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})\n\nFailing CI checks:\n${list}`,
-        deps.prompt("pr.fixCiPrompt", { count: failing.length, branch: currentPr.branch }),
+        pushPrompt(currentPr, "pr.fixCiPrompt", { count: failing.length }),
         "edit",
       )
     }
@@ -1023,7 +1126,7 @@ export function createPrPanel(
       sendQuote(
         currentPr,
         `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})\n\nMergeable state: CONFLICTING`,
-        deps.prompt("pr.fixConflictsPrompt", { branch: currentPr.branch, base: currentPr.base }),
+        pushPrompt(currentPr, "pr.fixConflictsPrompt", { base: currentPr.base }),
         "edit",
       )
     }
@@ -1032,7 +1135,7 @@ export function createPrPanel(
       sendQuote(
         currentPr,
         `${currentPr.repo}#${currentPr.number}: ${currentPr.title} (${currentPr.branch} → ${currentPr.base}, ${currentPr.url})\n\nMerge state: ${currentPr.mergeState || "UNKNOWN"}${currentPr.behindBy ? `, ${currentPr.behindBy} commits behind ${currentPr.base}` : ""}`,
-        deps.prompt("pr.mergeBasePrompt", { branch: currentPr.branch, base: currentPr.base }),
+        pushPrompt(currentPr, "pr.mergeBasePrompt", { base: currentPr.base }),
         "edit",
       )
     }

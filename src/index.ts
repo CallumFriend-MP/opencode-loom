@@ -21,6 +21,7 @@ import {
   pullRequestStatuses,
   pullRequestViewedFiles,
   setFileViewed,
+  githubRepo,
   replyReviewThread,
   repoOf,
   requestChanges,
@@ -180,7 +181,8 @@ const worktreeHome = (
   return switches.reverse().find(local)
 }
 
-type BaseHint = { directory: string; branch: string; base: string }
+/** `head` is the latest commit of the PR open for `branch`. */
+type BaseHint = { directory: string; branch: string; base?: string; head?: string }
 const baseCounts = new Map<string, { range: string; count: number }>()
 
 async function compareBase(state: GitState, hint: BaseHint | undefined, signal: AbortSignal) {
@@ -213,6 +215,49 @@ async function compareBase(state: GitState, hint: BaseHint | undefined, signal: 
   }
   return state
 }
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const TRACKING_TTL_MS = 5 * 60_000
+const trackedForks = new Map<string, { tracking?: string; checked: number }>()
+const forkCounts = new Map<string, { range: string; ahead: number; behind: number }>()
+
+// The fork branch, as `owner/repo:branch`, that a local branch follows by URL rather than through a named remote.
+const forkTracking = async (directory: string, branch: string, signal: AbortSignal) => {
+  const key = `${directory}\0${branch}`
+  const cached = trackedForks.get(key)
+  if (cached && Date.now() - cached.checked < TRACKING_TTL_MS) return cached.tracking
+  const [remote, merge] = await Promise.all([
+    capture(directory, ["config", "--get", `branch.${branch}.remote`], signal),
+    capture(directory, ["config", "--get", `branch.${branch}.merge`], signal),
+  ])
+  if (signal.aborted) return undefined
+  const repo = remote ? githubRepo(remote) : undefined
+  const head = merge?.trim().startsWith("refs/heads/") ? merge.trim().slice("refs/heads/".length) : undefined
+  const tracking = repo && head ? `${repo}:${head}` : undefined
+  trackedForks.set(key, { checked: Date.now(), ...(tracking ? { tracking } : {}) })
+  return tracking
+}
+
+// git status can't compare a branch that tracks a URL (as `gh pr checkout` sets up for a fork), so it's counted against
+// the PR's latest commit. That commit is only local once pulled or pushed; until then the counts stay unknown.
+async function compareFork(state: GitState, hint: BaseHint | undefined, signal: AbortSignal) {
+  if (!state.head || !state.branch || state.upstream) return state
+  const tracking = await forkTracking(state.directory, state.branch, signal)
+  if (!tracking) return state
+  const tracked = { ...state, tracking }
+  const sha = hint?.branch === state.branch ? hint.head : undefined
+  if (!sha || !SHA.test(sha)) return tracked
+  const range = `${state.head}...${sha}`
+  const cached = forkCounts.get(state.directory)
+  if (cached?.range === range) return { ...tracked, ahead: cached.ahead, behind: cached.behind }
+  const output = await capture(state.directory, ["rev-list", "--left-right", "--count", range, "--"], signal)
+  const match = /^(\d+)\s+(\d+)$/.exec(output?.trim() ?? "")
+  if (!match) return tracked
+  const counts = { ahead: Number(match[1]), behind: Number(match[2]) }
+  forkCounts.set(state.directory, { range, ...counts })
+  return { ...tracked, ...counts }
+}
+
 const WATCHED_TTL_MS = 5 * 60_000
 const watchedCache = new Map<string, { value: GitWatcher; checked: number }>()
 
@@ -308,15 +353,27 @@ const lastFetch = new Map<string, number>()
 const fetching = new Set<string>()
 const fetchDisabled = new Set<string>()
 
-const fetchRepo = (directory: string) =>
-  new Promise<{ ok: boolean; output: string }>((resolve) => {
+// A plain fetch follows the checked-out branch's remote. A branch tracking a fork by URL would fetch only that branch,
+// leaving origin stale for every worktree of the repo, so origin is named instead.
+const fetchArgs = async (directory: string) => {
+  const plain = ["fetch", "--quiet"]
+  const branch = (await capture(directory, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim()
+  const remote = branch && (await capture(directory, ["config", "--get", `branch.${branch}.remote`]))?.trim()
+  if (!remote || remote === "." || (await capture(directory, ["config", "--get", `remote.${remote}.url`]))) return plain
+  return (await capture(directory, ["config", "--get", "remote.origin.url"])) ? [...plain, "origin"] : plain
+}
+
+const fetchRepo = async (directory: string) => {
+  const args = await fetchArgs(directory)
+  return new Promise<{ ok: boolean; output: string }>((resolve) => {
     execFile(
       "git",
-      ["-C", directory, "fetch", "--quiet"],
+      ["-C", directory, ...args],
       { timeout: FETCH_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: GIT_ENV },
       (error, stdout, stderr) => resolve({ ok: !error, output: `${stderr}${stdout}` }),
     )
   })
+}
 
 // Folders grouped by the repository they belong to; worktrees of one repo share its common git dir. Folders outside
 // any repository are remembered for a while, so periodic callers don't start git for them on every call.
@@ -590,7 +647,7 @@ export default Plugin.define({
             .sort((a, b) => priority(b) - priority(a))
             .map(async (directory) => {
               const hint = hints.get(directory)
-              const key = JSON.stringify([directory, hint?.branch, hint?.base, refreshWatcher])
+              const key = JSON.stringify([directory, hint?.branch, hint?.base, hint?.head, refreshWatcher])
               const result = await checkGitStatus(
                 directory,
                 key,
@@ -613,11 +670,8 @@ export default Plugin.define({
                   if (output === undefined) return { check }
                   check.watcher = await readWatcher(directory, signal, refreshWatcher)
                   if (signal.aborted) return
-                  const state = await compareBase(
-                    parseStatus(directory, output, check.watcher.config === "configured"),
-                    hint,
-                    signal,
-                  )
+                  const status = parseStatus(directory, output, check.watcher.config === "configured")
+                  const state = await compareBase(await compareFork(status, hint, signal), hint, signal)
                   return { check, state }
                 },
               )
@@ -866,7 +920,10 @@ export default Plugin.define({
       },
 
       gitMergeBase: async (input) => {
-        const { directory, runID, branch, base, stash, rebase } = input as BaseHint & {
+        const { directory, runID, branch, base, stash, rebase } = input as {
+          directory: string
+          branch: string
+          base: string
           runID: string
           stash: boolean
           rebase?: boolean
