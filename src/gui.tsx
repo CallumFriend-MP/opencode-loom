@@ -1528,10 +1528,14 @@ export default Plugin.define({
       "filter.other": "Other",
       "filter.hideIdleFolders": "Hide idle folders",
       "filter.idleFoldersHint": "No shown sessions, changes, commits to push or open PR",
+      "filter.idleFoldersHint.ignoreChanges": "No shown sessions, commits to push or open PR",
+      "filter.idleFoldersHint.ignoreAhead": "No shown sessions, changes or open PR",
+      "filter.idleFoldersHint.ignoreBoth": "No shown sessions or open PR",
       "filter.ignoreChanges": "Ignore uncommitted changes",
       "filter.ignoreAhead": "Ignore commits to push",
       "filter.reset": "Reset",
       "filter.hideIdle": "Hide idle sessions",
+      "filter.idleSessionsHint": "Not open, pinned, waiting, running or unread",
       "filter.idleAfter": "Idle after",
       "filter.idleAfter.0": "Now",
       "filter.idleAfter.1": "1d",
@@ -1569,7 +1573,7 @@ export default Plugin.define({
       "settings.folderOrder.recent": "Most recent activity first",
       "settings.sessionOrder": "Session order",
       "settings.sessionOrderDescription":
-        "How sessions are sorted within each folder in the left sidebar. By status lists the ones waiting for you first, then unread, then running, then the rest, each group newest first. Pinned sessions stay on top either way.",
+        "How sessions are sorted within each folder in the left sidebar and the pop-up's All tab. By status lists the ones waiting for you first, then unread, then running, then the rest, each group newest first. Pinned sessions stay on top either way.",
       "settings.sessionOrder.recent": "Most recent activity first",
       "settings.sessionOrder.status": "By status, then most recent",
       "settings.perFolder": "Sessions per folder",
@@ -2960,12 +2964,16 @@ export default Plugin.define({
       focus?: boolean
       all?: boolean
     }
-    // Waiting sessions come first, then unread, then running, then the rest; each group newest first.
+    // Sessions in a folder, newest first. Sorting by status puts waiting ones first, then unread, then running, then the
+    // rest, each group newest first; the open session keeps the rank it had when it was opened (see heldRank).
     const SESSION_STATUS_RANK = { waiting: 0, unread: 1, running: 2, other: 3 } as const
+    const statusRank = (session: SessionRow) => {
+      const held = heldRank()
+      return held?.id === session.id ? held.rank : SESSION_STATUS_RANK[stripKindOf(session) ?? "other"]
+    }
     const sessionOrder = (a: SessionRow, b: SessionRow) => {
       if (stores.sessionOrder.value.by === "status") {
-        const rank = (session: SessionRow) => SESSION_STATUS_RANK[stripKindOf(session) ?? "other"]
-        const gap = rank(a) - rank(b)
+        const gap = statusRank(a) - statusRank(b)
         if (gap) return gap
       }
       return b.updated - a.updated
@@ -3200,6 +3208,25 @@ export default Plugin.define({
       markedUnread(session.id) || (session.id !== activeID() && serverUnread(session))
     const stripKindOf = (session: SessionRow): "waiting" | "running" | "unread" | undefined =>
       needsAttention(session.id) ? "waiting" : running(session.id) ? "running" : unread(session) ? "unread" : undefined
+    // Opening a session clears its unread state, and later its status can change while it is open. Sorting by status
+    // keeps its rank from just before it was opened, so the row doesn't move under the pointer; it moves once another
+    // session is opened. Defined before the effect that clears the opened session's manual mark, so it sees the mark.
+    const heldRank = createMemo(() => {
+      const id = activeID()
+      if (!id) return undefined
+      return untrack(() => {
+        const session = (sessions() ?? []).find((row) => row.id === id)
+        if (!session) return undefined
+        const kind = needsAttention(id)
+          ? "waiting"
+          : running(id)
+            ? "running"
+            : markedUnread(id) || serverUnread(session)
+              ? "unread"
+              : "other"
+        return { id, rank: SESSION_STATUS_RANK[kind] }
+      })
+    })
     const setMarked = (id: string, value: boolean) =>
       stores.marks.update((draft) => {
         const index = draft.unread.indexOf(id)
@@ -3294,7 +3321,7 @@ export default Plugin.define({
         ?.client.session.update({ sessionID, archived })
         .then(() => scheduleLoad(false))
 
-    // Session order within a folder as the sidebar lists it: locally pinned first, then newest first.
+    // Session order within a folder as the sidebar lists it: locally pinned first, then by the Session order setting.
     const folderOrder = (directory: string) => {
       const inFolder = (sessions() ?? [])
         .filter((session) => session.directory === directory && !pinnedGlobally(session.id))
@@ -6187,6 +6214,13 @@ export default Plugin.define({
       return !pr || pr.state === "merged"
     }
     const hideIdleFolders = () => stores.idleFolders.value.hide
+    const idleFoldersHint = () => {
+      const { changes, ahead } = stores.idleFolderIgnore.value
+      if (changes && ahead) return ctx.t("filter.idleFoldersHint.ignoreBoth")
+      if (changes) return ctx.t("filter.idleFoldersHint.ignoreChanges")
+      if (ahead) return ctx.t("filter.idleFoldersHint.ignoreAhead")
+      return ctx.t("filter.idleFoldersHint")
+    }
     const sidebarFiltered = () => sessionFilterOn() || hideIdle() || hideIdleFolders()
     // The strip group the filter currently equals, when it shows exactly one of its states.
     const stripFilter = (): StripKind | undefined => {
@@ -6703,6 +6737,7 @@ export default Plugin.define({
                   checked={hideIdle()}
                   onToggle={() => stores.idleSessions.set({ hide: !hideIdle() })}
                 />
+                <div class="wts-filter-sub">{ctx.t("filter.idleSessionsHint")}</div>
                 <div class="wts-filter-age" role="radiogroup" aria-label={ctx.t("filter.idleAfter")}>
                   <For each={IDLE_AFTER_DAYS}>
                     {(days) => (
@@ -6730,27 +6765,29 @@ export default Plugin.define({
                   checked={hideIdleFolders()}
                   onToggle={() => stores.idleFolders.set({ hide: !hideIdleFolders() })}
                 />
-                <div class="wts-filter-sub">{ctx.t("filter.idleFoldersHint")}</div>
+                <div class="wts-filter-sub">{idleFoldersHint()}</div>
                 <Row
                   label={ctx.t("filter.ignoreChanges")}
                   checked={stores.idleFolderIgnore.value.changes}
                   onToggle={() => {
+                    const on = !stores.idleFolderIgnore.value.changes
                     stores.idleFolderIgnore.update((draft) => {
-                      draft.changes = !draft.changes
+                      draft.changes = on
                       return undefined
                     })
-                    stores.idleFolders.set({ hide: true })
+                    if (on) stores.idleFolders.set({ hide: true })
                   }}
                 />
                 <Row
                   label={ctx.t("filter.ignoreAhead")}
                   checked={stores.idleFolderIgnore.value.ahead}
                   onToggle={() => {
+                    const on = !stores.idleFolderIgnore.value.ahead
                     stores.idleFolderIgnore.update((draft) => {
-                      draft.ahead = !draft.ahead
+                      draft.ahead = on
                       return undefined
                     })
-                    stores.idleFolders.set({ hide: true })
+                    if (on) stores.idleFolders.set({ hide: true })
                   }}
                 />
               </div>
